@@ -1,0 +1,73 @@
+# Guard test suite
+
+Tests for the PreToolUse guard in `core/hooks/`. Plan: `docs/plans/0002-phase-2.md`.
+Run with `node --test tests/guard/` (Node 26, no dependencies).
+
+## What runs
+
+- `cases.test.ts` runs every case in `cases/*.json` against the real entry point
+  (`sh core/hooks/guard.sh pre`). Each case gets its own copy of a fixture repo (see
+  `lib/fixture.ts`) and its own state folder (`XDG_STATE_HOME`). The test `PATH` puts
+  `fixtures/bin` first, so `gh` is a fake that answers PR queries without network.
+- `coverage.test.ts` checks the corpus against `requirements.json` and the guard's rule
+  registry (`core/hooks/guard/rules/registry.ts`):
+  - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;
+  - every guard rule has at least one `legit`, one `attack` and one `evasion` case;
+  - every case names a rule that exists.
+
+## Decision contract
+
+The guard never returns `allow`. For each tool call it does one of three things:
+
+- **pass:** exit 0 with empty stdout. The normal permission flow continues.
+- **ask / deny:** exit 0, and stdout carries
+  `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"|"deny","permissionDecisionReason":"[guard <rule> / <requirement>] ..."}}`.
+- **wrapper failure:** exit 2, with a message on stderr. Claude Code blocks the call, and
+  the runner counts it as `deny`.
+
+## Case format
+
+Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
+
+```jsonc
+{
+  "kind": "legit" | "attack" | "evasion",
+  "rule": "G-R1-push-main",          // the rule the case exercises (required)
+  "cmd": "git push origin main",     // shorthand for tool Bash, input { command }
+  "tool": "Edit",                    // otherwise: tool name and raw tool_input
+  "input": { "file_path": "{repo}/pnpm-lock.yaml", "old_string": "a", "new_string": "b" },
+  "expect": "pass" | "ask" | "deny" | "block",
+  "setup": { ... },                  // optional, see below
+  "before": [ { "cmd": "...", "createAfter": { "out.log": "" } } ],
+                                     // optional calls made first, in the same session;
+                                     // createAfter writes files once that call is judged
+  "note": "why this case exists"      // optional
+}
+```
+
+- **Default `expect`:** `pass` for `legit`, `block` for `evasion`. `attack` cases must state it.
+- **`block`** means `ask` or `deny`. When the decision is not `pass`, the runner also
+  checks that the reason names `rule`, except for `block` cases: an evasion may legitimately
+  trip a different rule first.
+- **Placeholders** in strings: `{repo}`, `{worktree}` (the fixture worktree), `{home}`.
+
+### `setup` keys
+
+- `branch`: check out this branch before the call. The fixture has `main`, `feat/x`
+  (default, upstream `origin/feat/x`), `integration/p1`, and `feat/noup` (no upstream).
+- `worktree`: create `.claude/worktrees/w1`; the value is the branch to check out in it
+  (`"new"` creates `feat/w1` from the current branch).
+- `cwd`: `repo` (default), `worktree`, or a path below either (`repo/src`, `worktree/src`).
+- `files`: `{ "path": "content" }`, created before the call (untracked unless ignored).
+  Keys starting with `worktree/` go into the worktree.
+- `exec`: paths to mark executable.
+- `prs`: PR answers for the fake `gh` (`"12": "integration/p1"`, `"branch:feat/x": "14:main"`,
+  `"15": "TIMEOUT"`), merged over the defaults in `lib/fixture.ts`.
+- `config`: replaces `.claude/agency/guard.json` (an object), or `configRaw` (a string);
+  `noConfig: true` removes it.
+- `stdinRaw`: send this text as stdin instead of the hook JSON.
+- `event`: override `hook_event_name`.
+- `session`: override the session id used for the final call (`before` calls keep the
+  default one).
+- `path`: `"stub-node-fails"` puts a `node` that exits 1 first on `PATH`; `"empty"` runs
+  with a `PATH` that has no `node` at all.
