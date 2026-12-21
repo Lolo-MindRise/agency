@@ -58,7 +58,7 @@ If any of them fails, the earlier rule applies again: ask before every commit an
 - Deleting or overwriting untracked or ignored files in the repo or its worktrees. The exceptions are files the agent created in this session, and regenerable paths.
 - `git add -A`, `git add .` and `git add --all`. Agents stage named paths.
 - Edits to `core/hooks/**`, `tests/guard/**` and `.github/workflows/**`.
-- Commands that touch a `.claude/` path inside a worktree.
+- Shell commands that touch a `.claude/` path inside a worktree. The Write, Edit, MultiEdit and NotebookEdit tools are denied there, and on Claude Code's other protected paths: see Known limits.
 - Any command the guard cannot analyse.
 
 ### Always Manuel (denied to agents; Manuel does it himself)
@@ -124,6 +124,7 @@ The full list is in plan 0002, sections 7 and 10. The largest:
   with a fine-grained token limited to agency) closes this, and the roadmap puts it
   before the first pilot on a real repository.
 - **`.env` files inside the repo cannot be read-denied at the OS level on Linux.** Permission rules cover only the built-in tools.
+- **A guard ask on an edit tool loses its reason on Claude Code's protected paths.** Claude Code shows its own prompt for writes to `.claude/`, `.git/`, `.vscode/`, shell rc files and the other paths its permission-modes page lists. In the step 8 smoke test (2026-12-21, auto mode) that prompt took the place of the guard's ask: no `[settings]` label, no guard reason, and an option to allow every `.claude/` edit for the session. So the guard denies edit-tool writes to those paths (`G-R3-protected-edit`), and Manuel makes such changes himself. Shell commands keep the guard's ask, which reaches Manuel with its reason.
 
 ## Alternatives considered
 
