@@ -70,6 +70,11 @@ If any of them fails, the earlier rule applies again: ask before every commit an
 - `.claude/` settings, hooks, agents, skills and commands; the installed guard and its config.
 - Protected commands, listed in the guard config: the guard sync and reset, and the migration rehearsal once it exists.
 - Real data and secrets.
+- Never merging a PR whose `guard-mutation` check is red. That workflow is path-filtered
+  (it runs only when `core/hooks/**` or `tests/guard/**` change), and a path-filtered
+  workflow cannot be a required check: on PRs it skips, it would never report and would
+  block the merge. So branch protection does not enforce it; Manuel checks it before
+  merging.
 
 ### Sandbox contract
 
