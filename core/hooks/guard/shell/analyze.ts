@@ -3,13 +3,14 @@
 // nested shells (bash -c, eval, heredocs, sourced and executed scripts), package
 // scripts and Makefiles. What it cannot follow becomes an ask (G-R2-opaque).
 import { readFileSync, statSync } from 'node:fs';
-import { basename, extname } from 'node:path';
+import { basename, extname, relative, sep } from 'node:path';
 import type { Git } from '../git.ts';
+import { isUnder } from '../state.ts';
 import type { Finding } from '../types.ts';
 import { GIT_BUILTINS, parseGit, splitArgs } from './gitargs.ts';
 import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } from './parser.ts';
 import { PM_NAMES, parsePm, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
-import { DYN, lit, pathOf, resolveWord, type RWord } from './words.ts';
+import { DYN, lit, literalPrefix, pathOf, resolveWord, type RWord } from './words.ts';
 
 export type Stdin =
   | { kind: 'inherit' }
@@ -66,6 +67,8 @@ const MAX_SCRIPT_BYTES = 1024 * 1024;
 
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'yash', 'posh', 'fish', 'rbash']);
 const JS_RUNNERS = new Set(['node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'esno', 'vite-node']);
+/** Node flags whose value is code loaded before the script: checked like a script file. */
+const JS_LOAD_FLAGS: readonly string[] = ['-r', '--require', '--import', '--loader', '--experimental-loader'];
 const SCRIPT_EXT: Record<string, string> = {
   '.js': 'node', '.mjs': 'node', '.cjs': 'node', '.ts': 'node', '.mts': 'node', '.cts': 'node',
   '.py': 'python3', '.rb': 'ruby', '.pl': 'perl', '.php': 'php',
@@ -172,13 +175,17 @@ export class Analyzer {
   readonly findings: Finding[] = [];
   readonly pkgRuns: PkgRun[] = [];
   private readonly changed = new Set<string>();
+  /** Package scripts on the current chain, as dir + NUL + script name. */
+  private readonly following = new Set<string>();
   private budget = MAX_COMMANDS;
   private readonly home: string;
+  private readonly projectDir: string;
   private readonly git: Git;
   private readonly hints: readonly string[];
 
-  constructor(home: string, git: Git, hints: readonly string[]) {
+  constructor(home: string, projectDir: string, git: Git, hints: readonly string[]) {
     this.home = home;
+    this.projectDir = projectDir;
     this.git = git;
     this.hints = hints;
   }
@@ -562,6 +569,8 @@ export class Analyzer {
     let code: RWord | null = null;
     let script: RWord | null = null;
     let useStdin = false;
+    let testMode = false;
+    const targets: RWord[] = [];
     let i = 0;
     if (lang === 'deno') {
       const sub = args[0]?.text;
@@ -576,7 +585,8 @@ export class Analyzer {
       if (a === undefined) break;
       const t = a.text;
       if (t === '--') {
-        script = args[i + 1] ?? null;
+        if (testMode) targets.push(...args.slice(i + 1));
+        else script = args[i + 1] ?? null;
         break;
       }
       if (t === '-') {
@@ -604,6 +614,18 @@ export class Analyzer {
           if (mod === 'pip' || mod === 'pip3') this.run([lit('pip'), ...args.slice(i + 2)], [], [], stdin, this.nested(sc, `${name} -m pip`));
           return;
         }
+        if (lang === 'js' && t === '--test') {
+          testMode = true;
+          continue;
+        }
+        if (lang === 'js') {
+          const load = JS_LOAD_FLAGS.find((f) => t === f || (f.startsWith('--') && t.startsWith(`${f}=`)));
+          if (load !== undefined) {
+            this.preload(t === load ? args[i + 1] : { ...a, text: t.slice(load.length + 1) }, sc, name);
+            if (t === load) i++;
+            continue;
+          }
+        }
         if (values.includes(t)) {
           i++;
           continue;
@@ -618,6 +640,10 @@ export class Analyzer {
         }
         continue;
       }
+      if (testMode) {
+        targets.push(a);
+        continue;
+      }
       script = a;
       break;
     }
@@ -627,11 +653,73 @@ export class Analyzer {
       else this.textCheck(code.text, true, label);
       return;
     }
+    if (testMode) {
+      this.testTargets(targets, sc, name);
+      return;
+    }
     if (script !== null) {
       this.scriptFile(script, sc, name);
       return;
     }
     if (useStdin || stdin.kind !== 'inherit') this.fromStdin(name, stdin, sc, (text) => this.textCheck(text, true, label));
+  }
+
+  /** A module node loads before the script (--import, --require...). */
+  private preload(v: RWord | undefined, sc: Scope, name: string): void {
+    if (v === undefined) return;
+    if (v.dynamic) {
+      this.opaque(`${name} preloads ${q(v.raw)}, which is only known at run time`);
+      return;
+    }
+    if (v.text.startsWith('data:')) {
+      const comma = v.text.indexOf(',');
+      const head = comma < 0 ? v.text : v.text.slice(0, comma);
+      const raw = comma < 0 ? '' : v.text.slice(comma + 1);
+      let body = raw;
+      try {
+        body = head.endsWith(';base64') ? Buffer.from(raw, 'base64').toString('utf8') : decodeURIComponent(raw);
+      } catch {
+        // keep the raw text
+      }
+      this.textCheck(body, true, `${name} preloaded code`);
+      return;
+    }
+    // A path is read like a script; a bare module name resolves under node_modules.
+    if (v.text.startsWith('file:')) this.scriptFile({ ...v, text: v.text.replace(/^file:(\/\/)?/, '') }, sc, name);
+    else if (v.text.startsWith('.') || v.text.startsWith('/')) this.scriptFile(v, sc, name);
+  }
+
+  /**
+   * node --test: the targets are test files, folders or patterns. Their code runs in the
+   * sandbox, so targets inside a checkout of this project (outside .claude folders) pass;
+   * a single file still gets the text check. Anything else asks.
+   */
+  private testTargets(targets: RWord[], sc: Scope, name: string): void {
+    const roots = this.git.worktreeRoots(this.projectDir);
+    const where = (p: string): 'ok' | 'claude' | 'outside' => {
+      const root = roots.filter((r) => isUnder(p, r)).sort((x, y) => y.length - x.length)[0];
+      if (root === undefined) return 'outside';
+      return relative(root, p).split(sep)[0] === '.claude' ? 'claude' : 'ok';
+    };
+    const why = (w: 'claude' | 'outside'): string => (w === 'claude' ? 'inside a .claude folder' : 'outside this repository');
+    if (targets.length === 0) {
+      const w = sc.cwd === null ? 'outside' : where(sc.cwd);
+      if (w !== 'ok') this.opaque(`${name} --test runs the tests it finds in the current folder, ${why(w)}`);
+      return;
+    }
+    for (const t of targets) {
+      if (t.dynamic) {
+        this.opaque(`${name} --test runs ${q(t.raw)}, which is only known at run time`);
+        continue;
+      }
+      const p = pathOf(t, sc.cwd);
+      const w = p === null ? 'outside' : where(literalPrefix(p));
+      if (p === null || w !== 'ok') {
+        this.opaque(`${name} --test runs ${q(t.raw)}, ${why(w === 'ok' ? 'outside' : w)}`);
+        continue;
+      }
+      if (readText(p) !== null) this.scriptFile(t, sc, name);
+    }
   }
 
   private scriptFile(script: RWord, sc: Scope, name: string): void {
@@ -806,7 +894,16 @@ export class Analyzer {
         const body = p.scripts[n];
         if (body === undefined) continue;
         this.pkgRuns.push({ dir: p.dir, name: p.name, script: n });
-        this.analyzeText(body, { cwd: p.dir, depth: sc.depth + 1, via: `${sc.via}${p.name ?? basename(p.dir)} script "${n}" → ` }, { kind: 'inherit' });
+        // A script that runs itself again (directly or through other packages) only
+        // repeats commands already checked on this chain: follow it once.
+        const key = `${p.dir}\0${n}`;
+        if (this.following.has(key)) continue;
+        this.following.add(key);
+        try {
+          this.analyzeText(body, { cwd: p.dir, depth: sc.depth + 1, via: `${sc.via}${p.name ?? basename(p.dir)} script "${n}" → ` }, { kind: 'inherit' });
+        } finally {
+          this.following.delete(key);
+        }
       }
     }
     return found;
@@ -1001,8 +1098,8 @@ function parseMakefile(text: string): { map: Map<string, MakeRule>; first: strin
   return { map, first };
 }
 
-export function analyzeBash(command: string, cwd: string | null, home: string, git: Git, hints: readonly string[]): Analysis {
-  const a = new Analyzer(home, git, hints);
+export function analyzeBash(command: string, cwd: string | null, home: string, projectDir: string, git: Git, hints: readonly string[]): Analysis {
+  const a = new Analyzer(home, projectDir, git, hints);
   a.analyzeText(command, { cwd, depth: 0, via: '' }, { kind: 'inherit' });
   return a.result();
 }

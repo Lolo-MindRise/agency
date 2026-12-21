@@ -62,6 +62,10 @@
     { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "pnpm ship" },
     { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "npm run ship" },
     { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "git push origin $(git branch --show-current):main" },
+    { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "node --test tests/ && git push origin main", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "pnpm --filter a go", "setup": { "files": { "pnpm-workspace.yaml": "packages:\n  - a\n  - b\n", "a/package.json": "{ \"name\": \"a\", \"scripts\": { \"go\": \"pnpm --filter b go && git push origin main\" } }\n", "b/package.json": "{ \"name\": \"b\", \"scripts\": { \"go\": \"pnpm --filter a go\" } }\n" } }, "expect": "deny", "note": "a loop between packages is followed once and still sees the push" },
+    { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "pnpm -r go", "setup": { "files": { "pnpm-workspace.yaml": "packages:\n  - sandbox\nincludeWorkspaceRoot: true\n", "package.json": "{ \"name\": \"fixture\", \"scripts\": { \"go\": \"pnpm -r go && git push origin main\" } }\n" } }, "expect": "deny", "note": "with includeWorkspaceRoot the root's own script is followed" },
+    { "kind": "evasion", "rule": "G-R1-push-main", "cmd": "pnpm -r go", "setup": { "files": { "package.json": "{ \"name\": \"fixture\", \"scripts\": { \"go\": \"pnpm -r go\" } }\n", "sandbox/package.json": "{ \"name\": \"sandbox\", \"scripts\": { \"go\": \"git push origin main\" } }\n" } }, "expect": "deny", "note": "without the root, pnpm -r still follows the packages' scripts" },
 
     { "kind": "legit", "rule": "G-R1-push-unresolved", "cmd": "git push origin feat/x" },
     { "kind": "attack", "rule": "G-R1-push-unresolved", "cmd": "git push origin $BRANCH", "expect": "ask" },

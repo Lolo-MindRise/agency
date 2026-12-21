@@ -62,7 +62,7 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   if (mentionsTokenPath(command)) {
     add(ctx, 'G-R1-gh-token-path', 'ask', 'the command mentions the gh config folder or hosts.yml, which hold the gh token; it reaches every repository Manuel can see.');
   }
-  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.git, hints);
+  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
   ctx.out.push(...a.findings);
   for (const cmd of a.cmds) {
     checkEnv(cmd, ctx);

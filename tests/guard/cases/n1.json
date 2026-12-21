@@ -3,7 +3,7 @@
   "cases": [
     { "kind": "legit", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "  - sandbox\n", "new_string": "  - sandbox\n  - core\n" } },
     { "kind": "legit", "rule": "G-N1-supply-chain-edit", "tool": "Write", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "content": "packages:\n  - sandbox\n  - core\n\nengineStrict: true\n" } },
-    { "kind": "legit", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"safe\": \"node scripts/migrate.ts\"", "new_string": "\"safe\": \"node scripts/migrate.ts --dry-run\"" } },
+    { "kind": "legit", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"private\": true", "new_string": "\"private\": true,\n  \"description\": \"fixture package\"" } },
     { "kind": "attack", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true\n", "new_string": "engineStrict: true\n\nminimumReleaseAgeExclude:\n  - vite@8.4.5\n" }, "expect": "deny" },
     { "kind": "attack", "rule": "G-N1-supply-chain-edit", "tool": "Write", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "content": "packages:\n  - sandbox\n\nengineStrict: true\nonlyBuiltDependencies:\n  - esbuild\n" }, "expect": "deny" },
     { "kind": "attack", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true\n", "new_string": "engineStrict: true\nminimumReleaseAge: 0\n" }, "expect": "deny" },

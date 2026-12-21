@@ -128,6 +128,9 @@ export function checkEdit(tool: string, input: Record<string, unknown>, path: st
     const changed = (f: string): boolean => JSON.stringify(before[f]) !== JSON.stringify(after[f]);
     const sc = SUPPLY_CHAIN_FIELDS.filter(changed);
     if (sc.length > 0) denyN1(`it changes ${sc.join(', ')}`);
+    if (changed('scripts')) {
+      add(ctx, 'G-R2-script-edit', 'ask', `${tool} on ${rel} changes "scripts"; the guard follows package scripts when they run, so a changed script needs Manuel first.`);
+    }
     const deps = DEP_FIELDS.filter(changed);
     if (deps.length > 0) {
       add(ctx, 'G-R5-dep-fields', 'ask', `${tool} on ${rel} changes ${deps.join(', ')}; new or changed dependencies need Manuel and an entry in docs/dependencies.md.`);

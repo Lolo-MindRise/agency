@@ -29,6 +29,7 @@ export const RULES: readonly RuleInfo[] = [
   { id: 'G-R2-git-c', requirement: 'R2', summary: 'Ask on git -c, --config-env, repository redirects and risky git config writes' },
   { id: 'G-R2-unsandboxed', requirement: 'R2', summary: 'Deny any request to run Bash outside the sandbox' },
   { id: 'G-R2-repeat', requirement: 'R2', summary: 'After 3 denials for one requirement, deny every call except reads' },
+  { id: 'G-R2-script-edit', requirement: 'R2', summary: 'Ask when an edit tool changes "scripts" in any package.json' },
   { id: 'G-R3-worktree-claude', requirement: 'R3', summary: 'Ask before a shell command writes any .claude folder, including those of worktrees' },
   { id: 'G-R3-protected-edit', requirement: 'R3', summary: "Deny edit-tool writes to Claude Code's protected paths (.claude, .git, shell rc files...)" },
   { id: 'G-R4-protected-command', requirement: 'R4', summary: 'Deny protected commands from guard.json, however they are reached' },

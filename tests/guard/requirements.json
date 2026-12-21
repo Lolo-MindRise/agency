@@ -11,7 +11,7 @@
   },
   "R2": {
     "title": "A guard block is never routed around",
-    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-unsandboxed", "G-R2-repeat"],
+    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
     "elsewhere": ["Sandbox settings: allowUnsandboxedCommands false, deny rule on dangerouslyDisableSandbox (policy test, 2b)"]
   },
   "R3": {

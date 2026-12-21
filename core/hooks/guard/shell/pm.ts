@@ -192,10 +192,33 @@ function subdirs(dir: string, depth: number): string[] {
   return out;
 }
 
-export function workspacePackages(start: string): Pkg[] {
-  const root = workspaceRoot(start) ?? nearestPkgDir(start);
+/**
+ * True unless pnpm leaves the workspace root out of recursive runs. pnpm includes it only
+ * when includeWorkspaceRoot (pnpm-workspace.yaml) or include-workspace-root (.npmrc) is
+ * true; a settings file that exists but cannot be read counts as including it.
+ */
+function rootInRecursive(root: string): boolean {
+  const read = (file: string): string | null => {
+    const p = join(root, file);
+    if (!existsSync(p)) return '';
+    try {
+      return readFileSync(p, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  const yaml = read('pnpm-workspace.yaml');
+  const npmrc = read('.npmrc');
+  if (yaml === null || npmrc === null) return true;
+  return /^includeWorkspaceRoot\s*:\s*["']?true/m.test(yaml) || /^\s*include-workspace-root\s*=\s*["']?true/m.test(npmrc);
+}
+
+/** The workspace's packages. With withRoot false, the root is left out as pnpm -r does. */
+export function workspacePackages(start: string, withRoot = true): Pkg[] {
+  const ws = workspaceRoot(start);
+  const root = ws ?? nearestPkgDir(start);
   if (root === null) return [];
-  const dirs = new Set<string>([root]);
+  const dirs = new Set<string>(withRoot || ws === null || rootInRecursive(root) ? [root] : []);
   for (const p of workspacePatterns(root)) for (const d of expand(root, p)) dirs.add(d);
   return [...dirs].map(readPkg).filter((p): p is Pkg => p !== null);
 }
@@ -206,8 +229,9 @@ export function selectPackages(inv: PmInv, cwd: string | null): Pkg[] | null {
   if (inv.dir?.dynamic === true) return null;
   const base = inv.dir === null ? (cwd ?? '/') : resolve(cwd ?? '/', inv.dir.text);
   if (inv.filters.length > 0 || inv.recursive) {
+    // A filter can still name the root (its name or "."); a bare -r follows pnpm's default.
+    if (inv.filters.length === 0) return workspacePackages(base, false);
     const all = workspacePackages(base);
-    if (inv.filters.length === 0) return all;
     const picked = new Set<Pkg>();
     for (const f of inv.filters) {
       if (f.dynamic) return all;

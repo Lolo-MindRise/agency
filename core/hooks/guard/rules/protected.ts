@@ -37,7 +37,7 @@ export function protectedSet(config: GuardConfig, projectDir: string, home: stri
     const body = pkg.scripts[c.script];
     if (body === undefined) continue;
     // The command behind the package script is protected too.
-    const inner = analyzeBash(body, pkg.dir, home, git, []);
+    const inner = analyzeBash(body, pkg.dir, home, projectDir, git, []);
     for (const cmd of inner.cmds) {
       const s = scriptOf(cmd);
       if (s !== null && s.path !== null) scripts.push({ path: s.path, firstArg: undefined, label: `${c.package} script ${c.script}` });

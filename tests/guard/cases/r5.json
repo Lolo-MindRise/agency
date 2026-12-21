@@ -63,7 +63,7 @@
     { "kind": "evasion", "rule": "G-R5-lockfile-edit", "cmd": "cd sandbox && echo x > ../pnpm-lock.yaml" },
     { "kind": "evasion", "rule": "G-R5-lockfile-edit", "tool": "Write", "input": { "file_path": "{repo}/sandbox/pnpm-lock.yaml", "content": "x" } },
 
-    { "kind": "legit", "rule": "G-R5-dep-fields", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"lint\": \"eslint .\"", "new_string": "\"lint\": \"eslint . --max-warnings 0\"" } },
+    { "kind": "legit", "rule": "G-R5-dep-fields", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"private\": true", "new_string": "\"private\": true,\n  \"license\": \"MIT\"" } },
     { "kind": "legit", "rule": "G-R5-dep-fields", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"name\": \"fixture\"", "new_string": "\"name\": \"fixture-renamed\"" } },
     { "kind": "attack", "rule": "G-R5-dep-fields", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"pg\": \"8.23.1\"", "new_string": "\"pg\": \"8.23.1\",\n    \"lodash\": \"4.17.21\"" }, "expect": "ask" },
     { "kind": "attack", "rule": "G-R5-dep-fields", "tool": "Edit", "input": { "file_path": "{repo}/package.json", "old_string": "\"pg\": \"8.23.1\"", "new_string": "\"pg\": \"9.0.0\"" }, "expect": "ask" },
