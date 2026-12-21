@@ -14,8 +14,13 @@ truth; projects receive a pinned copy through the installer.
 
 - **Only Manuel merges into `main`.** Work on a branch and open a PR. Never push to
   `main`, never run `gh pr merge` against `main`, never change branch protection.
-- **Ask before committing or pushing** until the guard (phase 2) is in place. After
-  that, ADR-0002 will state what agents may do on their own branches.
+- **Commits, pushes, PRs and merges follow ADR-0002** (`docs/decisions/0002-agent-autonomy.md`),
+  but only while it is in effect: guard enabled, sandbox running, no tripwire. Until then,
+  or whenever one of those fails, ask before every commit and push.
+- **Bash runs sandboxed.** Never ask to run a command outside the sandbox and never try
+  to; if the sandbox blocks something, stop and report it. Never start a new Claude Code
+  session inside a worktree.
+- **Stage named paths.** Use `git add <paths>`, not `git add -A`, `.` or `--all`.
 - **No dependency without justification.** Every new package or tool gets an entry in
   `docs/dependencies.md` (what, why, alternatives, licence) in the same PR. Installing
   or removing packages always asks.
