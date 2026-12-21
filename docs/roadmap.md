@@ -10,7 +10,7 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 | 2. Guard | Guard rewritten; inherited requirements as tests; branch protection | Blocks every attack in the guard test suite | High |
 | 3. Core flow | Orchestrator, planner, product critic, implementer, reviewer, templates | A small plan end to end, with Manuel present | High |
 | 4. Security | Five security skills, threat-model template, security gates | Detects every seeded security fault | Max |
-| 5. Code and tests | Architecture, testing and data-migration skills; type and test gates | Every acceptance criterion has a test | High |
+| 5. Code and tests | Architecture, testing and data-migration skills; type and test gates; a Postgres that runs inside the Bash sandbox, so agents can run integration tests (plan 0002 §10) | Every acceptance criterion has a test | High |
 | 6. Design | Design-system, visual-craft, accessibility and i18n skills; axe and visual regression | Zero serious accessibility issues; visual review approved | High |
 | 7. Performance and SEO | Web and server performance, technical SEO and landing skills; Lighthouse CI | Sandbox landing passes Lighthouse CI | High |
 | 8. Product and delivery | Product critic skill, deploy and observability, profiles, installer, adoption mode | Rejects the seeded weak idea; installs into an empty repo | High |
