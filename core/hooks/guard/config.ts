@@ -19,6 +19,8 @@ export type ProtectedCommand = NodeScriptCommand | PackageScriptCommand;
 
 export interface GuardConfig {
   version: 1;
+  /** owner/name of the project's GitHub repository; gh outside it asks. */
+  githubRepo: string;
   protectedBranches: string[];
   protectedCommands: ProtectedCommand[];
   regenerablePaths: string[];
@@ -47,9 +49,12 @@ function badRelativePath(p: string): boolean {
 
 function validate(raw: unknown): Result {
   if (!isRecord(raw)) return { ok: false, error: 'the config is not a JSON object' };
-  const extra = onlyKeys(raw, ['version', 'protectedBranches', 'protectedCommands', 'regenerablePaths'], 'the config');
+  const extra = onlyKeys(raw, ['version', 'githubRepo', 'protectedBranches', 'protectedCommands', 'regenerablePaths'], 'the config');
   if (extra !== null) return { ok: false, error: extra };
   if (raw.version !== 1) return { ok: false, error: `unsupported version ${JSON.stringify(raw.version)}` };
+  if (typeof raw.githubRepo !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/.test(raw.githubRepo) || /\/\.\.?$/.test(raw.githubRepo)) {
+    return { ok: false, error: 'githubRepo must be the repository as owner/name' };
+  }
   if (!isStringList(raw.protectedBranches) || raw.protectedBranches.length === 0) {
     return { ok: false, error: 'protectedBranches must be a non-empty list of branch names' };
   }
@@ -86,6 +91,7 @@ function validate(raw: unknown): Result {
     ok: true,
     config: {
       version: 1,
+      githubRepo: raw.githubRepo,
       protectedBranches: raw.protectedBranches,
       protectedCommands: commands,
       regenerablePaths: raw.regenerablePaths,

@@ -6,7 +6,7 @@ import { add, type RuleCtx } from './context.ts';
 import { checkEdit } from './edits.ts';
 import { checkTarget, checkToolPath } from './files.ts';
 import { checkGit } from './git.ts';
-import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from './github.ts';
+import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath } from './github.ts';
 import { checkAlias, checkEnv, checkPackages } from './packages.ts';
 import { checkPackageRuns, checkProtected, protectedSet } from './protected.ts';
 
@@ -20,6 +20,12 @@ function toolPath(input: Record<string, unknown>, ctx: RuleCtx): string | null {
 }
 
 export function runRules(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
+  if (tool !== 'Bash') {
+    const raw = input.file_path ?? input.notebook_path ?? input.path ?? (tool === 'Glob' ? input.pattern : undefined);
+    if (typeof raw === 'string' && mentionsTokenPath(raw)) {
+      add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: that folder holds the gh token, which reaches every repository Manuel can see.`);
+    }
+  }
   if (tool === 'Bash') {
     bash(input, ctx);
     return;
@@ -53,12 +59,16 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   const hints = [
     ...ctx.config.protectedCommands.map((c) => (c.kind === 'node-script' ? c.path : c.script)),
   ];
+  if (mentionsTokenPath(command)) {
+    add(ctx, 'G-R1-gh-token-path', 'ask', 'the command mentions the gh config folder or hosts.yml, which hold the gh token; it reaches every repository Manuel can see.');
+  }
   const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.git, hints);
   ctx.out.push(...a.findings);
   for (const cmd of a.cmds) {
     checkEnv(cmd, ctx);
     checkAlias(cmd, ctx);
     checkSecrets(cmd, ctx);
+    checkTokenPath(cmd, ctx);
     checkGit(cmd, a, ctx);
     checkGh(cmd, a, ctx);
     checkHttp(cmd, ctx);

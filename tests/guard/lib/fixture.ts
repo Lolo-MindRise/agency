@@ -15,6 +15,7 @@ export const DEFAULT_PRS: Readonly<Record<string, string>> = {
 
 export const DEFAULT_CONFIG = {
   version: 1,
+  githubRepo: 'Lolo-MindRise/agency',
   protectedBranches: ['main'],
   protectedCommands: [
     { kind: 'node-script', path: 'scripts/guard-sync.ts' },

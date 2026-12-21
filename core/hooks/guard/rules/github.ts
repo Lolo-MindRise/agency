@@ -4,11 +4,23 @@ import { join } from 'node:path';
 import type { Analysis, Cmd } from '../shell/analyze.ts';
 import { pathOf, type RWord } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
-import { add, isProtectedBranch, where, type RuleCtx } from './context.ts';
+import { globToRegExp } from '../config.ts';
+import { add, inProject, isProtectedBranch, where, type RuleCtx } from './context.ts';
 
 const SENSITIVE_API =
   /(^|\/)(merges|pulls\/[^/]+\/merge|git\/refs|git\/tags|refs|protection|rulesets?|secrets|variables|environments|hooks|keys|collaborators|invitations|teams|transfer|releases|deployments|actions\/permissions|branches\/[^/]+\/rename|pages|autolinks|interactions|git-receive-pack)(\/|$|\?)/;
 const REPO_ROOT_API = /^\/?repos\/[^/]+\/[^/]+\/?$/;
+/** A github.com host (or subdomain) in a word. */
+const GITHUB_HOST = /(^|[^A-Za-z0-9.-])([A-Za-z0-9-]+\.)*github\.com(?![A-Za-z0-9-])/i;
+/** owner/name after github.com in a URL or an scp-style remote. */
+const GITHUB_REPO_URL = /(?:^|[^A-Za-z0-9.-])github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)/gi;
+/** Mentions of the gh config folder or its token file. */
+export const TOKEN_PATH_TEXT = /\.config\/gh(?![A-Za-z0-9_.-])|hosts\.ya?ml/i;
+/** HTTP and socket clients the guard knows; agents use gh for GitHub. */
+const HTTP_CLIENTS: ReadonlySet<string> = new Set([
+  'curl', 'curlie', 'wget', 'wget2', 'http', 'https', 'httpie', 'xh', 'xhs', 'aria2c', 'axel', 'lynx', 'w3m',
+  'links', 'elinks', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'openssl',
+]);
 const TOKEN_VARS = /\$\{?(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)\b/;
 
 function positionals(args: readonly RWord[], values: readonly string[]): RWord[] {
@@ -36,13 +48,14 @@ export function checkGh(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
   const pos = positionals(args, ['-R', '--repo', '-b', '--body', '-t', '--title', '--subject', '-F', '--body-file', '-q', '--jq', '-X', '--method', '-f', '-H', '--header', '--input', '--hostname']);
   const [g, s] = [pos[0]?.text, pos[1]?.text];
   const deny = (msg: string): void => add(ctx, 'G-R1-github-write', 'deny', msg + at + '.');
+  scope(args, g, s, pos, ctx, at);
   switch (g) {
     case 'pr':
       if (s === 'merge') prMerge(cmd, a, ctx);
       else if (s === 'review' && hasFlag(args, '--approve', '-a')) deny('gh pr review --approve approves a PR; reviews that count are Manuel\'s');
       return;
     case 'api':
-      api(args.slice(args.findIndex((w) => w.text === 'api') + 1), ctx, at);
+      api(cmd, args.slice(args.findIndex((w) => w.text === 'api') + 1), ctx, at);
       return;
     case 'repo':
       if (s !== undefined && ['sync', 'edit', 'delete', 'rename', 'archive', 'unarchive', 'deploy-key', 'set-default'].includes(s)) {
@@ -67,6 +80,52 @@ export function checkGh(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
       if (s === 'status' && !hasFlag(args, '-t', '--show-token')) return;
       add(ctx, 'G-R1-credentials', 'deny', `gh auth ${s ?? ''} reads or changes the GitHub login; agents never touch tokens${at}.`);
       return;
+  }
+}
+
+/** owner/name, lower-cased, from a --repo value: owner/name, HOST/owner/name or a URL. */
+function repoFromValue(value: string): string | null {
+  let v = value.trim().replace(/^[a-z]+:\/\//i, '').replace(/^[^@/]+@/, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  v = v.replace(/^github\.com[:/]/i, '');
+  const parts = v.split('/');
+  if (parts.length === 3 && parts[0]?.includes('.') === true) return null; // another host
+  if (parts.length !== 2 || parts.some((p) => p === '')) return null;
+  return v.toLowerCase();
+}
+
+function scope(args: readonly RWord[], g: string | undefined, s: string | undefined, pos: readonly RWord[], ctx: RuleCtx, at: string): void {
+  const own = ctx.config.githubRepo.toLowerCase();
+  const ask = (msg: string): void => add(ctx, 'G-R1-gh-scope', 'ask', `${msg}; the gh token reaches every repository Manuel can see, so gh outside ${ctx.config.githubRepo} needs Manuel${at}.`);
+  if (g === 'gist') {
+    ask('gh gist reads or publishes gists');
+    return;
+  }
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w === undefined) break;
+    let value: RWord | undefined;
+    if (w.text === '-R' || w.text === '--repo') value = args[i + 1];
+    else if (w.text.startsWith('--repo=')) value = { ...w, text: w.text.slice(7) };
+    else if (/^-R./.test(w.text)) value = { ...w, text: w.text.slice(2) };
+    else continue;
+    if (value === undefined || value.dynamic || value.glob) {
+      ask(`gh ${w.raw} names a repository only known at run time`);
+      continue;
+    }
+    const repo = repoFromValue(value.text);
+    if (repo !== own) ask(`gh ${w.raw} ${value === args[i + 1] ? value.raw : ''} targets ${value.text}`);
+  }
+  for (const w of args) {
+    if (/gist\.github\.com/i.test(w.text)) ask(`${w.raw} is a gist`);
+    for (const m of w.text.matchAll(GITHUB_REPO_URL)) {
+      const repo = `${m[1] ?? ''}/${(m[2] ?? '').replace(/\.git$/i, '')}`.toLowerCase();
+      if (repo !== own) ask(`${w.raw} names the repository ${repo}`);
+    }
+  }
+  // gh repo <sub> [owner/]name: the positional names the repository.
+  const target = pos[2];
+  if (g === 'repo' && s !== undefined && target !== undefined && !/github\.com/i.test(target.text)) {
+    if (target.dynamic || target.glob || repoFromValue(target.text) !== own) ask(`gh repo ${s} ${target.raw} works on a repository other than this one`);
   }
 }
 
@@ -124,8 +183,20 @@ function prMerge(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
   );
 }
 
-function api(args: RWord[], ctx: RuleCtx, at: string): void {
+function ownEndpoint(ep: string, cmd: Cmd, ctx: RuleCtx): boolean {
+  const e = ep.replace(/^\//, '');
+  if (/(^|\/)\.\.?(\/|\?|$)|%2e|%2f|%5c|\\/i.test(e)) return false;
+  const own = `repos/${ctx.config.githubRepo}`.toLowerCase();
+  const lower = e.toLowerCase();
+  if (lower === own || lower.startsWith(`${own}/`) || lower.startsWith(`${own}?`)) return true;
+  // {owner}/{repo} are filled in from the checkout's remote, which the sandbox keeps
+  // agents from changing (.git/config is write-denied).
+  return /^repos\/\{owner\}\/\{repo\}(\/|\?|$)/.test(e) && cmd.cwd !== null && inProject(cmd.cwd, ctx);
+}
+
+function api(cmd: Cmd, args: RWord[], ctx: RuleCtx, at: string): void {
   let method: string | null = null;
+  let hostname: string | null = null;
   let body = false;
   let endpoint: RWord | null = null;
   const queries: RWord[] = [];
@@ -151,19 +222,26 @@ function api(args: RWord[], ctx: RuleCtx, at: string): void {
     } else if (t === '--input' || t.startsWith('--input=')) {
       body = true;
       if (t === '--input') i++;
+    } else if (t === '--hostname' || t.startsWith('--hostname=')) {
+      hostname = t === '--hostname' ? (next?.text ?? '') : t.slice(11);
+      if (t === '--hostname') i++;
     } else if (values.includes(t)) i++;
     else if (t.startsWith('-') && !w.dynamic) continue;
     else endpoint ??= w;
   }
   if (endpoint === null) return;
   const ep = endpoint.text;
+  const m = method ?? (body ? 'POST' : 'GET');
+  const ownGet = (m === 'GET' || m === 'HEAD') && !endpoint.dynamic && (hostname === null || hostname.toLowerCase() === 'github.com') && ownEndpoint(ep, cmd, ctx);
+  if (!ownGet) {
+    add(ctx, 'G-R1-gh-scope', 'ask', `gh api ${m} ${endpoint.raw}: agents may only read ${ctx.config.githubRepo} through gh api without asking; the gh token reaches every repository Manuel can see${at}.`);
+  }
   if (ep === 'graphql' || ep.endsWith('/graphql')) {
     const mutation = queries.some((q) => q.dynamic || /\bmutation\b/i.test(q.text) || q.text.startsWith('query=@')) ||
       (queries.length === 0 && body) || args.some((w) => w.text === '--input');
     if (mutation) add(ctx, 'G-R1-github-write', 'deny', `gh api graphql runs a mutation (or one the guard cannot read); mutations can merge or change protection${at}.`);
     return;
   }
-  const m = method ?? (body ? 'POST' : 'GET');
   if (m === 'GET' || m === 'HEAD') return;
   if (endpoint.dynamic) {
     add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${m} to an endpoint only known at run time${at}.`);
@@ -174,10 +252,20 @@ function api(args: RWord[], ctx: RuleCtx, at: string): void {
   } else add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${m} ${ep} writes to GitHub${at}.`);
 }
 
-/** curl and wget calls that write to GitHub. */
+/** HTTP clients other than gh: any call to github.com asks; curl and wget writes to GitHub are checked like gh api. */
 export function checkHttp(cmd: Cmd, ctx: RuleCtx): void {
-  if (cmd.name !== 'curl' && cmd.name !== 'wget') return;
+  if (cmd.name === null || !HTTP_CLIENTS.has(cmd.name)) return;
   const args = cmd.argv.slice(1);
+  const at0 = where(cmd);
+  const hit = args.find((w) => GITHUB_HOST.test(w.text));
+  if (hit !== undefined) {
+    add(ctx, 'G-R1-github-http', 'ask', `${cmd.name} ${hit.raw} reaches GitHub outside gh; agents use gh for GitHub${at0}.`);
+  } else {
+    // A host only known at run time could be GitHub. Option values (-o "$f") are fine.
+    const unseen = args.find((w, i) => w.dynamic && !w.text.startsWith('-') && (i === 0 || !(args[i - 1]?.text ?? '').startsWith('-') || args[i - 1]?.text === '--url'));
+    if (unseen !== undefined) add(ctx, 'G-R1-github-http', 'ask', `${cmd.name} ${unseen.raw}: the guard cannot see which host this reaches${at0}.`);
+  }
+  if (cmd.name !== 'curl' && cmd.name !== 'wget') return;
   const urls = args.filter((w) => /(^|[/@.])(api\.|uploads\.)?github\.com(\/|:|$)/i.test(w.text) || /^https?:\/\/github\.com/i.test(w.text));
   if (urls.length === 0) return;
   let method = 'GET';
@@ -201,6 +289,43 @@ export function checkHttp(cmd: Cmd, ctx: RuleCtx): void {
   const sensitive = urls.some((u) => u.dynamic || SENSITIVE_API.test(u.text.replace(/^[a-z]+:\/\/[^/]+/i, '')));
   if (sensitive) add(ctx, 'G-R1-github-write', 'deny', `${cmd.name} ${method} to GitHub can merge, move branches or change settings; that is Manuel's${at}.`);
   else add(ctx, 'G-R1-gh-api-write', 'ask', `${cmd.name} ${method} writes to GitHub${at}.`);
+}
+
+/** Commands, tool inputs and scripts that mention the gh config folder or hosts.yml. */
+export function mentionsTokenPath(text: string): boolean {
+  return TOKEN_PATH_TEXT.test(text);
+}
+
+/** The same check on what the analyzer resolved: unquoted words, globs and the working folder. */
+export function checkTokenPath(cmd: Cmd, ctx: RuleCtx): void {
+  const ghDir = join(ctx.env.home, '.config', 'gh');
+  const targets = [ghDir, join(ghDir, 'hosts.yml'), join(ghDir, 'config.yml')];
+  const words = [...cmd.argv, ...cmd.redirs.map((r) => r.target), ...cmd.assigns.map((x) => x.value)];
+  const ask = (what: string): void => add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; that folder holds the gh token, which reaches every repository Manuel can see${where(cmd)}.`);
+  if (cmd.cwd !== null && isUnder(cmd.cwd, ghDir)) {
+    ask(`${cmd.name ?? 'this command'} runs inside ~/.config/gh`);
+    return;
+  }
+  // The folder split over two words, as in tar -C ~/.config gh.
+  const configDir = join(ctx.env.home, '.config');
+  if (words.some((w) => pathOf(w, cmd.cwd) === configDir) && words.some((w) => w.text === 'gh' || w.text.startsWith('gh/'))) {
+    ask(`${cmd.name ?? 'this command'} names ~/.config and gh`);
+    return;
+  }
+  for (const w of words) {
+    if (mentionsTokenPath(w.text)) {
+      ask(`${w.raw} names the gh config folder`);
+      return;
+    }
+    if (!w.glob && !w.dynamic) continue;
+    const p = pathOf(w, cmd.cwd);
+    if (p === null) continue;
+    const re = globToRegExp(p);
+    if (targets.some((t) => re.test(t))) {
+      ask(`${w.raw} can match the gh config folder`);
+      return;
+    }
+  }
 }
 
 /** Paths that hold GitHub or git credentials. */

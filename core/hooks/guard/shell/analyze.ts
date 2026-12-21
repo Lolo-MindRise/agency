@@ -84,6 +84,12 @@ const SPAWN = new RegExp(
 /** Commands the guard watches, as words in such code. */
 const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
 /** File deletes and overwrites in inline code. */
+/** Script text that names GitHub and makes a network call (checked together). */
+const GITHUB_TEXT = /github\.com/i;
+const NET_CALL = /\b(fetch|request|urlopen|urllib|requests|httpx|aiohttp|axios|undici|got|XMLHttpRequest|WebSocket|socket|net\.connect|tls\.connect|https?\.(get|request)|Net::HTTP|LWP|HTTP::Tiny|open-uri|curl|wget|file_get_contents)\b/;
+/** Mentions of the gh config folder or its token file (same as rules/github.ts). */
+const TOKEN_PATH_TEXT = /\.config\/gh(?![A-Za-z0-9_.-])|hosts\.ya?ml/i;
+
 const FS_WRITE = new RegExp(
   [
     '\\b(fs|fsp|promises)\\.(unlink|rm|rmdir|writeFile|appendFile|truncate|rename|copyFile|cp|createWriteStream)(Sync)?\\b',
@@ -532,6 +538,12 @@ export class Analyzer {
     }
     if (inline && FS_WRITE.test(text)) {
       this.findings.push({ rule: 'G-N3-untracked', decision: 'ask', message: `${label} deletes or overwrites files, and the guard cannot see which` });
+    }
+    if (GITHUB_TEXT.test(text) && NET_CALL.test(text)) {
+      this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh; agents use gh for GitHub` });
+    }
+    if (TOKEN_PATH_TEXT.test(text)) {
+      this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions the gh config folder or hosts.yml, which hold the gh token` });
     }
   }
 
