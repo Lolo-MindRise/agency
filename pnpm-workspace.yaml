@@ -2,3 +2,10 @@ packages:
   - sandbox
 
 engineStrict: true
+
+# A store and cache used only by this repository (plan 0002 §10.8): the sandbox lets
+# agents write here and nowhere else in the home folder. ${HOME} is expanded by pnpm;
+# a leading ~ is not.
+storeDir: ${HOME}/.local/share/pnpm-agency/store
+cacheDir: ${HOME}/.cache/pnpm-agency
+verifyStoreIntegrity: true

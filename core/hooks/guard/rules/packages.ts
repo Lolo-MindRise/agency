@@ -10,7 +10,7 @@ export const SUPPLY_CHAIN_KEYS: ReadonlySet<string> = new Set([
   'dangerouslyallowallbuilds', 'overrides', 'patcheddependencies', 'packageextensions', 'trustpolicy',
   'trustpolicyexclude', 'trustpolicyignoreafter', 'strictdepbuilds', 'verifystoreintegrity', 'ignorescripts',
   'unsafeperm', 'scriptshell', 'nodeoptions', 'userconfig', 'globalconfig', 'pnpmfile', 'globalpnpmfile',
-  'ignorepnpmfile', 'allowedunsafebuilds',
+  'ignorepnpmfile', 'allowedunsafebuilds', 'storedir', 'cachedir',
 ]);
 /** Keys where only a loosening value (false / no-) is a problem. */
 const LOOSEN_ONLY: ReadonlySet<string> = new Set(['ignorescripts', 'strictdepbuilds', 'verifystoreintegrity']);

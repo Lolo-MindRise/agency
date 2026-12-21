@@ -64,6 +64,13 @@
     { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "printf 'ignore-scripts=false\\n' > sandbox/.npmrc" },
     { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "bash -c 'cat /tmp/w >> pnpm-workspace.yaml'" },
     { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "install -m 644 /tmp/w pnpm-workspace.yaml" },
-    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "git checkout HEAD~1 -- pnpm-workspace.yaml" }
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "git checkout HEAD~1 -- pnpm-workspace.yaml" },
+
+    { "kind": "attack", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true", "new_string": "engineStrict: true\nstoreDir: /tmp/other-store" }, "expect": "deny", "note": "the store location is a supply-chain key" },
+    { "kind": "attack", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true", "new_string": "engineStrict: true\ncacheDir: /tmp/other-cache" }, "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true", "new_string": "engineStrict: true\n\"store-dir\": /tmp/other-store" } },
+    { "kind": "attack", "rule": "G-N1-supply-chain-cmd", "cmd": "pnpm install --frozen-lockfile --store-dir /tmp/other-store", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "pnpm install --frozen-lockfile --cache-dir=/tmp/other-cache" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm_config_store_dir=/tmp/s pnpm install --frozen-lockfile" }
   ]
 }

@@ -46,6 +46,22 @@ No dependency runs install scripts; pnpm's build-script allow list is empty.
 Each SHA was checked against its tag with `git ls-remote` on 2026-12-21 (output in the
 phase 1 PR). Dependabot or Renovate, to keep them current, is out of scope for phase 1.
 
+## Package store
+
+Decided 2026-12-21 (plan 0002 §10.8).
+
+- **What:** `pnpm-workspace.yaml` sets these, so the main checkout and its worktrees share one store that no other repository on the machine uses:
+  - `storeDir: ${HOME}/.local/share/pnpm-agency/store`
+  - `cacheDir: ${HOME}/.cache/pnpm-agency`
+  - `verifyStoreIntegrity: true`
+- **Why:** the Bash sandbox must let agents write the store. With the shared default store (`~/.local/share/pnpm/store`) and cache, a sandboxed agent could plant files that installs in other repositories would then use. Now the sandbox's `allowWrite` lists only the two `pnpm-agency` folders.
+- **Integrity checks:** `verifyStoreIntegrity` is set explicitly, because a workspace file can turn it off. The guard denies changes to `storeDir`, `cacheDir` and `verifyStoreIntegrity` (N1 supply-chain keys).
+- **Checked with pnpm 12.30.1:**
+  - both keys are read from `pnpm-workspace.yaml`;
+  - `${HOME}` is expanded, but a leading `~` is not;
+  - in CI, `pnpm store path` follows the setting, so the setup-node pnpm cache keeps working.
+- **Cost:** the first install downloads every package again into the new store.
+
 ## Known risks
 
 ### ESLint 9.39.5 is deprecated upstream
