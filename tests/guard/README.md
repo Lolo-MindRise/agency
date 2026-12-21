@@ -79,14 +79,20 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 
 ## Mutation check
 
-`node tests/guard/mutation.ts [rule ...]` runs the whole corpus once per rule against a
-copy of the guard with that rule switched off (`main({ disabled })`; for `G-FC-wrapper`,
-a wrapper that does not fail closed). A rule whose removal leaves every case green has
-no case that really tests it, and the script exits 1. It prints two counts per rule:
+`node tests/guard/mutation.ts [--full] [rule ...]` (`pnpm test:guard:mutation`) builds the
+guard once and, for each rule, runs a copy of the built guard with that rule switched off
+(`main({ disabled })`; for `G-FC-wrapper`, a wrapper that does not fail closed). A rule
+whose removal leaves every case green has no case that really tests it, and the script
+exits 1.
 
-- **failing:** cases that fail as `cases.test.ts` judges them;
-- **decision:** cases whose decision itself changes, so the call would get through or be
-  downgraded. A rule with failing cases but no decision change is caught only because
-  its reason names it: other rules already stop those calls.
+- **Default mode: selected cases.**
+  - A traced baseline run records, for every call of every case (`before` calls included), the rules that fired.
+  - A rule counts as fired when it produced a finding. When the guard threw, or a call left no trace, every rule counts, because the guard fails closed.
+  - Switching a rule off only removes that rule's findings, so each mutant runs only the cases its rule fired on. The output shows how many (`ran N/total`).
+- **`--full`:** every case for every rule. It fails if a mutant fails a case outside its rule's selection, which would mean the default mode missed it.
+- **Two counts per rule:**
+  - **failing:** cases that fail as `cases.test.ts` judges them;
+  - **decision:** cases whose decision itself changes, so the call would get through or be downgraded. A rule with failing cases but no decision change is caught only because its reason names it: other rules already stop those calls.
 
-It is not part of `node --test`: it runs the corpus 32 times (about 7 minutes).
+CI (`.github/workflows/guard-mutation.yml`) runs the default mode on PRs that change the
+guard or these tests, and `--full` weekly and on demand.
