@@ -14,10 +14,47 @@ commit SHA.
 
 | Name | Version | Used in | Why | Alternatives | Licence |
 | --- | --- | --- | --- | --- | --- |
-| _(none yet)_ | | | | | |
+| Node.js | 26.15.1 | CI, sandbox | Runtime; Active LTS until ~2029-04. Pinned in `.nvmrc` and `engines` | Node 24 (maintenance LTS, shorter life); Bun, Deno (off-stack per ADR-0001) | MIT |
+| pnpm | 12.30.1 | CI, sandbox | Workspace package manager per ADR-0001; strict `node_modules`, release-age and build-script policies. Pinned in `packageManager` | npm workspaces, Yarn | MIT |
+| next | 16.5.3 | sandbox | App framework per ADR-0001 (page and API route) | React Router, Astro, plain Node HTTP | MIT |
+| react, react-dom | 19.3.1 | sandbox | Required peers of Next | none (fixed by Next) | MIT |
+| pg | 8.23.1 | sandbox | PostgreSQL client; parameterised queries, no ORM yet | postgres (porsager); Drizzle, Prisma (ORMs deferred to phase 5) | MIT |
+| typescript | 6.0.3 | CI, sandbox | Strict typecheck per CLAUDE.md. 7.x is blocked: typescript-eslint supports `<6.1` | TypeScript 7, once typescript-eslint supports it | Apache-2.0 |
+| eslint | 9.39.5 | CI, sandbox | Lint gate per ADR-0001 §4. 10.x is blocked; see "Known risks" | Biome, oxlint (no Next rule set) | MIT |
+| eslint-config-next | 16.5.3 | CI, sandbox | Official Next rules, including typescript-eslint, react-hooks and jsx-a11y | Hand-assembled typescript-eslint config | MIT |
+| vitest | 5.1.2 | CI, sandbox | Unit, integration and catalogue tests; native TypeScript and ESM | Jest with ts-jest, `node:test` (weaker TypeScript and ESM ergonomics) | MIT |
+| vite | 8.4.4 | CI, sandbox | Required peer of Vitest 5, pinned explicitly. 8.4.5 rejected: under pnpm's minimum release age on 2026-12-21 | none (fixed by Vitest) | MIT |
+| @types/node | 26.6.12 | sandbox | Node types matching the pinned runtime | none | MIT |
+| @types/react | 19.3.4 | sandbox | React types | none | MIT |
+| @types/react-dom | 19.3.0 | sandbox | React DOM types | none | MIT |
+| @types/pg | 8.23.1 | sandbox | pg types | none | MIT |
+| PostgreSQL (`postgres:19-alpine`) | 19, digest `sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8` | CI service, local compose | Database per ADR-0001 | Testcontainers (another dependency), SQLite (off-stack) | PostgreSQL Licence |
+
+Considered and not added: `tsx`, to run TypeScript scripts. Node 26's built-in type stripping
+does the job (`node scripts/migrate.ts`), with `erasableSyntaxOnly` enforcing compatible syntax.
+
+No dependency runs install scripts; pnpm's build-script allow list is empty.
 
 ## GitHub Actions
 
 | Action | Pinned SHA | Why | Licence |
 | --- | --- | --- | --- |
-| _(none yet)_ | | | |
+| actions/checkout v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` | Check out the PR, with `persist-credentials: false` | MIT |
+| actions/setup-node v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | Install Node from `.nvmrc`; pnpm store cache | MIT |
+| pnpm/action-setup v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` | Install pnpm from `packageManager` (Corepack left Node 25+). `v6.1.1` is an annotated tag: this is the commit it points to, not the tag object `9bbca1e…` | MIT |
+
+Each SHA was checked against its tag with `git ls-remote` on 2026-12-21 (output in the
+phase 1 PR). Dependabot or Renovate, to keep them current, is out of scope for phase 1.
+
+## Known risks
+
+### ESLint 9.39.5 is deprecated upstream
+
+- **What:** pnpm reports `eslint@9.39.5` as deprecated ("This version is no longer
+  supported"). ESLint 9 no longer receives fixes; 9.39.5 is its last release.
+- **Why we stay on 9:** `eslint-config-next` 16.5.3 pulls in `eslint-plugin-react`,
+  `eslint-plugin-import` and `eslint-plugin-jsx-a11y`, which support only ESLint 9.
+  ESLint 10 would break the lint gate. ESLint runs only in CI and locally as a dev
+  tool; it never ships in the sandbox app or in installed projects.
+- **Trigger to revisit:** when all three of those plugins declare support for ESLint 10
+  (their `peerDependencies` include `^10`), move to ESLint 10 in its own PR.
