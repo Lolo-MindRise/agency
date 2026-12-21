@@ -11,7 +11,7 @@ export const RULES: readonly RuleInfo[] = [
   { id: 'G-R1-push-main', requirement: 'R1', summary: 'Deny pushes that update or delete a protected branch, in any refspec form' },
   { id: 'G-R1-push-unresolved', requirement: 'R1', summary: 'Ask when the guard cannot tell where a push goes' },
   { id: 'G-R1-commit-main', requirement: 'R1', summary: 'Deny commits, merges and rebases on a protected branch' },
-  { id: 'G-R1-pr-merge', requirement: 'R1', summary: 'Allow gh pr merge alone and only into integration/**; deny the rest' },
+  { id: 'G-R1-pr-merge', requirement: 'R1', summary: 'Deny gh pr merge unless alone and into integration/**; ask even then, until phase 3 checks CI status' },
   { id: 'G-R1-github-write', requirement: 'R1', summary: 'Deny GitHub writes that merge, move refs or change protection, secrets or releases' },
   { id: 'G-R1-gh-api-write', requirement: 'R1', summary: 'Ask before any other write through the GitHub API' },
   { id: 'G-R1-credentials', requirement: 'R1', summary: 'Deny reading GitHub and git credentials' },

@@ -114,7 +114,14 @@ function prMerge(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
   }
   if (!base.startsWith('integration/')) {
     deny(`PR ${number} targets ${base}; agents merge only into integration/** and only Manuel merges into ${isProtectedBranch(ctx, base) ? base : 'other branches'}`);
+    return;
   }
+  add(
+    ctx,
+    'G-R1-pr-merge',
+    'ask',
+    `PR ${number} targets ${base}. Until phase 3 checks the required checks and guard-mutation before a merge, every gh pr merge needs Manuel's OK${at}.`,
+  );
 }
 
 function api(args: RWord[], ctx: RuleCtx, at: string): void {
