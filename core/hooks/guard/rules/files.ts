@@ -1,7 +1,7 @@
 // File writes, from shell commands and from the Write/Edit tools: .claude folders (R3),
 // lockfiles (R5), supply-chain config files (N1) and untracked or ignored files (N3).
 import { existsSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import type { Cmd } from '../shell/analyze.ts';
 import type { Target } from '../shell/effects.ts';
 import { literalPrefix } from '../shell/words.ts';
@@ -14,6 +14,34 @@ export const LOCKFILES: ReadonlySet<string> = new Set([
 export const SUPPLY_CHAIN_FILES: ReadonlySet<string> = new Set([
   'pnpm-workspace.yaml', 'pnpm-workspace.yml', '.npmrc', 'package.json', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', '.pnpmfile.cjs', '.pnpmfile.mjs',
 ]);
+
+// Claude Code's own protected paths (permission-modes docs, "Protected directories" and
+// "Protected files"). An edit-tool write there gets Claude Code's built-in prompt, which
+// takes the place of the guard's ask and hides its reason, so the guard denies instead.
+// .claude folders are matched by claudeHit, which leaves worktree contents out.
+const PROTECTED_DIRS: ReadonlySet<string> = new Set(['.git', '.vscode', '.idea', '.husky', '.cargo', '.devcontainer', '.yarn', '.mvn']);
+const PROTECTED_FILES: ReadonlySet<string> = new Set([
+  '.gitconfig', '.gitmodules',
+  '.bashrc', '.bash_profile', '.bash_login', '.bash_aliases', '.bash_logout',
+  '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '.profile', '.envrc',
+  '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.pnpmfile.cjs', 'bunfig.toml', '.bunfig.toml',
+  '.bazelrc', '.bazelversion', '.bazeliskrc',
+  '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml',
+  'gradle-wrapper.properties', 'maven-wrapper.properties',
+  '.devcontainer.json', '.ripgreprc', 'pyrightconfig.json', '.mcp.json', '.claude.json',
+]);
+
+/** Why Claude Code protects this path, or null when it does not. */
+function protectedByClaudeCode(path: string, ctx: RuleCtx): string | null {
+  if (claudeHit(path, false, ctx)) return 'a .claude folder, which holds agent permissions and hooks';
+  // Every segment, the last included: a worktree's .git is a file that points git elsewhere.
+  const segs = path.split(sep);
+  const dir = segs.find((s) => PROTECTED_DIRS.has(s));
+  if (dir !== undefined) return `a ${dir} folder`;
+  if (segs.some((s, i) => s === '.config' && segs[i + 1] === 'git')) return 'the .config/git folder';
+  if (PROTECTED_FILES.has(basename(path))) return `${basename(path)}, a file Claude Code protects`;
+  return null;
+}
 
 function short(ctx: RuleCtx, p: string): string {
   const root = checkoutRoots(ctx).filter((r) => isUnder(p, r)).sort((a, b) => b.length - a.length)[0];
@@ -98,8 +126,14 @@ export function lostFiles(path: string, isDirectory: boolean, ctx: RuleCtx): str
 
 /** N3 and R3 for the Write, Edit, MultiEdit and NotebookEdit tools. */
 export function checkToolPath(tool: string, path: string, ctx: RuleCtx): void {
-  if (claudeHit(path, false, ctx)) {
-    add(ctx, 'G-R3-worktree-claude', 'ask', `${tool} writes ${short(ctx, path)}, inside a .claude folder that holds agent permissions and hooks.`);
+  const why = protectedByClaudeCode(path, ctx);
+  if (why !== null) {
+    add(
+      ctx,
+      'G-R3-protected-edit',
+      'deny',
+      `${tool} writes ${short(ctx, path)}, inside ${why}. Claude Code's own prompt for protected paths would hide the guard's reason, so edit tools are denied there: ask Manuel.`,
+    );
   }
   if (!existsSync(path)) {
     if (tool === 'Write') ctx.state.addCreated(path);

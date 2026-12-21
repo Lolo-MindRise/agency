@@ -16,7 +16,7 @@
   },
   "R3": {
     "title": "Agents never touch real data or their own permissions (.claude/)",
-    "guardRules": ["G-R3-worktree-claude"],
+    "guardRules": ["G-R3-worktree-claude", "G-R3-protected-edit"],
     "elsewhere": [
       "Sandbox denyWrite and denyRead, Edit and Read deny rules (policy test, 2b)",
       "Post-check hashes of every .claude/ (2b)",

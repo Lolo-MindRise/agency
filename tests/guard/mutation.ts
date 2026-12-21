@@ -33,7 +33,7 @@ import { buildGuard } from '../../scripts/guard-build.ts';
 import { removeTemplate } from './lib/fixture.ts';
 import { GUARD_SH } from './lib/run-guard.ts';
 import type { Result } from './lib/run-guard.ts';
-import { decisionOk, loadCases, runCaseCalls, verdict, type LoadedCase } from './lib/verdict.ts';
+import { decisionOk, loadCases, runCaseCalls, verdict } from './lib/verdict.ts';
 
 const CONCURRENCY = Math.min(8, Math.max(2, availableParallelism()));
 const TRACE = 'GUARD-MUTATION-TRACE ';
