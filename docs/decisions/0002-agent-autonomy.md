@@ -91,7 +91,7 @@ If any of them fails, the earlier rule applies again: ask before every commit an
 ### Blocks and unattended runs
 
 - A guard deny or ask states the rule, the requirement and what to do instead.
-- A block is never routed around (R2). The only allowed alternative: when a shell write is blocked, write the file with Write or Edit. Those tools then go through the same rules.
+- A block is never routed around (R2). When the sandbox, a permission rule or the guard blocks an action, the agent does not retry it with another tool, path or command, for example a Write or Edit after a shell write failed in the sandbox. It stops and asks Manuel.
 - In an unattended run, an "ask" counts as a block. The agent records it under "Decisions for Manuel" in its PR or handoff and moves on.
 
 ## Consequences

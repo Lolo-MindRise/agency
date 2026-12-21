@@ -20,6 +20,9 @@ truth; projects receive a pinned copy through the installer.
 - **Bash runs sandboxed.** Never ask to run a command outside the sandbox and never try
   to; if the sandbox blocks something, stop and report it. Never start a new Claude Code
   session inside a worktree.
+- **Never work around a block.** When the sandbox, a permission rule or the guard blocks
+  an action, do not retry it with another tool, path or command (for example the Edit or
+  Write tool after a shell write failed in the sandbox). Stop and ask Manuel.
 - **Stage named paths.** Use `git add <paths>`, not `git add -A`, `.` or `--all`.
 - **No dependency without justification.** Every new package or tool gets an entry in
   `docs/dependencies.md` (what, why, alternatives, licence) in the same PR. Installing
