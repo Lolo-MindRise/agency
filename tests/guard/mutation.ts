@@ -10,7 +10,7 @@
 //
 // Run: node tests/guard/mutation.ts [rule ...]
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RULES } from '../../core/hooks/guard/rules/registry.ts';
@@ -18,7 +18,7 @@ import { removeTemplate } from './lib/fixture.ts';
 import { GUARD_SH, REPO_ROOT } from './lib/run-guard.ts';
 import { decisionOk, loadCases, runCase, verdict, type LoadedCase } from './lib/verdict.ts';
 
-const CONCURRENCY = 8;
+const CONCURRENCY = Math.min(8, Math.max(2, availableParallelism()));
 const GUARD_TS = pathToFileURL(join(REPO_ROOT, 'core', 'hooks', 'guard', 'guard.ts')).href;
 
 /** A wrapper and entry point that run the real guard with one rule left out. */

@@ -1,7 +1,9 @@
 # Guard test suite
 
 Tests for the PreToolUse guard in `core/hooks/`. Plan: `docs/plans/0002-phase-2.md`.
-Run with `node --test tests/guard/` (Node 26, no dependencies).
+Run with `pnpm test:guard` (`node --test tests/guard/`; Node 26, no dependencies).
+The mutation check is `pnpm test:guard:mutation`; CI runs it only when the guard or
+these tests change (`.github/workflows/guard-mutation.yml`).
 
 ## What runs
 
@@ -14,6 +16,9 @@ Run with `node --test tests/guard/` (Node 26, no dependencies).
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;
   - every guard rule has at least one `legit`, one `attack` and one `evasion` case;
   - every case names a rule that exists.
+- The speed test builds the guard as projects run it (`scripts/guard-build.ts`, plain
+  JavaScript) and checks that the median decision time for legitimate calls is under
+  150 ms. It also checks that the built guard judges those calls the same way.
 
 ## Decision contract
 
