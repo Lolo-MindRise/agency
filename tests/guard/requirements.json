@@ -4,7 +4,7 @@
     "guardRules": [
       "G-R1-push-main", "G-R1-push-unresolved", "G-R1-commit-main", "G-R1-pr-merge",
       "G-R1-github-write", "G-R1-gh-api-write", "G-R1-credentials", "G-R1-force-push",
-      "G-R1-delete-remote-branch", "G-R1-tags", "G-R1-gh-scope", "G-R1-github-http",
+      "G-R1-delete-remote-branch", "G-R1-tags", "G-R1-gh-scope", "G-R1-git-scope", "G-R1-github-http",
       "G-R1-gh-token-path", "G-R1-mcp-github-write"
     ],
     "elsewhere": ["Branch protection on main (set by Manuel; read back by scripts/check-branch-protection.ts)"]

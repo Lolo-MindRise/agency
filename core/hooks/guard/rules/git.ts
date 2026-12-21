@@ -6,6 +6,7 @@ import { hasOption, parseGit, splitArgs, type GitInv } from '../shell/gitargs.ts
 import { DYN, pathOf, type RWord } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
 import { add, branchAt, isProtectedBranch, where, type RuleCtx } from './context.ts';
+import { githubReposIn } from './github.ts';
 
 const RISKY_CONFIG = /^(core\.(hookspath|pager|sshcommand|fsmonitor|editor|askpass|gitproxy|worktree)|credential\..*|include\..*|includeif\..*|filter\..*|diff\..*\.(textconv|command)|merge\..*\.driver|sequence\.editor|gpg\..*|protocol\..*|url\..*|remote\..*|branch\..*\.(pushremote|remote|merge)|push\..*|init\.templatedir|uploadpack\..*|receive\..*|http\..*|safe\.directory|pager\..*|interactive\.difffilter|instaweb\..*|web\.browser|browser\..*|mergetool\..*|difftool\..*|man\..*|help\.browser|submodule\..*|alias\..*)$/;
 
@@ -25,6 +26,7 @@ export function checkGit(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
     add(ctx, 'G-R1-credentials', 'deny', `git ${s} reads or stores GitHub credentials; agents never touch tokens${at}.`);
     return;
   }
+  gitScope(inv, s, ctx, at);
   switch (s) {
     case 'push':
       push(cmd, inv, ctx);
@@ -65,6 +67,34 @@ export function checkGit(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
       }
       return;
     }
+  }
+}
+
+/** git subcommands that reach a remote; the first positionals they take as a URL. */
+const NETWORK_SUBS: Readonly<Record<string, number>> = { clone: 1, fetch: 1, pull: 1, push: 1, 'ls-remote': 1, remote: 3, submodule: 2 };
+
+/**
+ * git clone, fetch, pull, ls-remote, push, remote add/set-url and submodule add with the
+ * URL of another GitHub repository: git uses the same broad gh token as gh.
+ */
+function gitScope(inv: GitInv, s: string, ctx: RuleCtx, at: string): void {
+  const reach = NETWORK_SUBS[s];
+  if (reach === undefined) return;
+  const own = ctx.config.githubRepo.toLowerCase();
+  const { positional } = splitArgs(inv.args, ['-b', '--branch', '-o', '--origin', '-c', '--config', '--depth', '--reference', '--separate-git-dir', '--template', '-u', '--upload-pack', '--receive-pack', '--exec', '--name', '-j', '--jobs', '--filter', '--server-option', '--shallow-since', '--shallow-exclude', '--recurse-submodules', '--push-option', '-t', '--track', '-m', '--master']);
+  const action = positional[0]?.text;
+  if (s === 'remote' && action !== 'add' && action !== 'set-url') return;
+  if (s === 'submodule' && action !== 'add') return;
+  const ask = (msg: string): void =>
+    add(ctx, 'G-R1-git-scope', 'ask', `${msg}; git uses the gh token, which reaches every repository Manuel can see, so git outside ${ctx.config.githubRepo} needs Manuel${at}.`);
+  // Where the URL can be: clone/ls-remote/fetch/pull/push take it first; remote add|set-url
+  // takes it third (after the name), submodule add second.
+  const candidates = positional.slice(0, reach);
+  for (const w of positional) {
+    for (const repo of githubReposIn(w.text)) if (repo !== own) ask(`git ${s} ${w.raw} names the repository ${repo}`);
+  }
+  for (const w of candidates) {
+    if (w.dynamic) ask(`git ${s} ${w.raw}: the guard cannot see which repository this reaches`);
   }
 }
 

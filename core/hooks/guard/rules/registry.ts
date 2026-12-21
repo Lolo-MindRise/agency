@@ -19,6 +19,7 @@ export const RULES: readonly RuleInfo[] = [
   { id: 'G-R1-delete-remote-branch', requirement: 'R1', summary: 'Ask before deleting a remote branch' },
   { id: 'G-R1-tags', requirement: 'R1', summary: 'Deny pushing tags' },
   { id: 'G-R1-gh-scope', requirement: 'R1', summary: 'Ask on gh outside this repository: gist, gh api other than GET on this repo, --repo, -R or a URL naming another repo' },
+  { id: 'G-R1-git-scope', requirement: 'R1', summary: 'Ask on git clone, fetch, pull, ls-remote, push, remote add/set-url and submodule add with another repository\'s URL, or one only known at run time' },
   { id: 'G-R1-github-http', requirement: 'R1', summary: 'Ask on HTTP clients other than gh that reach github.com, or whose host the guard cannot see' },
   { id: 'G-R1-gh-token-path', requirement: 'R1', summary: 'Ask on any command or tool input that mentions the gh config folder or hosts.yml' },
   { id: 'G-R1-mcp-github-write', requirement: 'R1', summary: 'Deny MCP tools that merge, approve, change protection or write to a protected branch' },

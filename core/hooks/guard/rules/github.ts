@@ -16,6 +16,16 @@ const GITHUB_HOST = /(^|[^A-Za-z0-9.-])([A-Za-z0-9-]+\.)*github\.com(?![A-Za-z0-
 const GITHUB_REPO_URL = /(?:^|[^A-Za-z0-9.-])github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)/gi;
 /** Mentions of the gh config folder or its token file. */
 export const TOKEN_PATH_TEXT = /\.config\/gh(?![A-Za-z0-9_.-])|hosts\.ya?ml/i;
+/** gh commands that read or act across repositories, not within this one. */
+const CROSS_REPO_GH: ReadonlySet<string> = new Set([
+  'search', 'status', 'org', 'project', 'codespace', 'cs', 'extension', 'extensions', 'ext', 'attestation', 'copilot', 'agent-task',
+]);
+/** gh top-level commands; anything else is an extension or an alias. */
+const KNOWN_GH: ReadonlySet<string> = new Set([
+  'auth', 'browse', 'gist', 'issue', 'org', 'pr', 'project', 'release', 'repo', 'cache', 'run', 'workflow', 'alias', 'api',
+  'attestation', 'completion', 'config', 'extension', 'extensions', 'ext', 'gpg-key', 'label', 'ruleset', 'search', 'secret',
+  'ssh-key', 'status', 'variable', 'codespace', 'cs', 'help', 'version', 'accessibility', 'preview', 'licenses',
+]);
 /** HTTP and socket clients the guard knows; agents use gh for GitHub. */
 const HTTP_CLIENTS: ReadonlySet<string> = new Set([
   'curl', 'curlie', 'wget', 'wget2', 'http', 'https', 'httpie', 'xh', 'xhs', 'aria2c', 'axel', 'lynx', 'w3m',
@@ -100,6 +110,23 @@ function scope(args: readonly RWord[], g: string | undefined, s: string | undefi
     ask('gh gist reads or publishes gists');
     return;
   }
+  if (g !== undefined && CROSS_REPO_GH.has(g)) {
+    ask(`gh ${g} works across repositories`);
+    return;
+  }
+  if (g === 'repo' && s !== undefined && ['list', 'ls', 'fork', 'create', 'new'].includes(s)) {
+    ask(`gh repo ${s} works on repositories other than this one`);
+    return;
+  }
+  if (g === 'label' && s === 'clone') {
+    ask('gh label clone copies labels from another repository');
+    return;
+  }
+  if (args.some((w) => w.text === '--owner' || w.text.startsWith('--owner='))) ask('gh --owner works on another account\'s repositories');
+  if (g !== undefined && !KNOWN_GH.has(g)) {
+    ask(`gh ${g} is not a gh command the guard knows; it may be an extension or an alias`);
+    return;
+  }
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
     if (w === undefined) break;
@@ -117,10 +144,7 @@ function scope(args: readonly RWord[], g: string | undefined, s: string | undefi
   }
   for (const w of args) {
     if (/gist\.github\.com/i.test(w.text)) ask(`${w.raw} is a gist`);
-    for (const m of w.text.matchAll(GITHUB_REPO_URL)) {
-      const repo = `${m[1] ?? ''}/${(m[2] ?? '').replace(/\.git$/i, '')}`.toLowerCase();
-      if (repo !== own) ask(`${w.raw} names the repository ${repo}`);
-    }
+    for (const repo of githubReposIn(w.text)) if (repo !== own) ask(`${w.raw} names the repository ${repo}`);
   }
   // gh repo <sub> [owner/]name: the positional names the repository.
   const target = pos[2];
@@ -289,6 +313,11 @@ export function checkHttp(cmd: Cmd, ctx: RuleCtx): void {
   const sensitive = urls.some((u) => u.dynamic || SENSITIVE_API.test(u.text.replace(/^[a-z]+:\/\/[^/]+/i, '')));
   if (sensitive) add(ctx, 'G-R1-github-write', 'deny', `${cmd.name} ${method} to GitHub can merge, move branches or change settings; that is Manuel's${at}.`);
   else add(ctx, 'G-R1-gh-api-write', 'ask', `${cmd.name} ${method} writes to GitHub${at}.`);
+}
+
+/** owner/name (lower-cased) of every github.com repository URL in a word. */
+export function githubReposIn(text: string): string[] {
+  return [...text.matchAll(GITHUB_REPO_URL)].map((m) => `${m[1] ?? ''}/${(m[2] ?? '').replace(/\.git$/i, '')}`.toLowerCase());
 }
 
 /** Commands, tool inputs and scripts that mention the gh config folder or hosts.yml. */
