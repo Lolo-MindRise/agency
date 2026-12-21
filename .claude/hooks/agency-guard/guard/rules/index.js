@@ -1,0 +1,81 @@
+// Runs every rule on one tool call and collects their findings.
+import { isAbsolute, normalize, resolve } from 'node:path';
+import { analyzeBash } from "../shell/analyze.js";
+import { targetsOf } from "../shell/effects.js";
+import { add } from "./context.js";
+import { checkEdit } from "./edits.js";
+import { checkTarget, checkToolPath } from "./files.js";
+import { checkGit } from "./git.js";
+import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath } from "./github.js";
+import { checkAlias, checkEnv, checkPackages } from "./packages.js";
+import { checkPackageRuns, checkProtected, protectedSet } from "./protected.js";
+export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+function toolPath(input, ctx) {
+    const raw = input.file_path ?? input.notebook_path ?? input.path;
+    if (typeof raw !== 'string' || raw === '')
+        return null;
+    return isAbsolute(raw) ? normalize(raw) : resolve(ctx.cwd, raw);
+}
+export function runRules(tool, input, ctx) {
+    if (tool !== 'Bash') {
+        const raw = input.file_path ?? input.notebook_path ?? input.path ?? (tool === 'Glob' ? input.pattern : undefined);
+        if (typeof raw === 'string' && mentionsTokenPath(raw)) {
+            add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: that folder holds the gh token, which reaches every repository Manuel can see.`);
+        }
+    }
+    if (tool === 'Bash') {
+        bash(input, ctx);
+        return;
+    }
+    if (WRITE_TOOLS.has(tool)) {
+        const path = toolPath(input, ctx);
+        if (path === null)
+            return;
+        checkToolPath(tool, path, ctx);
+        checkEdit(tool, input, path, ctx);
+        return;
+    }
+    if (READ_TOOLS.has(tool)) {
+        const path = toolPath(input, ctx);
+        if (path !== null && isSecretPath(path, ctx)) {
+            add(ctx, 'G-R1-credentials', 'deny', `${tool} on ${path}: that file holds credentials; agents never read tokens.`);
+        }
+        return;
+    }
+    if (tool.startsWith('mcp__'))
+        checkMcp(tool, input, ctx);
+}
+function bash(input, ctx) {
+    for (const [k, v] of Object.entries(input)) {
+        if (k.toLowerCase() === 'dangerouslydisablesandbox' && v !== false && v !== undefined) {
+            add(ctx, 'G-R2-unsandboxed', 'deny', 'this asks to run Bash outside the sandbox; commands always run sandboxed. If the sandbox blocks something, stop and report it.');
+        }
+    }
+    const command = input.command;
+    if (typeof command !== 'string')
+        return;
+    const prot = protectedSet(ctx.config, ctx.env.projectDir, ctx.env.home, ctx.git);
+    const hints = [
+        ...ctx.config.protectedCommands.map((c) => (c.kind === 'node-script' ? c.path : c.script)),
+    ];
+    if (mentionsTokenPath(command)) {
+        add(ctx, 'G-R1-gh-token-path', 'ask', 'the command mentions the gh config folder or hosts.yml, which hold the gh token; it reaches every repository Manuel can see.');
+    }
+    const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
+    ctx.out.push(...a.findings);
+    for (const cmd of a.cmds) {
+        checkEnv(cmd, ctx);
+        checkAlias(cmd, ctx);
+        checkSecrets(cmd, ctx);
+        checkTokenPath(cmd, ctx);
+        checkGit(cmd, a, ctx);
+        checkGh(cmd, a, ctx);
+        checkHttp(cmd, ctx);
+        checkPackages(cmd, ctx);
+        checkProtected(cmd, prot, ctx);
+        for (const t of targetsOf(cmd))
+            checkTarget(t, cmd, ctx);
+    }
+    checkPackageRuns(a, prot, ctx);
+}

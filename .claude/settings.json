@@ -1,0 +1,155 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "filesystem": {
+      "allowWrite": [
+        "~/.local/share/pnpm-agency/**",
+        "~/.cache/pnpm-agency/**"
+      ],
+      "denyWrite": [
+        "./.claude/settings.json",
+        "./.claude/settings.local.json",
+        "./.claude/hooks/**",
+        "./.claude/agency/**",
+        "./.claude/agents/**",
+        "./.claude/skills/**",
+        "./.claude/commands/**",
+        "./.claude/workflows/**",
+        "./.claude/routines/**",
+        "./.claude/output-styles/**",
+        "./.claude/agent-memory/**",
+        "./.claude/agent-memory-local/**",
+        "./.claude/launch.json",
+        "./.claude/loop.md",
+        "./.claude/scheduled_tasks.json",
+        "./.git/config",
+        "./.git/hooks/**"
+      ],
+      "denyRead": [
+        "~/.ssh/**",
+        "~/.aws/**",
+        "~/.gnupg/**",
+        "~/.config/gcloud/**",
+        "~/.azure/**",
+        "~/.docker/**",
+        "~/.netrc",
+        "~/.npmrc",
+        "~/dev/**",
+        "/mnt/**",
+        "~/.claude/.credentials.json"
+      ]
+    }
+  },
+  "permissions": {
+    "defaultMode": "default",
+    "deny": [
+      "Bash(dangerouslyDisableSandbox:true)",
+      "Edit(**/.claude/settings.json)",
+      "Edit(**/.claude/settings.local.json)",
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.claude/agency/**)",
+      "Edit(**/.claude/agents/**)",
+      "Edit(**/.claude/skills/**)",
+      "Edit(**/.claude/commands/**)",
+      "Edit(**/.claude/workflows/**)",
+      "Edit(**/.claude/routines/**)",
+      "Edit(**/.claude/output-styles/**)",
+      "Edit(**/.claude/agent-memory/**)",
+      "Edit(**/.claude/agent-memory-local/**)",
+      "Edit(**/.claude/launch.json)",
+      "Edit(**/.claude/loop.md)",
+      "Edit(**/.claude/scheduled_tasks.json)",
+      "Edit(/.git/config)",
+      "Edit(/.git/hooks/**)",
+      "Edit(~/.local/state/agency-guard/**)",
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(~/.claude/CLAUDE.md)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/agents/**)",
+      "Edit(~/.claude/commands/**)",
+      "Edit(~/.claude/plugins/**)",
+      "Edit(~/.claude/cowork_plugins/**)",
+      "Edit(~/.claude/workflows/**)",
+      "Edit(~/.claude/routines/**)",
+      "Edit(~/.claude/rules/**)",
+      "Edit(~/.claude/output-styles/**)",
+      "Edit(~/.claude/dev-mods/**)",
+      "Edit(~/.claude/keybindings.json)",
+      "Edit(~/.claude/scheduled_tasks.json)",
+      "Edit(~/.claude/launch.json)",
+      "Edit(~/.claude/loop.md)",
+      "Edit(~/.claude/daemon.json)",
+      "Edit(~/.claude.json)",
+      "Edit(~/.bashrc)",
+      "Edit(~/.profile)",
+      "Edit(~/.gitconfig)",
+      "Edit(~/.config/git/**)",
+      "Edit(~/.nvm/**)",
+      "Edit(~/.local/bin/**)",
+      "Edit(~/.ssh/**)",
+      "Edit(~/.aws/**)",
+      "Edit(~/.gnupg/**)",
+      "Edit(~/.config/gh/**)",
+      "Edit(~/.npmrc)",
+      "Edit(~/.netrc)",
+      "Edit(~/.claude/.credentials.json)",
+      "Edit(~/.bash_profile)",
+      "Edit(~/.bash_login)",
+      "Edit(~/.bash_aliases)",
+      "Edit(~/.bash_logout)",
+      "Edit(~/.zshrc)",
+      "Edit(~/.zprofile)",
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.docker/**)",
+      "Read(~/.netrc)",
+      "Read(~/.npmrc)",
+      "Read(~/dev/**)",
+      "Read(//mnt/**)",
+      "Read(~/.claude/.credentials.json)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-node/node-path.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh pre",
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  },
+  "env": {
+    "SKIP_DB_TESTS": "1"
+  },
+  "worktree": {
+    "baseRef": "head"
+  }
+}
