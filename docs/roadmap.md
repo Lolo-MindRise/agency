@@ -17,6 +17,12 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 
 ## Pilots
 
+**ADR-0003 comes before the first pilot on a real repository.** A GitHub bot account with
+a fine-grained token limited to agency opens every agent PR, and `main` requires one
+approving review. Each pilot then grants that token its own repository only. Until then
+the token agents can read is Manuel's own, with `repo` scope over every repository he
+can see (ADR-0002, known limits).
+
 | Pilot | Profile | Starts after | Validates |
 | --- | --- | --- | --- |
 | New company product | Product, new, complete | Phase 5 (data core first; screens after phase 6) | Full security, personal data, migrations, embedded AI agent |

@@ -112,7 +112,17 @@ The full list is in plan 0002, sections 7 and 10. The largest:
   at run time (string concatenation, decoding, reading it from a file or the network) gets
   through. The sandbox, which limits what it can write and reach, and branch protection on
   `main` are the backstop.
-- **The GitHub token is readable inside the sandbox,** because pushing needs it.
+- **The GitHub token is readable inside the sandbox, and it is broad, until ADR-0003.**
+  Pushing needs it. gh stores it in plain text in `~/.config/gh/hosts.yml` (there is no
+  keyring on WSL). Its scopes are `repo`, over every repository Manuel can see (many
+  of them unrelated to this project), and `gist` (gh's minimum, which cannot be removed). The guard
+  asks on gh outside this repository, on `gh gist`, on any `gh api` call other than a
+  GET on this repository, on HTTP clients other than gh that reach GitHub, and on any
+  command that mentions `.config/gh` or `hosts.yml`. Those checks are text-only:
+  obfuscation (building the path or URL at run time, encoding it, reading it from a
+  file) gets through, and a launched program can read the token. ADR-0003 (a bot account
+  with a fine-grained token limited to agency) closes this, and the roadmap puts it
+  before the first pilot on a real repository.
 - **`.env` files inside the repo cannot be read-denied at the OS level on Linux.** Permission rules cover only the built-in tools.
 
 ## Alternatives considered
