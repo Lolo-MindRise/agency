@@ -123,7 +123,16 @@ The full list is in plan 0002, sections 7 and 10. The largest:
   file) gets through, and a launched program can read the token. ADR-0003 (a bot account
   with a fine-grained token limited to agency) closes this, and the roadmap puts it
   before the first pilot on a real repository.
-- **`.env` files inside the repo cannot be read-denied at the OS level on Linux.** Permission rules cover only the built-in tools.
+- **The sandbox is the boundary for code execution on the filesystem, not for GitHub.**
+  The guard lets test runners and package scripts in the repo run without asking, because
+  their code runs sandboxed: `node --test` on repo paths, vitest, `pnpm -r` into the
+  workspace's packages. But sandboxed code can reach github.com and read the gh token, so
+  a modified test or script could call the GitHub API against other repositories without
+  the guard seeing it. This already applied to vitest and the sandbox app tests; letting
+  `node --test` through widens it. Edits to `"scripts"` in any `package.json` ask
+  (`G-R2-script-edit`), but test files themselves are ordinary code. ADR-0003 (a bot
+  account whose token reaches only agency) closes this and stays before the first pilot.
+- **A `.env` file created during a session may be readable at the OS level.** The sandbox's `**/.env` read-deny hides `.env` files that exist when the session starts: in the step 8 smoke test (2026-12-21) a recursive `grep` under `sandbox/` got "Permission denied" on `sandbox/.env`, and the `Read(**/.env)` rule also blocked `cat` and the Read tool with no prompt. A `.env` created later is untested and probably not covered, since the sandbox likely resolves its globs when the session starts.
 - **A guard ask on an edit tool loses its reason on Claude Code's protected paths.** Claude Code shows its own prompt for writes to `.claude/`, `.git/`, `.vscode/`, shell rc files and the other paths its permission-modes page lists. In the step 8 smoke test (2026-12-21, auto mode) that prompt took the place of the guard's ask: no `[settings]` label, no guard reason, and an option to allow every `.claude/` edit for the session. So the guard denies edit-tool writes to those paths (`G-R3-protected-edit`), and Manuel makes such changes himself. Shell commands keep the guard's ask, which reaches Manuel with its reason.
 
 ## Alternatives considered
