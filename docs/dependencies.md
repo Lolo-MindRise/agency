@@ -24,7 +24,7 @@ commit SHA.
 | eslint-config-next | 16.5.3 | CI, sandbox | Official Next rules, including typescript-eslint, react-hooks and jsx-a11y | Hand-assembled typescript-eslint config | MIT |
 | vitest | 5.1.2 | CI, sandbox | Unit, integration and catalogue tests; native TypeScript and ESM | Jest with ts-jest, `node:test` (weaker TypeScript and ESM ergonomics) | MIT |
 | vite | 8.4.4 | CI, sandbox | Required peer of Vitest 5, pinned explicitly. 8.4.5 rejected: under pnpm's minimum release age on 2026-12-21 | none (fixed by Vitest) | MIT |
-| @types/node | 26.6.12 | sandbox | Node types matching the pinned runtime | none | MIT |
+| @types/node | 26.6.12 | root, sandbox | Node types matching the pinned runtime. At the root it types the guard (`core/`) and its tests (`tests/guard/`); same pin as sandbox, so the lockfile adds no new package | none | MIT |
 | @types/react | 19.3.4 | sandbox | React types | none | MIT |
 | @types/react-dom | 19.3.0 | sandbox | React DOM types | none | MIT |
 | @types/pg | 8.23.1 | sandbox | pg types | none | MIT |

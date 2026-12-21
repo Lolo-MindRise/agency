@@ -8,10 +8,13 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:guard": "node --test tests/guard/",
+    "test:guard:mutation": "node tests/guard/mutation.ts"
   },
   "devDependencies": {
+    "@types/node": "26.6.12",
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.3",
     "typescript": "6.0.3"
