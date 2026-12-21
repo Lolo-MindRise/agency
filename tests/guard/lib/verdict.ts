@@ -30,16 +30,26 @@ export function verdict(c: LoadedCase, r: Result): string | null {
   return null;
 }
 
-export async function runCase(c: LoadedCase, guardSh: string = GUARD_SH): Promise<Result> {
+/** Runs a case and returns the result of every call: the `before` calls, then the case's own. */
+export async function runCaseCalls(c: LoadedCase, guardSh: string = GUARD_SH): Promise<Result[]> {
   const setup = c.setup ?? {};
   const fx = makeFixture(setup);
+  const results: Result[] = [];
   try {
     for (const call of c.before ?? []) {
-      await runGuard(call, setup, fx, undefined, guardSh);
+      results.push(await runGuard(call, setup, fx, undefined, guardSh));
       writeFiles(fx.repo, call.createAfter ?? {});
     }
-    return await runGuard(c, setup, fx, setup.session, guardSh);
+    results.push(await runGuard(c, setup, fx, setup.session, guardSh));
+    return results;
   } finally {
     fx.cleanup();
   }
+}
+
+export async function runCase(c: LoadedCase, guardSh: string = GUARD_SH): Promise<Result> {
+  const results = await runCaseCalls(c, guardSh);
+  const last = results.at(-1);
+  if (last === undefined) throw new Error(`${c.id}: no result`);
+  return last;
 }
