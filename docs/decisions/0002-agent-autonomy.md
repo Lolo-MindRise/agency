@@ -101,6 +101,12 @@ The full list is in plan 0002, sections 7 and 10. The largest:
 
 - **The same GitHub account.** A program launched by an agent can use the token to merge a green PR into `main` through the API. The guard only sees command text. ADR-0003 closes this: a bot account opens every agent PR, and `main` requires one approving review.
 - **What a launched program does is invisible to the guard.** The post-check only detects it after the fact.
+- **The guard's script and inline-code check only searches the text.** It reads shell
+  scripts, `node -e` / `python3 -c` code, script files and Makefiles, and asks when it finds
+  a process-spawning call next to a protected command. A script that assembles the command
+  at run time (string concatenation, decoding, reading it from a file or the network) gets
+  through. The sandbox, which limits what it can write and reach, and branch protection on
+  `main` are the backstop.
 - **The GitHub token is readable inside the sandbox,** because pushing needs it.
 - **`.env` files inside the repo cannot be read-denied at the OS level on Linux.** Permission rules cover only the built-in tools.
 
