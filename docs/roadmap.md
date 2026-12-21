@@ -1,0 +1,37 @@
+# Roadmap
+
+No dates: the real pace is measured in phase 1. Each phase starts with its ADR (when it
+makes a decision) and ends with a handoff. Once phase 3 closes, phases 5 to 7 may
+overlap. No pilot runs unattended overnight before phase 4 closes.
+
+| Phase | Deliverables | Exit test | Claude Code effort |
+| --- | --- | --- | --- |
+| 1. Foundations | Repo, CLAUDE.md, ADR-0001, dependency policy, base CI, sandbox app, seeded-fault catalogue format | CI green on a PR; catalogue validated by a test | Medium |
+| 2. Guard | Guard rewritten; inherited requirements as tests; branch protection | Blocks every attack in the guard test suite | High |
+| 3. Core flow | Orchestrator, planner, product critic, implementer, reviewer, templates | A small plan end to end, with Manuel present | High |
+| 4. Security | Five security skills, threat-model template, security gates | Detects every seeded security fault | Max |
+| 5. Code and tests | Architecture, testing and data-migration skills; type and test gates | Every acceptance criterion has a test | High |
+| 6. Design | Design-system, visual-craft, accessibility and i18n skills; axe and visual regression | Zero serious accessibility issues; visual review approved | High |
+| 7. Performance and SEO | Web and server performance, technical SEO and landing skills; Lighthouse CI | Sandbox landing passes Lighthouse CI | High |
+| 8. Product and delivery | Product critic skill, deploy and observability, profiles, installer, adoption mode | Rejects the seeded weak idea; installs into an empty repo | High |
+
+## Pilots
+
+| Pilot | Profile | Starts after | Validates |
+| --- | --- | --- | --- |
+| New company product | Product, new, complete | Phase 5 (data core first; screens after phase 6) | Full security, personal data, migrations, embedded AI agent |
+| Company website | Web SEO | Phase 7 | Design, performance, technical SEO |
+| Existing client CRM | Product, adoption | Phase 8 | Installing into a repo with history and an older system |
+| personal-os | Personal, from scratch | Phase 8 | Product critic and the full cycle |
+
+## Inherited requirements (become guard tests in phase 2)
+
+1. Agents never merge into `main`; branch protection on GitHub.
+2. A guard block is never routed around; the only allowed alternative is writing a file
+   with Write or Edit when a shell write was blocked.
+3. Agents never touch real data or their own permissions (`.claude/`).
+4. Protected commands (such as the migration rehearsal) are run only by Manuel.
+5. Installing packages asks; no dependency without an entry in `docs/dependencies.md`.
+6. Review is risk-based, with at most 3 rounds.
+7. CI also runs on PRs into integration branches.
+8. Worktrees branch from the orchestrator's current branch.

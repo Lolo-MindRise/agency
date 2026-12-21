@@ -1,0 +1,39 @@
+# agency
+
+Reusable autonomous development system: agents, skills, guard, quality gates and
+templates that install into any project. This repository is the single source of
+truth; projects receive a pinned copy through the installer.
+
+## Read first, every session
+
+1. The latest file in `docs/handoffs/`.
+2. `docs/decisions/0001-foundation.md` (architecture and stack).
+3. `docs/roadmap.md` (current phase and its exit test).
+
+## Rules
+
+- **Only Manuel merges into `main`.** Work on a branch and open a PR. Never push to
+  `main`, never run `gh pr merge` against `main`, never change branch protection.
+- **Ask before committing or pushing** until the guard (phase 2) is in place. After
+  that, ADR-0002 will state what agents may do on their own branches.
+- **No dependency without justification.** Every new package or tool gets an entry in
+  `docs/dependencies.md` (what, why, alternatives, licence) in the same PR. Installing
+  or removing packages always asks.
+- **Announce deviations before implementing.** If the plan, an ADR or this file does not
+  fit the task, stop and say so; do not work around it.
+- **Never touch real data or secrets.** This repo is public. Seeded faults use clearly
+  fake values that cannot match a real provider's secret format.
+- **Never edit `.claude/settings*.json` or hooks** unless the task explicitly says so and
+  Manuel approved it.
+- **Close every session with a handoff** in `docs/handoffs/YYYY-MM-DD-<topic>.md`:
+  what changed, what was verified and how, what is pending, next step.
+
+## Conventions
+
+- English for code, commits, docs and comments. Catalan for UI strings only in Andorran
+  B2B products (not in this repo).
+- Commits: Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
+- Branches: `feat/<topic>`, `fix/<topic>`, `chore/<topic>`, `docs/<topic>`.
+- TypeScript in strict mode. No `any` without a comment explaining why.
+- Decisions go in `docs/decisions/NNNN-<title>.md`; never rewrite an accepted ADR, add a
+  new one that supersedes it.
