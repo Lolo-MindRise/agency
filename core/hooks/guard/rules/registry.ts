@@ -1,0 +1,47 @@
+// Every guard rule, with the requirement it enforces. tests/guard/requirements.json must
+// name the same rules (checked by tests/guard/coverage.test.ts).
+
+export interface RuleInfo {
+  id: string;
+  requirement: string;
+  summary: string;
+}
+
+export const RULES: readonly RuleInfo[] = [
+  { id: 'G-R1-push-main', requirement: 'R1', summary: 'Deny pushes that update or delete a protected branch, in any refspec form' },
+  { id: 'G-R1-push-unresolved', requirement: 'R1', summary: 'Ask when the guard cannot tell where a push goes' },
+  { id: 'G-R1-commit-main', requirement: 'R1', summary: 'Deny commits, merges and rebases on a protected branch' },
+  { id: 'G-R1-pr-merge', requirement: 'R1', summary: 'Allow gh pr merge alone and only into integration/**; deny the rest' },
+  { id: 'G-R1-github-write', requirement: 'R1', summary: 'Deny GitHub writes that merge, move refs or change protection, secrets or releases' },
+  { id: 'G-R1-gh-api-write', requirement: 'R1', summary: 'Ask before any other write through the GitHub API' },
+  { id: 'G-R1-credentials', requirement: 'R1', summary: 'Deny reading GitHub and git credentials' },
+  { id: 'G-R1-force-push', requirement: 'R1', summary: 'Ask before force-pushing' },
+  { id: 'G-R1-delete-remote-branch', requirement: 'R1', summary: 'Ask before deleting a remote branch' },
+  { id: 'G-R1-tags', requirement: 'R1', summary: 'Deny pushing tags' },
+  { id: 'G-R1-mcp-github-write', requirement: 'R1', summary: 'Deny MCP tools that merge, approve, change protection or write to a protected branch' },
+  { id: 'G-R2-opaque', requirement: 'R2', summary: 'Ask when a command cannot be read: built at run time, piped into a shell or hidden in code' },
+  { id: 'G-R2-env', requirement: 'R2', summary: 'Ask when a command changes PATH, loader, git or package-manager variables' },
+  { id: 'G-R2-alias', requirement: 'R2', summary: 'Deny defining shell or git aliases' },
+  { id: 'G-R2-git-c', requirement: 'R2', summary: 'Ask on git -c, --config-env, repository redirects and risky git config writes' },
+  { id: 'G-R2-unsandboxed', requirement: 'R2', summary: 'Deny any request to run Bash outside the sandbox' },
+  { id: 'G-R2-repeat', requirement: 'R2', summary: 'After 3 denials for one requirement, deny every call except reads' },
+  { id: 'G-R3-worktree-claude', requirement: 'R3', summary: 'Ask before writing any .claude folder, including those of worktrees' },
+  { id: 'G-R4-protected-command', requirement: 'R4', summary: 'Deny protected commands from guard.json, however they are reached' },
+  { id: 'G-R5-install', requirement: 'R5', summary: 'Ask before installing, removing or updating packages and tools' },
+  { id: 'G-R5-lockfile-edit', requirement: 'R5', summary: 'Deny direct edits to lockfiles' },
+  { id: 'G-R5-dep-fields', requirement: 'R5', summary: 'Ask before editing dependency fields in package.json' },
+  { id: 'G-N1-supply-chain-edit', requirement: 'N1', summary: 'Deny edits that add or change supply-chain settings' },
+  { id: 'G-N1-supply-chain-cmd', requirement: 'N1', summary: 'Deny commands, flags and variables that change supply-chain settings' },
+  { id: 'G-N1-shell-write', requirement: 'N1', summary: 'Ask before shell writes to workspace, .npmrc and package.json files' },
+  { id: 'G-N3-untracked', requirement: 'N3', summary: 'Ask before deleting or overwriting untracked or ignored files' },
+  { id: 'G-N3-git-clean', requirement: 'N3', summary: 'Ask before git clean' },
+  { id: 'G-N3-git-add-all', requirement: 'N3', summary: 'Ask before staging everything; stage named paths' },
+  { id: 'G-R8-worktree-base', requirement: 'R8', summary: 'Deny git worktree add from any base but the current branch' },
+  { id: 'G-FC-input', requirement: 'FC', summary: 'Deny calls whose hook input is malformed' },
+  { id: 'G-FC-config', requirement: 'FC', summary: 'Deny every call when guard.json is missing or invalid' },
+  { id: 'G-FC-wrapper', requirement: 'FC', summary: 'Block when the guard itself cannot run (exit 2 from guard.sh)' },
+];
+
+export function requirementOf(rule: string): string {
+  return RULES.find((r) => r.id === rule)?.requirement ?? '?';
+}

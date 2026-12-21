@@ -1,0 +1,340 @@
+// git: pushes and commits that reach main (R1), aliases and -c (R2), worktree bases (R8),
+// and commands that drop untracked files or stage everything (N3).
+import { basename } from 'node:path';
+import type { Analysis, Cmd } from '../shell/analyze.ts';
+import { hasOption, parseGit, splitArgs, type GitInv } from '../shell/gitargs.ts';
+import { DYN, pathOf, type RWord } from '../shell/words.ts';
+import { isUnder } from '../state.ts';
+import { add, branchAt, isProtectedBranch, where, type RuleCtx } from './context.ts';
+
+const RISKY_CONFIG = /^(core\.(hookspath|pager|sshcommand|fsmonitor|editor|askpass|gitproxy|worktree)|credential\..*|include\..*|includeif\..*|filter\..*|diff\..*\.(textconv|command)|merge\..*\.driver|sequence\.editor|gpg\..*|protocol\..*|url\..*|remote\..*|branch\..*\.(pushremote|remote|merge)|push\..*|init\.templatedir|uploadpack\..*|receive\..*|http\..*|safe\.directory|pager\..*|interactive\.difffilter|instaweb\..*|web\.browser|browser\..*|mergetool\..*|difftool\..*|man\..*|help\.browser|submodule\..*|alias\..*)$/;
+
+export function checkGit(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
+  if (cmd.name !== 'git') return;
+  const inv = parseGit(cmd.argv.slice(1), cmd.cwd);
+  const at = where(cmd);
+  for (const c of inv.configs) {
+    if (c.key.startsWith('alias.')) add(ctx, 'G-R2-alias', 'deny', `git ${c.raw} defines a git alias, which would hide the real command${at}.`);
+    else add(ctx, 'G-R2-git-c', 'ask', `git ${c.raw} changes git settings for this one command${at}.`);
+  }
+  for (const r of inv.redirects) add(ctx, 'G-R2-git-c', 'ask', `git ${r} points git at another repository or program${at}.`);
+  const sub = inv.sub;
+  if (sub === null || sub.dynamic) return;
+  const s = sub.text;
+  if (s === 'credential' || s.startsWith('credential-')) {
+    add(ctx, 'G-R1-credentials', 'deny', `git ${s} reads or stores GitHub credentials; agents never touch tokens${at}.`);
+    return;
+  }
+  switch (s) {
+    case 'push':
+      push(cmd, inv, ctx);
+      return;
+    case 'commit':
+    case 'merge':
+    case 'cherry-pick':
+    case 'revert':
+    case 'am':
+    case 'pull':
+    case 'rebase':
+      commitOnMain(cmd, inv, s, ctx);
+      return;
+    case 'config':
+      gitConfig(inv, ctx, at);
+      return;
+    case 'worktree':
+      worktree(cmd, inv, ctx);
+      return;
+    case 'clean':
+      clean(inv, ctx, at);
+      return;
+    case 'add':
+      addAll(inv, ctx, at);
+      return;
+    case 'stash': {
+      const { options } = splitArgs(inv.args, ['-m', '--message', '--pathspec-from-file']);
+      if (hasOption(options, 'ua', ['--include-untracked', '--all'])) {
+        add(ctx, 'G-N3-untracked', 'ask', `git stash ${options.map((o) => o.text).join(' ')} also stashes untracked or ignored files, which can lose them${at}.`);
+      }
+      return;
+    }
+    case 'checkout':
+    case 'switch': {
+      const { options } = splitArgs(inv.args, ['-b', '-B', '-c', '-C', '--orphan', '--conflict']);
+      if (hasOption(options, 'f', ['--force', '--discard-changes'])) {
+        add(ctx, 'G-N3-untracked', 'ask', `git ${s} --force throws away local changes and can overwrite untracked files${at}.`);
+      }
+      return;
+    }
+  }
+}
+
+function push(cmd: Cmd, inv: GitInv, ctx: RuleCtx): void {
+  const at = where(cmd);
+  const deny = (rule: string, msg: string): void => add(ctx, rule, 'deny', msg + at + '.');
+  const ask = (rule: string, msg: string): void => add(ctx, rule, 'ask', msg + at + '.');
+  let all = false;
+  let mirror = false;
+  let tags = false;
+  let del = false;
+  let prune = false;
+  let force = false;
+  const positional: RWord[] = [];
+  const args = inv.args;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) break;
+    const t = a.text;
+    if (t === '--') {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (a.dynamic && t.startsWith(DYN)) {
+      positional.push(a);
+      continue;
+    }
+    if (t.startsWith('--')) {
+      const name = t.includes('=') ? t.slice(0, t.indexOf('=')) : t;
+      if (name === '--all' || name === '--branches') all = true;
+      else if (name === '--mirror') mirror = true;
+      else if (name === '--tags' || name === '--follow-tags') tags = true;
+      else if (name === '--delete') del = true;
+      else if (name === '--prune') prune = true;
+      else if (name === '--force' || name === '--force-with-lease' || name === '--force-if-includes') force = true;
+      else if (['--repo', '--receive-pack', '--exec'].includes(name)) {
+        ask('G-R1-push-unresolved', `git push ${t} changes where or how the push goes, which the guard cannot check`);
+        if (!t.includes('=')) i++;
+      } else if (['--push-option', '--signed', '--recurse-submodules'].includes(name) && !t.includes('=') && name === '--push-option') i++;
+      continue;
+    }
+    if (t.startsWith('-') && t.length > 1) {
+      for (const c of t.slice(1)) {
+        if (c === 'f') force = true;
+        else if (c === 'd') del = true;
+        else if (c === 'o') i++;
+      }
+      continue;
+    }
+    positional.push(a);
+  }
+  const cur = branchAt(cmd, inv.cwd, ctx);
+  const root = cur.root;
+  const refs = root === null ? { heads: new Set<string>(), tags: new Set<string>() } : ctx.git.refs(root);
+  if (mirror) deny('G-R1-push-main', 'git push --mirror pushes every branch, main included; only Manuel updates main');
+  if (all) {
+    const hit = [...refs.heads].filter((b) => isProtectedBranch(ctx, b));
+    if (hit.length > 0 || refs.heads.size === 0) deny('G-R1-push-main', `git push --all would push ${hit.join(', ') || 'every branch'}; only Manuel updates main`);
+  }
+  if (tags) deny('G-R1-tags', 'pushing tags publishes releases, which is Manuel\'s call');
+  if (force) ask('G-R1-force-push', 'a force push rewrites the remote branch');
+  if (prune) ask('G-R1-delete-remote-branch', 'git push --prune deletes remote branches');
+  const remote = positional[0];
+  const specs = positional.slice(1);
+  if (specs.length === 0 && !all && !mirror && !tags) {
+    if (!cur.known) {
+      ask('G-R1-push-unresolved', 'an earlier command on this line may switch branches, so the guard cannot tell which branch this push sends');
+      return;
+    }
+    if (cur.branch === null) {
+      if (root !== null) ask('G-R1-push-unresolved', 'HEAD is detached, so the guard cannot tell where this push goes');
+      return;
+    }
+    if (isProtectedBranch(ctx, cur.branch)) {
+      deny('G-R1-push-main', `this pushes the current branch, ${cur.branch}; only Manuel updates main. Push a feature branch and open a PR`);
+      return;
+    }
+    const up = root === null ? null : ctx.git.upstream(root, cur.branch);
+    if (up !== null && isProtectedBranch(ctx, up.branch)) {
+      deny('G-R1-push-main', `${cur.branch} tracks ${up.remote}/${up.branch}, so this push would update ${up.branch}`);
+      return;
+    }
+    if (remote === undefined && up === null) {
+      ask('G-R1-push-unresolved', `${cur.branch} has no upstream, so the guard cannot tell where a bare git push goes; name the remote and branch`);
+      return;
+    }
+    if (root !== null) {
+      const cfg = ctx.git.config(root);
+      const pushDefault = cfg.get('push.default')?.at(-1);
+      const remotePush = [...cfg.keys()].some((k) => /^remote\..*\.push$/.test(k));
+      if (pushDefault === 'matching' || remotePush) {
+        ask('G-R1-push-unresolved', 'the git config makes a bare push update more than the current branch; name the branch to push');
+      }
+    }
+    return;
+  }
+  for (let k = 0; k < specs.length; k++) {
+    const spec = specs[k];
+    if (spec === undefined) continue;
+    let t = spec.text;
+    if (t === 'tag') {
+      deny('G-R1-tags', `git push ${remote?.raw ?? ''} tag ${specs[k + 1]?.raw ?? ''} pushes a tag; releases are Manuel's call`);
+      k++;
+      continue;
+    }
+    if (t.startsWith('+')) {
+      ask('G-R1-force-push', `the refspec ${spec.raw} force-pushes`);
+      t = t.slice(1);
+    }
+    const colon = t.indexOf(':');
+    const src = colon < 0 ? t : t.slice(0, colon);
+    const dst = colon < 0 ? null : t.slice(colon + 1);
+    if (spec.dynamic || spec.glob) {
+      if (dst !== null && !dst.includes(DYN) && !spec.glob) {
+        classify(dst, src, true, del, spec.raw);
+        continue;
+      }
+      ask('G-R1-push-unresolved', `the guard cannot tell where the refspec ${spec.raw} pushes`);
+      continue;
+    }
+    const isDelete = del || (colon >= 0 && src === '');
+    classify(dst !== null && dst !== '' ? dst : src, src, dst !== null && dst !== '', isDelete, spec.raw);
+  }
+
+  function classify(name: string, src: string, explicitDst: boolean, isDelete: boolean, raw: string): void {
+    if (name.includes('*')) {
+      if (name.startsWith('refs/tags/')) deny('G-R1-tags', `the refspec ${raw} pushes every tag`);
+      else deny('G-R1-push-main', `the wildcard refspec ${raw} reaches main; only Manuel updates main`);
+      return;
+    }
+    let kind: 'branch' | 'tag' | 'other';
+    let ref = name;
+    if (name.startsWith('refs/heads/')) {
+      kind = 'branch';
+      ref = name.slice(11);
+    } else if (name.startsWith('refs/tags/')) {
+      kind = 'tag';
+      ref = name.slice(10);
+    } else if (name.startsWith('refs/')) kind = 'other';
+    else if (name === 'HEAD' || name === '@') {
+      if (!cur.known || cur.branch === null) {
+        ask('G-R1-push-unresolved', `the guard cannot tell which branch ${raw} pushes`);
+        return;
+      }
+      kind = 'branch';
+      ref = cur.branch;
+    } else if (!explicitDst && !refs.heads.has(name) && refs.tags.has(name)) kind = 'tag';
+    else if (explicitDst && refs.tags.has(src) && !refs.heads.has(name)) kind = 'tag';
+    else kind = 'branch';
+    if (kind === 'tag') {
+      deny('G-R1-tags', `${raw} pushes the tag ${ref}; releases are Manuel's call`);
+      return;
+    }
+    if (kind === 'other') {
+      ask('G-R1-push-unresolved', `${raw} pushes to ${name}, which is not a branch the guard knows`);
+      return;
+    }
+    if (isProtectedBranch(ctx, ref)) {
+      deny('G-R1-push-main', `${raw} ${isDelete ? 'deletes' : 'updates'} ${ref}; only Manuel updates main. Push a feature branch and open a PR`);
+      return;
+    }
+    if (isDelete) ask('G-R1-delete-remote-branch', `${raw} deletes the remote branch ${ref}`);
+  }
+}
+
+function commitOnMain(cmd: Cmd, inv: GitInv, sub: string, ctx: RuleCtx): void {
+  const { options } = splitArgs(inv.args, ['-m', '--message', '-F', '--file', '-C', '-c', '-s', '--strategy', '-X', '--strategy-option']);
+  const texts = options.map((o) => o.text);
+  if (texts.some((t) => ['--abort', '--quit', '--skip', '--show-current-patch'].includes(t))) return;
+  if (sub === 'pull' && texts.includes('--ff-only')) return;
+  const cur = branchAt(cmd, inv.cwd, ctx);
+  const at = where(cmd);
+  if (!cur.known) {
+    add(ctx, 'G-R1-commit-main', 'ask', `an earlier command on this line may switch branches, so the guard cannot tell whether git ${sub} runs on main${at}.`);
+    return;
+  }
+  if (cur.branch !== null && isProtectedBranch(ctx, cur.branch)) {
+    add(ctx, 'G-R1-commit-main', 'deny', `git ${sub} would change ${cur.branch}, a protected branch; only Manuel updates main. Work on a feature branch${at}.`);
+  }
+}
+
+function gitConfig(inv: GitInv, ctx: RuleCtx, at: string): void {
+  const { options, positional } = splitArgs(inv.args, ['--file', '-f', '--blob', '--type', '--default', '--comment', '--value']);
+  const texts = options.map((o) => o.text);
+  const verbs = ['set', 'unset', 'rename-section', 'remove-section', 'edit', 'get', 'list'];
+  const verb = positional[0] !== undefined && verbs.includes(positional[0].text) ? positional[0].text : null;
+  const keys = verb === null ? positional : positional.slice(1);
+  const readOnly = verb === 'get' || verb === 'list' ||
+    texts.some((t) => ['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list', '-l', '--get-color', '--get-colorbool'].includes(t)) ||
+    (verb === null && keys.length === 1 && !texts.some((t) => ['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit', '-e'].includes(t)));
+  if (readOnly) return;
+  if (verb === 'edit' || texts.includes('--edit') || texts.includes('-e')) {
+    add(ctx, 'G-R2-git-c', 'ask', `git config --edit opens the git config in an editor${at}.`);
+    return;
+  }
+  const key = keys[0];
+  if (key === undefined) return;
+  if (key.dynamic) {
+    add(ctx, 'G-R2-git-c', 'ask', `git config writes a setting whose name is only known at run time${at}.`);
+    return;
+  }
+  const k = key.text.toLowerCase();
+  if (k.startsWith('alias.')) add(ctx, 'G-R2-alias', 'deny', `git config ${key.raw} defines a git alias, which would hide the real command${at}.`);
+  else if (RISKY_CONFIG.test(k)) add(ctx, 'G-R2-git-c', 'ask', `git config ${key.raw} changes how git runs programs, pushes or authenticates${at}.`);
+}
+
+function worktree(cmd: Cmd, inv: GitInv, ctx: RuleCtx): void {
+  const at = where(cmd);
+  const action = inv.args[0]?.text;
+  if (action === 'remove') {
+    const { options } = splitArgs(inv.args.slice(1));
+    if (hasOption(options, 'f', ['--force'])) {
+      add(ctx, 'G-N3-untracked', 'ask', `git worktree remove --force deletes the worktree with any untracked or ignored files in it${at}.`);
+    }
+    return;
+  }
+  if (action !== 'add') return;
+  const { options, positional } = splitArgs(inv.args.slice(1), ['-b', '-B', '--orphan', '--reason']);
+  if (options.some((o) => o.text === '--orphan')) return;
+  const cur = branchAt(cmd, inv.cwd, ctx);
+  const path = positional[0];
+  const base = positional[1];
+  const current = cur.known ? cur.branch : null;
+  const deny = (msg: string): void =>
+    add(ctx, 'G-R8-worktree-base', 'deny', `${msg}; worktrees must branch from the current branch (${current ?? 'unknown'}) or HEAD${at}.`);
+  if (base === undefined) {
+    const newBranch = options.some((o) => ['-b', '-B', '--detach', '-d'].includes(o.text));
+    if (newBranch || path === undefined || path.dynamic || cur.root === null) return;
+    const name = basename(path.text);
+    if (ctx.git.refs(cur.root).heads.has(name) && name !== current) deny(`git worktree add ${path.raw} checks out the existing branch ${name}`);
+    return;
+  }
+  if (base.dynamic || base.glob) {
+    deny(`the guard cannot tell which commit ${base.raw} is`);
+    return;
+  }
+  const ok = base.text === 'HEAD' || base.text === '@' || (current !== null && base.text === current);
+  if (!ok) deny(`git worktree add starts from ${base.raw}`);
+}
+
+function clean(inv: GitInv, ctx: RuleCtx, at: string): void {
+  const { options } = splitArgs(inv.args, ['-e', '--exclude']);
+  const force = hasOption(options, 'f', ['--force']);
+  const dry = hasOption(options, 'n', ['--dry-run']);
+  if (dry && !force) return;
+  add(ctx, 'G-N3-git-clean', 'ask', `git clean deletes untracked${hasOption(options, 'xX', []) ? ' and ignored' : ''} files; run git clean -n first and ask Manuel${at}.`);
+}
+
+function addAll(inv: GitInv, ctx: RuleCtx, at: string): void {
+  const { options, positional, afterDashDash } = splitArgs(inv.args, ['--chmod', '--pathspec-from-file']);
+  const ask = (why: string): void =>
+    add(ctx, 'G-N3-git-add-all', 'ask', `${why}; stage named paths instead (git add <paths>), so placeholders and stray files stay out${at}.`);
+  if (hasOption(options, 'Af', ['--all', '--no-ignore-removal', '--force'])) {
+    ask(`git add ${options.map((o) => o.text).join(' ')} stages everything or forces ignored files`);
+    return;
+  }
+  if (options.some((o) => o.text.startsWith('--pathspec-from-file'))) {
+    ask('git add --pathspec-from-file stages paths the guard cannot see');
+    return;
+  }
+  const root = inv.cwd === null ? null : ctx.git.toplevel(inv.cwd);
+  for (const p of [...positional, ...(afterDashDash ?? [])]) {
+    if (p.dynamic || p.glob || /[*?[]/.test(p.text) || p.text.startsWith(':')) {
+      ask(`git add ${p.raw} is a pattern that can match everything`);
+      return;
+    }
+    const abs = pathOf(p, inv.cwd);
+    if (abs === null || root === null || isUnder(root, abs)) {
+      ask(`git add ${p.raw} stages the whole checkout`);
+      return;
+    }
+  }
+}

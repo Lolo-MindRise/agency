@@ -1,0 +1,70 @@
+// Runs every rule on one tool call and collects their findings.
+import { isAbsolute, normalize, resolve } from 'node:path';
+import { analyzeBash } from '../shell/analyze.ts';
+import { targetsOf } from '../shell/effects.ts';
+import { add, type RuleCtx } from './context.ts';
+import { checkEdit } from './edits.ts';
+import { checkTarget, checkToolPath } from './files.ts';
+import { checkGit } from './git.ts';
+import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from './github.ts';
+import { checkAlias, checkEnv, checkPackages } from './packages.ts';
+import { checkPackageRuns, checkProtected, protectedSet } from './protected.ts';
+
+export const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
+const WRITE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+function toolPath(input: Record<string, unknown>, ctx: RuleCtx): string | null {
+  const raw = input.file_path ?? input.notebook_path ?? input.path;
+  if (typeof raw !== 'string' || raw === '') return null;
+  return isAbsolute(raw) ? normalize(raw) : resolve(ctx.cwd, raw);
+}
+
+export function runRules(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
+  if (tool === 'Bash') {
+    bash(input, ctx);
+    return;
+  }
+  if (WRITE_TOOLS.has(tool)) {
+    const path = toolPath(input, ctx);
+    if (path === null) return;
+    checkToolPath(tool, path, ctx);
+    checkEdit(tool, input, path, ctx);
+    return;
+  }
+  if (READ_TOOLS.has(tool)) {
+    const path = toolPath(input, ctx);
+    if (path !== null && isSecretPath(path, ctx)) {
+      add(ctx, 'G-R1-credentials', 'deny', `${tool} on ${path}: that file holds credentials; agents never read tokens.`);
+    }
+    return;
+  }
+  if (tool.startsWith('mcp__')) checkMcp(tool, input, ctx);
+}
+
+function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
+  for (const [k, v] of Object.entries(input)) {
+    if (k.toLowerCase() === 'dangerouslydisablesandbox' && v !== false && v !== undefined) {
+      add(ctx, 'G-R2-unsandboxed', 'deny', 'this asks to run Bash outside the sandbox; commands always run sandboxed. If the sandbox blocks something, stop and report it.');
+    }
+  }
+  const command = input.command;
+  if (typeof command !== 'string') return;
+  const prot = protectedSet(ctx.config, ctx.env.projectDir, ctx.env.home, ctx.git);
+  const hints = [
+    ...ctx.config.protectedCommands.map((c) => (c.kind === 'node-script' ? c.path : c.script)),
+  ];
+  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.git, hints);
+  ctx.out.push(...a.findings);
+  for (const cmd of a.cmds) {
+    checkEnv(cmd, ctx);
+    checkAlias(cmd, ctx);
+    checkSecrets(cmd, ctx);
+    checkGit(cmd, a, ctx);
+    checkGh(cmd, a, ctx);
+    checkHttp(cmd, ctx);
+    checkPackages(cmd, ctx);
+    checkProtected(cmd, prot, ctx);
+    for (const t of targetsOf(cmd)) checkTarget(t, cmd, ctx);
+  }
+  checkPackageRuns(a, prot, ctx);
+}
