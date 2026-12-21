@@ -71,3 +71,17 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
   default one).
 - `path`: `"stub-node-fails"` puts a `node` that exits 1 first on `PATH`; `"empty"` runs
   with a `PATH` that has no `node` at all.
+
+## Mutation check
+
+`node tests/guard/mutation.ts [rule ...]` runs the whole corpus once per rule against a
+copy of the guard with that rule switched off (`main({ disabled })`; for `G-FC-wrapper`,
+a wrapper that does not fail closed). A rule whose removal leaves every case green has
+no case that really tests it, and the script exits 1. It prints two counts per rule:
+
+- **failing:** cases that fail as `cases.test.ts` judges them;
+- **decision:** cases whose decision itself changes, so the call would get through or be
+  downgraded. A rule with failing cases but no decision change is caught only because
+  its reason names it: other rules already stop those calls.
+
+It is not part of `node --test`: it runs the corpus 32 times (about 7 minutes).

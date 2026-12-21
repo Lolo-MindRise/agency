@@ -58,9 +58,9 @@ function envFor(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
   };
 }
 
-function exec(stdin: string, cwd: string, env: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function exec(stdin: string, cwd: string, env: NodeJS.ProcessEnv, guardSh: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('/bin/sh', [GUARD_SH, 'pre'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('/bin/sh', [guardSh, 'pre'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
@@ -76,8 +76,17 @@ function exec(stdin: string, cwd: string, env: NodeJS.ProcessEnv): Promise<{ sta
   });
 }
 
-/** Sends one hook call to the guard and classifies its answer. */
-export async function runGuard(call: Call, setup: CaseSetup, fx: Fixture, session: string = SESSION): Promise<Result> {
+/**
+ * Sends one hook call to the guard and classifies its answer. guardSh is only changed
+ * by the mutation check, to run a copy of the guard with one rule switched off.
+ */
+export async function runGuard(
+  call: Call,
+  setup: CaseSetup,
+  fx: Fixture,
+  session: string = SESSION,
+  guardSh: string = GUARD_SH,
+): Promise<Result> {
   const toolName = call.tool ?? 'Bash';
   const toolInput = call.tool !== undefined ? fill(call.input, fx) : { command: fill(call.cmd, fx) };
   const cwd = cwdFor(setup, fx);
@@ -93,7 +102,7 @@ export async function runGuard(call: Call, setup: CaseSetup, fx: Fixture, sessio
   };
   const stdin = setup.stdinRaw ?? JSON.stringify(payload);
   const start = performance.now();
-  const r = await exec(stdin, cwd, envFor(setup, fx));
+  const r = await exec(stdin, cwd, envFor(setup, fx), guardSh);
   const ms = performance.now() - start;
   const base = { status: r.status, stdout: r.stdout, stderr: r.stderr, ms };
   if (r.status === 2) return { ...base, decision: 'deny', reason: base.stderr };
