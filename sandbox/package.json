@@ -6,8 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "db:migrate": "node scripts/migrate.ts"
+    "test": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run",
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.ts"
   },
   "dependencies": {
     "next": "16.5.3",
