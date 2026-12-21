@@ -1,0 +1,39 @@
+name: guard-mutation
+
+# Runs the guard mutation check (tests/guard/mutation.ts) only when the guard or its
+# tests change: it runs the corpus once per rule, which takes several minutes.
+# Public repo: plain pull_request only. Never pull_request_target.
+on:
+  pull_request:
+    branches: [main, "integration/**"]
+    paths:
+      - "core/hooks/**"
+      - "tests/guard/**"
+      - ".github/workflows/guard-mutation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-mutation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The guard and its tests use only Node built-ins, so there is no install step.
+      - name: Set up Node (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Mutation check (every rule must be caught by at least one case)
+        run: node tests/guard/mutation.ts
