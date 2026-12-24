@@ -4,11 +4,13 @@
 // scripts and Makefiles. What it cannot follow becomes an ask (G-R2-opaque).
 import { readFileSync, statSync } from 'node:fs';
 import { basename, extname, relative, sep } from 'node:path';
+import { TOKEN_PATH_TEXT } from "../ghpaths.js";
 import { isUnder } from "../state.js";
 import { GIT_BUILTINS, parseGit, splitArgs } from "./gitargs.js";
 import { ParseError, parseScript, subsOf } from "./parser.js";
 import { PM_NAMES, parsePm, readPkg, selectPackages, nearestPkgDir } from "./pm.js";
-import { DYN, lit, literalPrefix, pathOf, resolveWord } from "./words.js";
+import { targetsOf } from "./effects.js";
+import { DYN, isShortGroup, lit, literalPrefix, pathOf, resolveWord, shortGroup } from "./words.js";
 const MAX_DEPTH = 8;
 const MAX_COMMANDS = 2000;
 const MAX_SCRIPT_BYTES = 1024 * 1024;
@@ -34,8 +36,6 @@ const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|npm|npx|yarn|bun|bunx|corepack|pip3?|
 /** Script text that names GitHub and makes a network call (checked together). */
 const GITHUB_TEXT = /github\.com/i;
 const NET_CALL = /\b(fetch|request|urlopen|urllib|requests|httpx|aiohttp|axios|undici|got|XMLHttpRequest|WebSocket|socket|net\.connect|tls\.connect|https?\.(get|request)|Net::HTTP|LWP|HTTP::Tiny|open-uri|curl|wget|file_get_contents)\b/;
-/** Mentions of the gh config folder or its token file (same as rules/github.ts). */
-const TOKEN_PATH_TEXT = /\.config\/gh(?![A-Za-z0-9_.-])|hosts\.ya?ml/i;
 const FS_WRITE = new RegExp([
     '\\b(fs|fsp|promises)\\.(unlink|rm|rmdir|writeFile|appendFile|truncate|rename|copyFile|cp|createWriteStream)(Sync)?\\b',
     '\\b(unlinkSync|rmSync|rmdirSync|writeFileSync|appendFileSync|truncateSync|renameSync|copyFileSync|cpSync)\\b',
@@ -68,7 +68,7 @@ const WRAPPERS = {
     strace: { values: ['-o', '-e', '-p', '-s', '-u', '-E', '-a', '-b', '-I', '-O', '-S', '-X', '-P'] },
     ltrace: { values: ['-o', '-e', '-p', '-s', '-u', '-n', '-a'] },
     'cross-env': { values: [], assigns: true },
-    env: { values: ['-u', '--unset', '-C', '--chdir'], assigns: true, chdir: ['-C', '--chdir'] },
+    env: { values: ['-u', '--unset', '-C', '--chdir'], assigns: true, chdir: ['-C', '--chdir'], dash: true },
     busybox: { values: [] },
     toybox: { values: [] },
     runuser: { values: ['-u', '-g', '-G', '--user', '--group', '--supp-group', '-s', '--shell'] },
@@ -338,22 +338,36 @@ export class Analyzer {
                 i++;
                 break;
             }
-            if (t.startsWith('-') && t.length > 1 && !a.dynamic) {
+            if (t === '-' && spec.dash === true && !a.dynamic)
+                continue;
+            const chdirTo = (v) => {
+                dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
+                textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
+            };
+            const eq = t.indexOf('=');
+            if (t.startsWith('--') && !(eq > 0 ? t.slice(0, eq) : t).includes(DYN)) {
                 if (spec.values.includes(t)) {
-                    const v = args[i + 1];
-                    if (spec.chdir?.includes(t) === true) {
-                        dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
-                        textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
-                    }
+                    if (spec.chdir?.includes(t) === true)
+                        chdirTo(args[i + 1]);
                     i++;
                 }
-                else if (t.startsWith('--') && t.includes('=')) {
-                    const k = t.slice(0, t.indexOf('='));
-                    if (spec.chdir?.includes(k) === true) {
-                        const v = { ...a, text: t.slice(k.length + 1) };
-                        dir = pathOf(v, dir);
-                        textDir = pathOf(v, textDir);
-                    }
+                else if (eq > 0) {
+                    const k = t.slice(0, eq);
+                    if (spec.chdir?.includes(k) === true)
+                        chdirTo({ ...a, text: t.slice(eq + 1), dynamic: t.slice(eq + 1).includes(DYN) });
+                }
+                continue;
+            }
+            // Short groups are read the way getopt does, so in env -iC /tmp git the value of -C
+            // is /tmp, and in sudo -Eu root git the value of -u is root: neither is the command.
+            if (isShortGroup(a)) {
+                const g = shortGroup(t, spec.values);
+                if (g.opt !== null) {
+                    const v = g.attached !== null ? { ...a, text: g.attached } : args[i + 1];
+                    if (g.takesNext)
+                        i++;
+                    if (spec.chdir?.includes(g.opt) === true)
+                        chdirTo(v);
                 }
                 continue;
             }
@@ -538,7 +552,7 @@ export class Analyzer {
             this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh; agents use gh for GitHub` });
         }
         if (TOKEN_PATH_TEXT.test(text)) {
-            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions the gh config folder or hosts.yml, which hold the gh token` });
+            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens` });
         }
     }
     interp(name, args, stdin, sc) {
@@ -693,9 +707,20 @@ export class Analyzer {
     /**
      * node --test: the targets are test files, folders or patterns. Their code runs in the
      * sandbox, so targets inside a checkout of this project (outside .claude folders) pass;
-     * a single file still gets the text check. Anything else asks.
+     * a single file still gets the text check. Anything else asks, and so does a target the
+     * guard cannot read first: one an earlier command on the same line writes, or a file
+     * that does not exist yet.
      */
     testTargets(targets, sc, name) {
+        // The current command is the last one emitted; everything before it ran earlier.
+        const written = this.cmds.slice(0, -1).flatMap((c) => targetsOf(c)).filter((t) => t.kind !== 'delete' && t.kind !== 'bulk-delete');
+        const writtenBefore = (p, exactTarget) => written.some((w) => {
+            if (w.path === null)
+                return true;
+            const a = w.exact ? w.path : literalPrefix(w.path);
+            const b = exactTarget ? p : literalPrefix(p);
+            return isUnder(a, b) || isUnder(b, a);
+        });
         const roots = this.git.worktreeRoots(this.projectDir);
         const where = (p) => {
             const root = roots.filter((r) => isUnder(p, r)).sort((x, y) => y.length - x.length)[0];
@@ -708,6 +733,9 @@ export class Analyzer {
             const w = sc.cwd === null ? 'outside' : where(sc.cwd);
             if (w !== 'ok')
                 this.opaque(`${name} --test runs the tests it finds in the current folder, ${why(w)}`);
+            else if (sc.cwd !== null && writtenBefore(sc.cwd, true)) {
+                this.opaque(`${name} --test runs the tests in the current folder, where an earlier command on this line writes files the guard cannot read first`);
+            }
             return;
         }
         for (const t of targets) {
@@ -721,7 +749,17 @@ export class Analyzer {
                 this.opaque(`${name} --test runs ${q(t.raw)}, ${why(w === 'ok' ? 'outside' : w)}`);
                 continue;
             }
-            if (readText(p) !== null)
+            // node --test expands patterns itself, so a quoted pattern is still a pattern.
+            const pattern = t.glob || /[*?[{]/.test(t.text);
+            if (writtenBefore(p, !pattern)) {
+                this.opaque(`${name} --test runs ${q(t.raw)}, which an earlier command on this line writes, so the guard cannot read it first`);
+                continue;
+            }
+            if (pattern || isDir(p))
+                continue;
+            if (readText(p) === null)
+                this.opaque(`${name} --test runs ${q(t.raw)}, which the guard cannot read`);
+            else
                 this.scriptFile(t, sc, name);
         }
     }

@@ -6,7 +6,7 @@ import { add } from "./context.js";
 import { checkEdit } from "./edits.js";
 import { checkTarget, checkToolPath } from "./files.js";
 import { checkGit } from "./git.js";
-import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath } from "./github.js";
+import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath, toolTokenPath } from "./github.js";
 import { checkAlias, checkEnv, checkPackages } from "./packages.js";
 import { checkPackageRuns, checkProtected, protectedSet } from "./protected.js";
 export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
@@ -19,9 +19,9 @@ function toolPath(input, ctx) {
 }
 export function runRules(tool, input, ctx) {
     if (tool !== 'Bash') {
-        const raw = input.file_path ?? input.notebook_path ?? input.path ?? (tool === 'Glob' ? input.pattern : undefined);
-        if (typeof raw === 'string' && mentionsTokenPath(raw)) {
-            add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: that folder holds the gh token, which reaches every repository Manuel can see.`);
+        const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
+        if (raw !== null) {
+            add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens.`);
         }
     }
     if (tool === 'Bash') {
@@ -60,7 +60,7 @@ function bash(input, ctx) {
         ...ctx.config.protectedCommands.map((c) => (c.kind === 'node-script' ? c.path : c.script)),
     ];
     if (mentionsTokenPath(command)) {
-        add(ctx, 'G-R1-gh-token-path', 'ask', 'the command mentions the gh config folder or hosts.yml, which hold the gh token; it reaches every repository Manuel can see.');
+        add(ctx, 'G-R1-gh-token-path', 'ask', 'the command mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens; agents never read tokens.');
     }
     const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
     ctx.out.push(...a.findings);
