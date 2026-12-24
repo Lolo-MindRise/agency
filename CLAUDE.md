@@ -47,3 +47,9 @@ truth; projects receive a pinned copy through the installer.
 - TypeScript in strict mode. No `any` without a comment explaining why.
 - Decisions go in `docs/decisions/NNNN-<title>.md`; never rewrite an accepted ADR, add a
   new one that supersedes it.
+- `gh` on this machine is old: GitHub rejects the classic Projects field it requests by
+  default. Use `gh pr view` with `--json <fields>`, and do not use `gh pr edit` until gh
+  is updated (Manuel updates it; agents do not).
+- Push with the branch named explicitly and without `-u`
+  (`git push origin feat/<topic>`): the sandbox protects `.git/config`, so git cannot
+  record the upstream. Manuel sets the upstream from his own terminal.

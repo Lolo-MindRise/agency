@@ -55,7 +55,9 @@ Until ADR-0002 takes effect (section 8), every commit and push is asked first.
   would be a collaborator on this repo, so a bot account with a fine-grained PAT cannot
   work here. This corrects the ADR-0003 idea recorded in plan 0002.
 - **The same list includes "Using fine-grained personal access token to call the Checks
-  API."** `gh pr checks` may not work with one; step 1 checks it.
+  API."** `gh pr checks` may not work with one; step 1 checks it. **Checked on
+  2026-12-24: `gh pr checks 2` works with the scoped token** (both jobs listed with their
+  status).
 - **A fine-grained PAT can be limited to selected repositories** ("Only select
   repositories").
 - **Workflow files need their own permission:** the docs' example token says "Includes
@@ -330,7 +332,8 @@ HOME) and both mutation modes.
   - Pull requests: read and write (`gh pr create`, `gh pr edit`, and the guard's
     `gh pr view --json baseRefName`);
   - Commit statuses: read and Actions: read (watching CI: `gh run view`, `gh pr checks`;
-    the Checks API is not available to fine-grained PATs at all);
+    GitHub lists the Checks API as unavailable to fine-grained PATs, but `gh pr checks`
+    works with the scoped token, checked on 2026-12-24);
   - **not** Workflows: a push that changes `.github/workflows/**` is then refused by GitHub,
     so workflow changes go through Manuel's own push;
   - **not** Administration, Secrets, Variables or anything at account level.
@@ -341,7 +344,8 @@ HOME) and both mutation modes.
     `gh auth git-credential` (Manuel's `~/.gitconfig`, checked), and gh reads
     `GH_CONFIG_DIR`, so `git push` uses the scoped token.
   - **Step 1 verifies:** `git push`, `gh pr create`, `gh pr checks` and `gh run view` with
-    the scoped token; whether the settings `env` reaches hooks (the guard's own gh calls);
+    the scoped token (2026-12-24: `git push` and `gh pr checks` work; `git push -u`
+    pushes but cannot record the upstream, because the sandbox protects `.git/config`); whether the settings `env` reaches hooks (the guard's own gh calls);
     and whether `env` accepts `~` or `$HOME`. If it needs an absolute path, it goes in
     `.claude/settings.local.json` instead of the committed file, and the policy test
     checks the committed side only (decision for Manuel then).
