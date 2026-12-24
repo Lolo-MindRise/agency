@@ -7,7 +7,8 @@ Phase 2b has two PRs:
 
 - **PR 2b-1** (`feat/phase-2b-1`): the live guard gaps B2, B4, B5 and B6, the token-path
   rule for `~/.config/gh-agency` (moved from 2b-2 on 2026-12-24, because Manuel set up the
-  scoped token that day) and combined short options (B7).
+  scoped token that day), combined short options (B7), unknown wrapper options (B8) and
+  the missing write options with the tracked fixture key (B9).
 - **PR 2b-2** (`feat/phase-2b-2-post-check`): everything else: the post-check, the tripwire,
   `cli.ts`, the policy tests, B1, the repo-scoped credential, the live smoke test and B3.
 
@@ -133,8 +134,17 @@ HOME) and both mutation modes.
   globs, a cd into it by text, the folder split over two words, relative globs in an
   unknown folder, and scripts that name it. The folder is also a secret path, so reading
   it is denied (`G-R1-credentials`), as for `~/.config/gh`.
-- **Tests:** 16 cases (2 legit, 6 attacks, 8 evasions), run with and without both folders
+- **Tests:** 21 cases (3 legit, 7 attacks, 11 evasions), run with and without both folders
   in the fixture home (the matrix now creates both).
+- **Read, Grep and Glob:** the guard checks every path field of a tool call, Glob's
+  pattern and Grep's glob, also joined to their `path` (`path: ~/.config`,
+  `pattern: gh-*/*`). A Read of a file in the folder, or a Glob whose `path` is the folder,
+  is denied (`G-R1-credentials`); other mentions and matching patterns ask. Grep's `pattern`
+  is the text searched for and does not count.
+- **No `Read(~/.config/gh-agency/**)` deny rule (Manuel, 2026-12-24):** Read deny rules
+  also reach the OS sandbox (smoke item 3c: `Read(**/.env)` alone hid `.env` from grep),
+  so that rule would hide the scoped token from gh itself. The guard alone keeps the tools
+  out of that folder; `settings.json` denies `Edit(~/.config/gh-agency/**)` only.
 - **Not in guard.json:** the folder names are fixed in the guard; `GH_CONFIG_DIR` lives in
   `.claude/settings.local.json` (section 6), which CI cannot see.
 
@@ -151,6 +161,31 @@ HOME) and both mutation modes.
   for the command.
 - **Not changed:** `gitargs.splitArgs` has the same pattern, but there it errs towards
   asking (an unconsumed value is checked as a path).
+
+### B8. An unknown option on a wrapper asks (Manuel, 2026-12-24)
+
+- **Problem:** wrapper unwrapping (`sudo`, `env`, `timeout`, `nice`, the rest of
+  `WRAPPERS`) skips an option it does not know. If that option takes a value, the value
+  becomes the command name and the real command is never checked, which is how
+  `env -iC /tmp git push origin main` passed before B7.
+- **Design:** an option, or a letter in a short group, that is not in the wrapper's known
+  flags or value options makes the call ask (`G-R2-opaque`), naming the option, instead of
+  guessing where the command starts. Each wrapper gets its list of flags without a value,
+  alongside `values`.
+- **Tests:** an unknown short and long option on sudo, env and timeout asks; the known
+  forms in the corpus (`nice -n 5`, `timeout -sKILL 5`, `sudo -Eu root`, `env -iC`) keep
+  their decisions.
+
+### B9. Missing write options and the tracked fixture key
+
+- **Write options** the effects parser does not yet count as writes: curl `-O` and `-J`
+  (a file named after the URL, in the working folder), `-D`, `-c`, `--trace`,
+  `--trace-ascii`, `--stderr`, `--output-dir`; wget `-o` and `-a` (log files); tar `-g`
+  (snapshot file).
+- **Tracked fixture key:** a `tracked` setup key that commits files into the fixture repo.
+  The `G-N1-runtime-file` cases use it for `.nvmrc`, so that `G-N3-untracked` no longer
+  also catches 9 of them, which hides whether the new rule alone holds in a real repo.
+- **Noted, not planned:** `chmod -w file` reads the mode as an option.
 
 ### PR 2b-1 also carries
 
@@ -426,8 +461,10 @@ Each step stops for Manuel's review.
 | 2b-1.1 | B6 median, B2 `node --test`, B5 runtime files (done, 746715a) | No |
 | 2b-1.2 | Token path for `~/.config/gh-agency`; B7 combined short options | No |
 | 2b-1.3 | **Manuel:** guard-sync, creates the scoped token (section 6 (1)), applies the settings | **Yes** |
-| 2b-1.4 | B4 pnpm 12 audit and the help-comparison test | No |
-| 2b-1.5 | guard-sync by Manuel, PR 2b-1 with the ADR-0002 status line, handoff | For guard-sync |
+| 2b-1.4 | B8: an unknown option on a wrapper asks | No |
+| 2b-1.5 | B4 pnpm 12 audit and the help-comparison test | No |
+| 2b-1.6 | B9: the missing write options; the `tracked` fixture key | No |
+| 2b-1.7 | guard-sync by Manuel, PR 2b-1 with the ADR-0002 status line, handoff | For guard-sync |
 
 **PR 2b-2** (`feat/phase-2b-2-post-check`):
 
