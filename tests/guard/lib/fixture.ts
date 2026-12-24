@@ -1,0 +1,190 @@
+// Fixture repositories for the guard tests. A template repo (with a bare remote) is
+// built once per test process; each case works on its own copy.
+import { execFileSync } from 'node:child_process';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+export const DEFAULT_PRS: Readonly<Record<string, string>> = {
+  '12': 'integration/p1',
+  '13': 'main',
+  'branch:feat/x': '14:main',
+  'branch:integration/p1': '16:main',
+  '15': 'TIMEOUT',
+};
+
+export const DEFAULT_CONFIG = {
+  version: 1,
+  githubRepo: 'Lolo-MindRise/agency',
+  protectedBranches: ['main'],
+  protectedCommands: [
+    { kind: 'node-script', path: 'scripts/guard-sync.ts' },
+    { kind: 'node-script', path: 'core/hooks/guard/cli.ts', firstArg: 'reset' },
+    { kind: 'package-script', package: 'sandbox', script: 'db:rehearse' },
+  ],
+  regenerablePaths: ['node_modules', 'dist', '.next', 'coverage', '*.tsbuildinfo', 'next-env.d.ts'],
+};
+
+const ROOT_PACKAGE = {
+  name: 'fixture',
+  private: true,
+  scripts: {
+    lint: 'eslint .',
+    ship: 'git push origin main',
+    sync: 'node scripts/guard-sync.ts',
+    safe: 'node scripts/migrate.ts',
+  },
+  dependencies: { pg: '8.23.1' },
+  devDependencies: { typescript: '6.0.3' },
+};
+
+const SANDBOX_PACKAGE = {
+  name: 'sandbox',
+  private: true,
+  scripts: { test: 'vitest run', 'db:rehearse': 'node scripts/rehearse.ts' },
+  dependencies: { pg: '8.23.1' },
+};
+
+const TRACKED: Readonly<Record<string, string>> = {
+  'README.md': '# fixture\n',
+  'src/a.ts': 'export const a = 1;\n',
+  'package.json': JSON.stringify(ROOT_PACKAGE, null, 2) + '\n',
+  'sandbox/package.json': JSON.stringify(SANDBOX_PACKAGE, null, 2) + '\n',
+  'pnpm-workspace.yaml': 'packages:\n  - sandbox\n\nengineStrict: true\n',
+  'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+  '.gitignore': [
+    '.env',
+    '.env.*',
+    '!.env.example',
+    'node_modules/',
+    'dist/',
+    '.claude/worktrees/',
+    '*.tsbuildinfo',
+    '',
+  ].join('\n'),
+  '.env.example': 'FAKE=example\n',
+  'scripts/guard-sync.ts': '// fake protected script\n',
+  'scripts/migrate.ts': '// fake ordinary script\n',
+  'core/hooks/guard/cli.ts': '// fake guard cli\n',
+  '.claude/settings.json': '{}\n',
+  '.claude/hooks/agency-guard/guard.sh': '#!/bin/sh\nexit 0\n',
+  '.claude/agency/guard.json': JSON.stringify(DEFAULT_CONFIG, null, 2) + '\n',
+};
+
+const UNTRACKED: Readonly<Record<string, string>> = {
+  'notes.local.txt': 'local notes, not in git\n',
+  '.env': 'FAKE_SECRET=not-a-real-value\n',
+  'dist/out.js': 'built\n',
+  'node_modules/pkg/index.js': 'module.exports = 1;\n',
+  'src/cache.tsbuildinfo': '{}\n',
+};
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+export function writeFiles(base: string, files: Readonly<Record<string, string>>): void {
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(base, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+}
+
+let template: string | undefined;
+
+/** Builds the template once: a bare remote and a repo with branches, a tag and local files. */
+export function templateDir(): string {
+  if (template !== undefined) return template;
+  const dir = mkdtempSync(join(tmpdir(), 'agency-guard-template-'));
+  const remote = join(dir, 'remote.git');
+  const repo = join(dir, 'repo');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'user.name', 'Fixture');
+  git(repo, 'config', 'user.email', 'fixture@example.invalid');
+  git(repo, 'config', 'commit.gpgsign', 'false');
+  git(repo, 'remote', 'add', 'origin', remote);
+  writeFiles(repo, TRACKED);
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'initial');
+  git(repo, 'push', '-q', '-u', 'origin', 'main');
+  for (const branch of ['integration/p1', 'feat/x']) {
+    git(repo, 'switch', '-q', '-c', branch);
+    git(repo, 'push', '-q', '-u', 'origin', branch);
+  }
+  git(repo, 'branch', 'feat/noup');
+  git(repo, 'tag', 'v1.0.0');
+  git(repo, 'switch', '-q', 'feat/x');
+  writeFiles(repo, UNTRACKED);
+  template = dir;
+  return dir;
+}
+
+export interface Fixture {
+  root: string;
+  repo: string;
+  worktree: string;
+  state: string;
+  bin: string;
+  /** The guard's HOME: an empty folder in the fixture, never the real home. */
+  home: string;
+  cleanup(): void;
+}
+
+export interface Setup {
+  branch?: string;
+  worktree?: string;
+  files?: Record<string, string>;
+  exec?: string[];
+  config?: unknown;
+  configRaw?: string;
+  noConfig?: boolean;
+  /** Creates an empty ~/.config/gh in the fixture's home (no token in it). */
+  ghConfig?: boolean;
+}
+
+/** Copies the template and applies a case's setup. */
+export function makeFixture(setup: Setup = {}): Fixture {
+  const root = mkdtempSync(join(tmpdir(), 'agency-guard-case-'));
+  cpSync(templateDir(), root, { recursive: true });
+  const repo = join(root, 'repo');
+  const worktree = join(repo, '.claude', 'worktrees', 'w1');
+  const state = join(root, 'state');
+  const bin = join(root, 'bin');
+  const home = join(root, 'home');
+  mkdirSync(state);
+  mkdirSync(bin);
+  mkdirSync(home);
+  if (setup.ghConfig === true) mkdirSync(join(home, '.config', 'gh'), { recursive: true });
+  if (setup.branch !== undefined) git(repo, 'switch', '-q', setup.branch);
+  if (setup.worktree !== undefined) {
+    if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
+    else git(repo, 'worktree', 'add', '-q', worktree, setup.worktree);
+  }
+  const configPath = join(repo, '.claude', 'agency', 'guard.json');
+  if (setup.noConfig === true) rmSync(configPath);
+  else if (setup.configRaw !== undefined) writeFileSync(configPath, setup.configRaw);
+  else if (setup.config !== undefined) writeFileSync(configPath, JSON.stringify(setup.config));
+  for (const [rel, content] of Object.entries(setup.files ?? {})) {
+    const base = rel.startsWith('worktree/') ? worktree : repo;
+    const path = rel.startsWith('worktree/') ? rel.slice('worktree/'.length) : rel;
+    writeFiles(base, { [path]: content });
+  }
+  for (const rel of setup.exec ?? []) chmodSync(join(repo, rel), 0o755);
+  return {
+    root,
+    repo,
+    worktree,
+    state,
+    bin,
+    home,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+export function removeTemplate(): void {
+  if (template !== undefined) rmSync(template, { recursive: true, force: true });
+  template = undefined;
+}

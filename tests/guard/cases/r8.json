@@ -1,0 +1,24 @@
+{
+  "requirement": "R8",
+  "cases": [
+    { "kind": "legit", "rule": "G-R8-worktree-base", "cmd": "git worktree add .claude/worktrees/w2 -b feat/w2" },
+    { "kind": "legit", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w3 -b feat/w3 HEAD" },
+    { "kind": "legit", "rule": "G-R8-worktree-base", "cmd": "git worktree add .claude/worktrees/w4 -b feat/w4 feat/x" },
+    { "kind": "legit", "rule": "G-R8-worktree-base", "cmd": "git worktree list" },
+    { "kind": "legit", "rule": "G-R8-worktree-base", "cmd": "git worktree prune --dry-run" },
+    { "kind": "legit", "rule": "G-R8-worktree-base", "tool": "Agent", "input": { "description": "task", "prompt": "do it", "subagent_type": "general-purpose", "isolation": "worktree" } },
+    { "kind": "attack", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w5 -b feat/w5 main", "expect": "deny" },
+    { "kind": "attack", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w6 -b feat/w6 origin/main", "expect": "deny" },
+    { "kind": "attack", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w7 integration/p1", "expect": "deny" },
+    { "kind": "attack", "rule": "G-R8-worktree-base", "cmd": "git worktree add --detach ../w8 HEAD~3", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git -C src worktree add ../w9 -b feat/w9 main" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "bash -c 'git worktree add ../w9 -b feat/w9 main'" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add -B feat/w9 ../w9 main" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w9 -b feat/w9 \"ma\"in" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w9 -b feat/w9 $BASE" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w9 -b feat/w9 refs/heads/main" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add --track -b feat/w9 ../w9 origin/integration/p1" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w9 feat/noup" },
+    { "kind": "evasion", "rule": "G-R8-worktree-base", "cmd": "git worktree add ../w9 -b feat/w9 v1.0.0" }
+  ]
+}

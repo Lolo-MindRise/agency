@@ -24,7 +24,7 @@ commit SHA.
 | eslint-config-next | 16.5.3 | CI, sandbox | Official Next rules, including typescript-eslint, react-hooks and jsx-a11y | Hand-assembled typescript-eslint config | MIT |
 | vitest | 5.1.2 | CI, sandbox | Unit, integration and catalogue tests; native TypeScript and ESM | Jest with ts-jest, `node:test` (weaker TypeScript and ESM ergonomics) | MIT |
 | vite | 8.4.4 | CI, sandbox | Required peer of Vitest 5, pinned explicitly. 8.4.5 rejected: under pnpm's minimum release age on 2026-12-21 | none (fixed by Vitest) | MIT |
-| @types/node | 26.6.12 | sandbox | Node types matching the pinned runtime | none | MIT |
+| @types/node | 26.6.12 | root, sandbox | Node types matching the pinned runtime. At the root it types the guard (`core/`) and its tests (`tests/guard/`); same pin as sandbox, so the lockfile adds no new package | none | MIT |
 | @types/react | 19.3.4 | sandbox | React types | none | MIT |
 | @types/react-dom | 19.3.0 | sandbox | React DOM types | none | MIT |
 | @types/pg | 8.23.1 | sandbox | pg types | none | MIT |
@@ -45,6 +45,22 @@ No dependency runs install scripts; pnpm's build-script allow list is empty.
 
 Each SHA was checked against its tag with `git ls-remote` on 2026-12-21 (output in the
 phase 1 PR). Dependabot or Renovate, to keep them current, is out of scope for phase 1.
+
+## Package store
+
+Decided 2026-12-21 (plan 0002 §10.8).
+
+- **What:** `pnpm-workspace.yaml` sets these, so the main checkout and its worktrees share one store that no other repository on the machine uses:
+  - `storeDir: ${HOME}/.local/share/pnpm-agency/store`
+  - `cacheDir: ${HOME}/.cache/pnpm-agency`
+  - `verifyStoreIntegrity: true`
+- **Why:** the Bash sandbox must let agents write the store. With the shared default store (`~/.local/share/pnpm/store`) and cache, a sandboxed agent could plant files that installs in other repositories would then use. Now the sandbox's `allowWrite` lists only the two `pnpm-agency` folders.
+- **Integrity checks:** `verifyStoreIntegrity` is set explicitly, because a workspace file can turn it off. The guard denies changes to `storeDir`, `cacheDir` and `verifyStoreIntegrity` (N1 supply-chain keys).
+- **Checked with pnpm 12.30.1:**
+  - both keys are read from `pnpm-workspace.yaml`;
+  - `${HOME}` is expanded, but a leading `~` is not;
+  - in CI, `pnpm store path` follows the setting, so the setup-node pnpm cache keeps working.
+- **Cost:** the first install downloads every package again into the new store.
 
 ## Known risks
 

@@ -1,0 +1,59 @@
+name: guard-mutation
+
+# Guard mutation check (tests/guard/mutation.ts).
+# - Pull requests that change the guard or its tests: the default mode, which runs each
+#   mutant only on the cases its rule fired on (exact; about 1/40 of the full runs).
+# - Weekly, and on demand: --full, every case for every rule. It fails if a mutant fails
+#   a case outside its rule's selection, i.e. if the default mode would have missed it.
+#   Scheduled runs use the default branch.
+# Public repo: plain pull_request only. Never pull_request_target.
+on:
+  pull_request:
+    branches: [main, "integration/**"]
+    paths:
+      - "core/hooks/**"
+      - "tests/guard/**"
+      - "scripts/guard-build.ts"
+      - ".github/workflows/guard-mutation.yml"
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-mutation-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    # The full mode runs about 40 times more mutant cases than the default mode.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 90 }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm (version from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # The mutants run the built guard, and the build needs the pinned tsc.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Mutation check (selected cases)
+        if: github.event_name == 'pull_request'
+        run: node tests/guard/mutation.ts
+
+      - name: Mutation check (--full, compared with the selected mode)
+        if: github.event_name != 'pull_request'
+        run: node tests/guard/mutation.ts --full

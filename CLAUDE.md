@@ -14,8 +14,16 @@ truth; projects receive a pinned copy through the installer.
 
 - **Only Manuel merges into `main`.** Work on a branch and open a PR. Never push to
   `main`, never run `gh pr merge` against `main`, never change branch protection.
-- **Ask before committing or pushing** until the guard (phase 2) is in place. After
-  that, ADR-0002 will state what agents may do on their own branches.
+- **Commits, pushes, PRs and merges follow ADR-0002** (`docs/decisions/0002-agent-autonomy.md`),
+  but only while it is in effect: guard enabled, sandbox running, no tripwire. Until then,
+  or whenever one of those fails, ask before every commit and push.
+- **Bash runs sandboxed.** Never ask to run a command outside the sandbox and never try
+  to; if the sandbox blocks something, stop and report it. Never start a new Claude Code
+  session inside a worktree.
+- **Never work around a block.** When the sandbox, a permission rule or the guard blocks
+  an action, do not retry it with another tool, path or command (for example the Edit or
+  Write tool after a shell write failed in the sandbox). Stop and ask Manuel.
+- **Stage named paths.** Use `git add <paths>`, not `git add -A`, `.` or `--all`.
 - **No dependency without justification.** Every new package or tool gets an entry in
   `docs/dependencies.md` (what, why, alternatives, licence) in the same PR. Installing
   or removing packages always asks.
@@ -32,6 +40,8 @@ truth; projects receive a pinned copy through the installer.
 
 - English for code, commits, docs and comments. Catalan for UI strings only in Andorran
   B2B products (not in this repo).
+- Run commands in their plain form, one per call (`pnpm lint`, then `pnpm typecheck`).
+  Loops, run-time variables and redirects to run-time paths make the guard ask.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
 - Branches: `feat/<topic>`, `fix/<topic>`, `chore/<topic>`, `docs/<topic>`.
 - TypeScript in strict mode. No `any` without a comment explaining why.

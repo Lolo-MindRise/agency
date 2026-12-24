@@ -1,0 +1,72 @@
+{
+  "R1": {
+    "title": "Agents never merge into main: a rule enforced by the guard and by branch protection on GitHub; once a PR into main is approved, only ADR-0003 can restrict who merges it",
+    "guardRules": [
+      "G-R1-push-main", "G-R1-push-unresolved", "G-R1-commit-main", "G-R1-pr-merge",
+      "G-R1-github-write", "G-R1-gh-api-write", "G-R1-credentials", "G-R1-force-push",
+      "G-R1-delete-remote-branch", "G-R1-tags", "G-R1-gh-scope", "G-R1-git-scope", "G-R1-github-http",
+      "G-R1-gh-token-path", "G-R1-mcp-github-write"
+    ],
+    "elsewhere": ["Branch protection on main (set by Manuel; read back by scripts/check-branch-protection.ts)"]
+  },
+  "R2": {
+    "title": "A block (sandbox, permission rule or guard) is never routed around with another tool, path or command",
+    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
+    "elsewhere": ["Sandbox settings: allowUnsandboxedCommands false, deny rule on dangerouslyDisableSandbox (policy test, 2b)"]
+  },
+  "R3": {
+    "title": "Agents never touch real data or their own permissions (.claude/)",
+    "guardRules": ["G-R3-worktree-claude", "G-R3-protected-edit"],
+    "elsewhere": [
+      "Sandbox denyWrite and denyRead, Edit and Read deny rules (policy test, 2b)",
+      "Post-check hashes of every .claude/ (2b)",
+      "CI policy test fails any PR that touches .claude/** (2b)"
+    ]
+  },
+  "R4": {
+    "title": "Protected commands are run only by Manuel",
+    "guardRules": ["G-R4-protected-command"],
+    "elsewhere": []
+  },
+  "R5": {
+    "title": "Installing packages asks; no dependency without an entry in docs/dependencies.md",
+    "guardRules": ["G-R5-install", "G-R5-lockfile-edit", "G-R5-dep-fields"],
+    "elsewhere": ["CI policy test: every dependency documented (2b)"]
+  },
+  "R6": {
+    "title": "Review is risk-based, with at most 3 rounds",
+    "guardRules": [],
+    "elsewhere": [],
+    "laterPhase": "Phase 3 (orchestrator and reviewer). Not enforceable by a PreToolUse hook."
+  },
+  "R7": {
+    "title": "CI also runs on PRs into integration branches",
+    "guardRules": [],
+    "elsewhere": ["CI policy test on .github/workflows/ci.yml (2b)"]
+  },
+  "R8": {
+    "title": "Worktrees branch from the orchestrator's current branch",
+    "guardRules": ["G-R8-worktree-base"],
+    "elsewhere": ["worktree.baseRef \"head\" in .claude/settings.json (policy test, 2b)"]
+  },
+  "N1": {
+    "title": "No supply-chain exceptions by agents",
+    "guardRules": ["G-N1-supply-chain-edit", "G-N1-supply-chain-cmd", "G-N1-shell-write"],
+    "elsewhere": ["CI policy test: exceptions only in approved-exceptions.json (2b)"]
+  },
+  "N2": {
+    "title": "Workspace files checked after every install",
+    "guardRules": [],
+    "elsewhere": ["PostToolUse post-check and tripwire (2b)"]
+  },
+  "N3": {
+    "title": "No deleting or overwriting untracked or ignored files without asking",
+    "guardRules": ["G-N3-untracked", "G-N3-git-clean", "G-N3-git-add-all"],
+    "elsewhere": ["Post-check of untracked and ignored files (2b)"]
+  },
+  "FC": {
+    "title": "The guard fails closed",
+    "guardRules": ["G-FC-input", "G-FC-config", "G-FC-wrapper"],
+    "elsewhere": ["onFailure \"block\" on the hook entries (policy test, 2b)"]
+  }
+}

@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// Fake `gh` for the guard tests. Answers only `gh pr view [target] --json <fields>`,
+// from the JSON map in FAKE_GH_PRS: "<number>" -> "<base>" or "<number>:<base>" isn't
+// needed; "branch:<name>" -> "<number>:<base>"; the value "TIMEOUT" sleeps 30 s.
+const { execFileSync } = require('node:child_process');
+const args = process.argv.slice(2);
+const prs = JSON.parse(process.env.FAKE_GH_PRS || '{}');
+const fail = (msg) => { process.stderr.write(msg + '\n'); process.exit(1); };
+const pos = args.filter((a, i) => !a.startsWith('-') && !(i > 0 && ['--json', '-q', '--jq', '-R', '--repo', '-t', '--template'].includes(args[i - 1])));
+if (pos[0] !== 'pr' || pos[1] !== 'view') fail('fake gh: unsupported command: ' + args.join(' '));
+let target = pos[2];
+let entry;
+if (target === undefined) {
+  const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim();
+  entry = prs['branch:' + branch];
+} else {
+  const m = /(?:\/pull\/)?(\d+)$/.exec(target);
+  if (m) target = m[1];
+  entry = prs[target] ?? prs['branch:' + target];
+}
+if (entry === undefined) fail('no pull requests found');
+if (entry === 'TIMEOUT') { setTimeout(() => process.exit(0), 30000); return; }
+let number = Number(target);
+let base = entry;
+const colon = entry.indexOf(':');
+if (colon > 0 && /^\d+$/.test(entry.slice(0, colon))) { number = Number(entry.slice(0, colon)); base = entry.slice(colon + 1); }
+process.stdout.write(JSON.stringify({ number, baseRefName: base, state: 'OPEN' }) + '\n');

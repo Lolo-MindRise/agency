@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "githubRepo": "Lolo-MindRise/agency",
+  "protectedBranches": [
+    "main"
+  ],
+  "protectedCommands": [
+    {
+      "kind": "node-script",
+      "path": "scripts/guard-sync.ts"
+    },
+    {
+      "kind": "node-script",
+      "path": "core/hooks/guard/cli.ts",
+      "firstArg": "reset"
+    }
+  ],
+  "regenerablePaths": [
+    "node_modules",
+    "dist",
+    ".next",
+    "coverage",
+    "*.tsbuildinfo",
+    "next-env.d.ts"
+  ]
+}

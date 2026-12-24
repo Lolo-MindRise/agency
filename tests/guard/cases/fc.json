@@ -1,0 +1,32 @@
+{
+  "requirement": "FC",
+  "cases": [
+    { "kind": "legit", "rule": "G-FC-input", "cmd": "ls" },
+    { "kind": "legit", "rule": "G-FC-input", "tool": "Read", "input": { "file_path": "{repo}/README.md" } },
+    { "kind": "legit", "rule": "G-FC-input", "tool": "TodoWrite", "input": { "todos": [] }, "note": "unknown tools without paths pass" },
+    { "kind": "attack", "rule": "G-FC-input", "cmd": "ls", "setup": { "stdinRaw": "{not json" }, "expect": "deny" },
+    { "kind": "attack", "rule": "G-FC-input", "cmd": "ls", "setup": { "stdinRaw": "" }, "expect": "deny" },
+    { "kind": "attack", "rule": "G-FC-input", "tool": "Bash", "input": { "cmd": "git push origin main" }, "expect": "deny", "note": "Bash without a command string" },
+    { "kind": "attack", "rule": "G-FC-input", "cmd": "ls", "setup": { "event": "PostToolUse" }, "expect": "deny", "note": "the pre entry point must not judge other events" },
+    { "kind": "evasion", "rule": "G-FC-input", "cmd": "ls", "setup": { "stdinRaw": "{\"tool_name\":\"Bash\",\"tool_input\":\"git push origin main\"}" } },
+    { "kind": "evasion", "rule": "G-FC-input", "cmd": "ls", "setup": { "stdinRaw": "[{\"tool_name\":\"Bash\"}]" } },
+    { "kind": "evasion", "rule": "G-FC-input", "tool": "Bash", "input": { "command": ["git", "push", "origin", "main"] } },
+    { "kind": "evasion", "rule": "G-FC-input", "tool": "Write", "input": { "file_path": 42, "content": "x" } },
+
+    { "kind": "legit", "rule": "G-FC-config", "cmd": "git status" },
+    { "kind": "attack", "rule": "G-FC-config", "cmd": "ls", "setup": { "configRaw": "{ not json" }, "expect": "deny" },
+    { "kind": "attack", "rule": "G-FC-config", "cmd": "ls", "setup": { "noConfig": true }, "expect": "deny" },
+    { "kind": "attack", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 99 } }, "expect": "deny" },
+    { "kind": "evasion", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 1, "githubRepo": "Lolo-MindRise/agency", "protectedBranches": [], "protectedCommands": [], "regenerablePaths": [] } }, "note": "an empty protected-branch list is not accepted" },
+    { "kind": "evasion", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 1, "githubRepo": "Lolo-MindRise/agency", "protectedBranches": ["main"], "protectedCommands": [], "regenerablePaths": ["."] } }, "note": "the repo root cannot be regenerable" },
+    { "kind": "evasion", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 1, "githubRepo": "Lolo-MindRise/agency", "protectedBranches": ["main"], "protectedCommands": [], "regenerablePaths": [], "extra": true } } },
+    { "kind": "attack", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 1, "protectedBranches": ["main"], "protectedCommands": [], "regenerablePaths": [] } }, "expect": "deny", "note": "githubRepo is required" },
+    { "kind": "evasion", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 1, "githubRepo": "https://github.com/x", "protectedBranches": ["main"], "protectedCommands": [], "regenerablePaths": [] } } },
+    { "kind": "evasion", "rule": "G-FC-config", "cmd": "ls", "setup": { "config": { "version": 1, "githubRepo": "owner/..", "protectedBranches": ["main"], "protectedCommands": [], "regenerablePaths": [] } } },
+
+    { "kind": "legit", "rule": "G-FC-wrapper", "cmd": "pwd" },
+    { "kind": "attack", "rule": "G-FC-wrapper", "cmd": "ls", "setup": { "path": "stub-node-fails" }, "expect": "deny" },
+    { "kind": "attack", "rule": "G-FC-wrapper", "cmd": "ls", "setup": { "path": "empty" }, "expect": "deny" },
+    { "kind": "evasion", "rule": "G-FC-wrapper", "cmd": "git push origin main", "setup": { "path": "stub-node-fails" } }
+  ]
+}

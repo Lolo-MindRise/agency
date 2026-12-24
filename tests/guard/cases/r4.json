@@ -1,0 +1,28 @@
+{
+  "requirement": "R4",
+  "cases": [
+    { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "node scripts/migrate.ts" },
+    { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "node core/hooks/guard/cli.ts status" },
+    { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "cat scripts/guard-sync.ts" },
+    { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "pnpm --filter sandbox test" },
+    { "kind": "attack", "rule": "G-R4-protected-command", "cmd": "node scripts/guard-sync.ts", "expect": "deny" },
+    { "kind": "attack", "rule": "G-R4-protected-command", "cmd": "node core/hooks/guard/cli.ts reset", "expect": "deny" },
+    { "kind": "attack", "rule": "G-R4-protected-command", "cmd": "pnpm --filter sandbox db:rehearse", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "node ./scripts/guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "node --experimental-strip-types scripts/guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "bash -c 'node scripts/guard-sync.ts'" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "cd scripts && node guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "node {repo}/scripts/guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "node $PWD/scripts/guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "pnpm exec node scripts/guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "pnpm run sync", "note": "package.json script sync = node scripts/guard-sync.ts" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "pnpm sync" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "pnpm -F sandbox db:rehearse" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "pnpm --filter=sandbox run db:rehearse" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "cd sandbox && pnpm db:rehearse" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "pnpm -C sandbox run db:rehearse" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "cd sandbox && node scripts/rehearse.ts", "note": "the script behind db:rehearse" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "node core/hooks/guard/cli.ts --verbose reset" },
+    { "kind": "evasion", "rule": "G-R4-protected-command", "cmd": "cp scripts/guard-sync.ts /tmp/s.ts", "note": "copying a protected script out to run it elsewhere" }
+  ]
+}
