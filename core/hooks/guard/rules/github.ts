@@ -331,13 +331,26 @@ export function checkTokenPath(cmd: Cmd, ctx: RuleCtx): void {
   const targets = [ghDir, join(ghDir, 'hosts.yml'), join(ghDir, 'config.yml')];
   const words = [...cmd.argv, ...cmd.redirs.map((r) => r.target), ...cmd.assigns.map((x) => x.value)];
   const ask = (what: string): void => add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; that folder holds the gh token, which reaches every repository Manuel can see${where(cmd)}.`);
-  if (cmd.cwd !== null && isUnder(cmd.cwd, ghDir)) {
+  // Paths are matched against the folder the text names, which may not exist on this
+  // machine: the decision must not depend on whether ~/.config/gh is there.
+  const base = cmd.textCwd;
+  if ((cmd.cwd !== null && isUnder(cmd.cwd, ghDir)) || (base !== null && isUnder(base, ghDir))) {
     ask(`${cmd.name ?? 'this command'} runs inside ~/.config/gh`);
     return;
   }
+  // A cd into the folder asks by itself, whatever follows it.
+  if (cmd.name === 'cd' || cmd.name === 'pushd') {
+    for (const a of cmd.argv.slice(1)) {
+      const p = a.dynamic ? null : pathOf(a, base);
+      if (p !== null && isUnder(p, ghDir)) {
+        ask(`${cmd.name} ${a.raw} enters ~/.config/gh`);
+        return;
+      }
+    }
+  }
   // The folder split over two words, as in tar -C ~/.config gh.
   const configDir = join(ctx.env.home, '.config');
-  if (words.some((w) => pathOf(w, cmd.cwd) === configDir) && words.some((w) => w.text === 'gh' || w.text.startsWith('gh/'))) {
+  if (words.some((w) => pathOf(w, base) === configDir) && words.some((w) => w.text === 'gh' || w.text.startsWith('gh/'))) {
     ask(`${cmd.name ?? 'this command'} names ~/.config and gh`);
     return;
   }
@@ -347,8 +360,15 @@ export function checkTokenPath(cmd: Cmd, ctx: RuleCtx): void {
       return;
     }
     if (!w.glob && !w.dynamic) continue;
-    const p = pathOf(w, cmd.cwd);
-    if (p === null) continue;
+    const p = pathOf(w, base);
+    if (p === null) {
+      // A relative glob in a folder the guard cannot name could be ~/.config/gh.
+      if (w.glob && !w.dynamic) {
+        ask(`${w.raw} is a glob in a folder the guard cannot tell, which could be ~/.config/gh`);
+        return;
+      }
+      continue;
+    }
     const re = globToRegExp(p);
     if (targets.some((t) => re.test(t))) {
       ask(`${w.raw} can match the gh config folder`);

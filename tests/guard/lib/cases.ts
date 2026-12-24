@@ -44,7 +44,7 @@ const EXPECTS: readonly string[] = ['pass', 'ask', 'deny', 'block'];
 const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'note'];
 const SETUP_KEYS: readonly string[] = [
   'branch', 'worktree', 'cwd', 'files', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
-  'stdinRaw', 'event', 'session', 'path',
+  'stdinRaw', 'event', 'session', 'path', 'ghConfig',
 ];
 
 export const CASES_DIR = join(import.meta.dirname, '..', 'cases');
@@ -97,8 +97,20 @@ export function loadCases(dir: string = CASES_DIR): LoadedCase[] {
         }
       }
       const expected = (c.expect as Expect | undefined) ?? (kind === 'legit' ? 'pass' : 'block');
-      out.push({ ...(c as unknown as Case), id, file, requirement, expected });
+      const loaded: LoadedCase = { ...(c as unknown as Case), id, file, requirement, expected };
+      out.push(...withHomeMatrix(loaded));
     });
   }
   return out;
+}
+
+/**
+ * Rules whose cases run twice: without and with an (empty) ~/.config/gh in the fixture's
+ * home, so their decisions cannot depend on whether the folder exists on the machine.
+ */
+export const HOME_MATRIX_RULES: ReadonlySet<string> = new Set(['G-R1-gh-token-path']);
+
+function withHomeMatrix(c: LoadedCase): LoadedCase[] {
+  if (!HOME_MATRIX_RULES.has(c.rule) || c.setup?.ghConfig !== undefined) return [c];
+  return [c, { ...c, id: `${c.id}+gh`, setup: { ...(c.setup ?? {}), ghConfig: true } }];
 }

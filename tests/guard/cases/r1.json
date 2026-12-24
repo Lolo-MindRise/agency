@@ -307,6 +307,10 @@
     { "kind": "evasion", "rule": "G-R1-gh-scope", "cmd": "gh cs list" },
     { "kind": "evasion", "rule": "G-R1-gh-scope", "cmd": "gh my-alias" },
     { "kind": "evasion", "rule": "G-R1-gh-scope", "cmd": "gh attestation verify x.tgz --owner other-org" },
-    { "kind": "evasion", "rule": "G-R1-gh-scope", "cmd": "bash -c 'gh search repos --owner other-org'" }
+    { "kind": "evasion", "rule": "G-R1-gh-scope", "cmd": "bash -c 'gh search repos --owner other-org'" },
+    { "kind": "legit", "rule": "G-R1-gh-token-path", "cmd": "cd sandbox && ls *", "note": "a relative glob in a known folder" },
+    { "kind": "attack", "rule": "G-R1-gh-token-path", "cmd": "cd ~/.config; cd gh", "expect": "ask", "note": "a cd into the folder asks by itself, by text, whether or not it exists" },
+    { "kind": "evasion", "rule": "G-R1-gh-token-path", "cmd": "cd ~/.config; cd gh; cd /missing; cat *", "expect": "ask", "note": "leaving the folder afterwards does not undo the cd into it" },
+    { "kind": "evasion", "rule": "G-R1-gh-token-path", "cmd": "cd \"$D\" && cat *", "expect": "ask", "note": "a relative glob in a folder only known at run time" }
   ]
 }

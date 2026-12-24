@@ -33,7 +33,14 @@ export interface Cmd {
   argv: RWord[];
   /** Base name of the command word, or null when there is none or it is dynamic. */
   name: string | null;
+  /** The working folder, confirmed on disk; null when unknown. Disk-based rules use this. */
   cwd: string | null;
+  /**
+   * The working folder as the path text names it, even when a cd target does not exist
+   * on disk. Only for rules that match paths (G-R1-gh-token-path), never for disk checks:
+   * a cd that fails leaves the shell in the old folder.
+   */
+  textCwd: string | null;
   assigns: CmdAssign[];
   redirs: CmdRedir[];
   stdin: Stdin;
@@ -57,6 +64,8 @@ export interface Analysis {
 
 interface Scope {
   cwd: string | null;
+  /** See Cmd.textCwd. Undefined means the same as cwd. */
+  textCwd?: string | null;
   depth: number;
   via: string;
 }
@@ -159,6 +168,10 @@ function isDir(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+function textCwdOf(sc: Scope): string | null {
+  return sc.textCwd === undefined ? sc.cwd : sc.textCwd;
 }
 
 function q(s: string): string {
@@ -279,14 +292,14 @@ export class Analyzer {
 
   private emit(argv: RWord[], assigns: CmdAssign[], redirs: CmdRedir[], stdin: Stdin, sc: Scope): Cmd {
     const cmd: Cmd = {
-      argv, name: null, cwd: sc.cwd, assigns, redirs, stdin, via: sc.via, branchChanged: new Set(this.changed),
+      argv, name: null, cwd: sc.cwd, textCwd: textCwdOf(sc), assigns, redirs, stdin, via: sc.via, branchChanged: new Set(this.changed),
     };
     this.cmds.push(cmd);
     return cmd;
   }
 
   private nested(sc: Scope, via: string): Scope {
-    return { cwd: sc.cwd, depth: sc.depth + 1, via: `${sc.via}${via} → ` };
+    return { cwd: sc.cwd, textCwd: textCwdOf(sc), depth: sc.depth + 1, via: `${sc.via}${via} → ` };
   }
 
   run(argv: RWord[], assigns: CmdAssign[], redirs: CmdRedir[], stdin: Stdin, sc: Scope): void {
@@ -317,9 +330,9 @@ export class Analyzer {
     }
     if (spec !== undefined) {
       if ((name === 'runuser' || name === 'su') && this.dashC(args, sc, name)) return;
-      const inner = this.unwrap(spec, args, sc.cwd);
+      const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
       if (inner.argv.length > 0) {
-        this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd });
+        this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd, textCwd: inner.textCwd });
       }
       return;
     }
@@ -335,6 +348,7 @@ export class Analyzer {
         return;
       case 'popd':
         sc.cwd = null;
+        sc.textCwd = null;
         return;
       case 'eval':
         if (args.some((a) => a.dynamic)) this.opaque('eval runs a command that is only known at run time');
@@ -376,9 +390,15 @@ export class Analyzer {
     }
   }
 
-  private unwrap(spec: WrapSpec, args: RWord[], cwd: string | null): { argv: RWord[]; assigns: CmdAssign[]; cwd: string | null } {
+  private unwrap(
+    spec: WrapSpec,
+    args: RWord[],
+    cwd: string | null,
+    textCwd: string | null = cwd,
+  ): { argv: RWord[]; assigns: CmdAssign[]; cwd: string | null; textCwd: string | null } {
     let skip = spec.skip ?? 0;
     let dir = cwd;
+    let textDir = textCwd;
     const assigns: CmdAssign[] = [];
     let i = 0;
     for (; i < args.length; i++) {
@@ -392,11 +412,18 @@ export class Analyzer {
       if (t.startsWith('-') && t.length > 1 && !a.dynamic) {
         if (spec.values.includes(t)) {
           const v = args[i + 1];
-          if (spec.chdir?.includes(t) === true) dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
+          if (spec.chdir?.includes(t) === true) {
+            dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
+            textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
+          }
           i++;
         } else if (t.startsWith('--') && t.includes('=')) {
           const k = t.slice(0, t.indexOf('='));
-          if (spec.chdir?.includes(k) === true) dir = pathOf({ ...a, text: t.slice(k.length + 1) }, dir);
+          if (spec.chdir?.includes(k) === true) {
+            const v = { ...a, text: t.slice(k.length + 1) };
+            dir = pathOf(v, dir);
+            textDir = pathOf(v, textDir);
+          }
         }
         continue;
       }
@@ -411,7 +438,7 @@ export class Analyzer {
       }
       break;
     }
-    return { argv: args.slice(i), assigns, cwd: dir };
+    return { argv: args.slice(i), assigns, cwd: dir, textCwd: textDir };
   }
 
   private envSplit(args: RWord[], sc: Scope): void {
@@ -448,12 +475,22 @@ export class Analyzer {
     return false;
   }
 
+  /**
+   * cwd follows a cd only when the target is confirmed on disk: a cd that fails leaves the
+   * shell where it was, so disk-based rules must not look in the named folder. textCwd
+   * follows the path text, for rules that match paths.
+   */
   private cd(args: RWord[], sc: Scope): void {
     const t = args.find((a) => !['-L', '-P', '-e', '-@', '--'].includes(a.text));
-    if (t === undefined) sc.cwd = this.home;
-    else if (t.dynamic || t.glob || t.text === '-') sc.cwd = null;
-    else {
+    if (t === undefined) {
+      sc.cwd = this.home;
+      sc.textCwd = this.home;
+    } else if (t.dynamic || t.glob || t.text === '-') {
+      sc.cwd = null;
+      sc.textCwd = null;
+    } else {
       const p = pathOf(t, sc.cwd);
+      sc.textCwd = pathOf(t, textCwdOf(sc));
       sc.cwd = p !== null && isDir(p) ? p : null;
     }
   }
@@ -474,6 +511,7 @@ export class Analyzer {
     const inner = this.nested(sc, `source ${f.raw}`);
     this.analyzeText(text, inner, stdin);
     sc.cwd = inner.cwd;
+    sc.textCwd = textCwdOf(inner);
   }
 
   private shell(name: string, args: RWord[], stdin: Stdin, sc: Scope): void {
@@ -798,7 +836,10 @@ export class Analyzer {
         j++;
       }
       const scope = this.nested(sc, `find ${t}`);
-      if (t.endsWith('dir')) scope.cwd = null;
+      if (t.endsWith('dir')) {
+        scope.cwd = null;
+        scope.textCwd = null;
+      }
       this.run(inner, [], [], { kind: 'inherit' }, scope);
       i = j;
     }

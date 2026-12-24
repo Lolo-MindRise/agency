@@ -1,6 +1,6 @@
 {
   "R1": {
-    "title": "Agents never merge into main; branch protection on GitHub",
+    "title": "Agents never merge into main: a rule enforced by the guard and by branch protection on GitHub; once a PR into main is approved, only ADR-0003 can restrict who merges it",
     "guardRules": [
       "G-R1-push-main", "G-R1-push-unresolved", "G-R1-commit-main", "G-R1-pr-merge",
       "G-R1-github-write", "G-R1-gh-api-write", "G-R1-credentials", "G-R1-force-push",
@@ -10,7 +10,7 @@
     "elsewhere": ["Branch protection on main (set by Manuel; read back by scripts/check-branch-protection.ts)"]
   },
   "R2": {
-    "title": "A guard block is never routed around",
+    "title": "A block (sandbox, permission rule or guard) is never routed around with another tool, path or command",
     "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
     "elsewhere": ["Sandbox settings: allowUnsandboxedCommands false, deny rule on dangerouslyDisableSandbox (policy test, 2b)"]
   },

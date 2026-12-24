@@ -128,6 +128,8 @@ export interface Fixture {
   worktree: string;
   state: string;
   bin: string;
+  /** The guard's HOME: an empty folder in the fixture, never the real home. */
+  home: string;
   cleanup(): void;
 }
 
@@ -139,6 +141,8 @@ export interface Setup {
   config?: unknown;
   configRaw?: string;
   noConfig?: boolean;
+  /** Creates an empty ~/.config/gh in the fixture's home (no token in it). */
+  ghConfig?: boolean;
 }
 
 /** Copies the template and applies a case's setup. */
@@ -149,8 +153,11 @@ export function makeFixture(setup: Setup = {}): Fixture {
   const worktree = join(repo, '.claude', 'worktrees', 'w1');
   const state = join(root, 'state');
   const bin = join(root, 'bin');
+  const home = join(root, 'home');
   mkdirSync(state);
   mkdirSync(bin);
+  mkdirSync(home);
+  if (setup.ghConfig === true) mkdirSync(join(home, '.config', 'gh'), { recursive: true });
   if (setup.branch !== undefined) git(repo, 'switch', '-q', setup.branch);
   if (setup.worktree !== undefined) {
     if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
@@ -172,6 +179,7 @@ export function makeFixture(setup: Setup = {}): Fixture {
     worktree,
     state,
     bin,
+    home,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 }

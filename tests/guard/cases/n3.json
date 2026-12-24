@@ -81,6 +81,8 @@
     { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "git add src/.." },
     { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "cd src && git add .." },
     { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "git -C src add -A" },
-    { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "git add -f .env" }
+    { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "git add -f .env" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cd missing-dir; rm notes.local.txt", "expect": "ask", "note": "the cd fails, so rm runs in the repo and deletes the untracked file" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cd missing-dir || rm notes.local.txt", "expect": "ask" }
   ]
 }

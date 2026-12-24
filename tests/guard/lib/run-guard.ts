@@ -1,7 +1,6 @@
 // Runs the real guard entry point (sh core/hooks/guard.sh pre) for one case.
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_PRS, type Fixture } from './fixture.ts';
 import type { Call, CaseSetup } from './cases.ts';
@@ -22,7 +21,7 @@ export interface Result {
 
 function fill(value: unknown, fx: Fixture): unknown {
   if (typeof value === 'string') {
-    return value.replaceAll('{repo}', fx.repo).replaceAll('{worktree}', fx.worktree).replaceAll('{home}', homedir());
+    return value.replaceAll('{repo}', fx.repo).replaceAll('{worktree}', fx.worktree).replaceAll('{home}', fx.home);
   }
   if (Array.isArray(value)) return value.map((v) => fill(v, fx));
   if (typeof value === 'object' && value !== null) {
@@ -40,7 +39,8 @@ function cwdFor(setup: CaseSetup, fx: Fixture): string {
   throw new Error(`unknown cwd ${cwd}`);
 }
 
-function envFor(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
+/** The guard's environment. HOME is the fixture's, so no decision depends on this machine. */
+export function guardEnv(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
   let path = `${FAKE_BIN}:${process.env.PATH ?? ''}`;
   if (setup.path === 'stub-node-fails') {
     writeFileSync(join(fx.bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
@@ -49,7 +49,7 @@ function envFor(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
     path = fx.bin;
   }
   return {
-    HOME: process.env.HOME,
+    HOME: fx.home,
     PATH: path,
     LANG: 'C.UTF-8',
     CLAUDE_PROJECT_DIR: fx.repo,
@@ -102,7 +102,7 @@ export async function runGuard(
   };
   const stdin = setup.stdinRaw ?? JSON.stringify(payload);
   const start = performance.now();
-  const r = await exec(stdin, cwd, envFor(setup, fx), guardSh);
+  const r = await exec(stdin, cwd, guardEnv(setup, fx), guardSh);
   const ms = performance.now() - start;
   const base = { status: r.status, stdout: r.stdout, stderr: r.stderr, ms };
   if (r.status === 2) return { ...base, decision: 'deny', reason: base.stderr };

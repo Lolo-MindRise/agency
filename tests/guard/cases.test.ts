@@ -4,8 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
+import { homedir } from 'node:os';
 import { buildGuard } from '../../scripts/guard-build.ts';
-import { removeTemplate } from './lib/fixture.ts';
+import { HOME_MATRIX_RULES } from './lib/cases.ts';
+import { makeFixture, removeTemplate } from './lib/fixture.ts';
+import { guardEnv } from './lib/run-guard.ts';
 import { describeCall, loadCases, runCase, verdict } from './lib/verdict.ts';
 
 const cases = loadCases();
@@ -19,6 +22,30 @@ describe('guard cases', { concurrency: 8 }, () => {
       assert.equal(wrong, null, wrong ?? '');
     });
   }
+});
+
+describe('guard test isolation', () => {
+  test('the guard runs with the fixture home, never the real one', () => {
+    const fx = makeFixture();
+    try {
+      const home = guardEnv({}, fx).HOME ?? '';
+      assert.equal(home, fx.home);
+      assert.notEqual(home, homedir());
+      assert.ok(home.startsWith(`${fx.root}/`), `HOME ${home} is outside the fixture`);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  test('cases of home-dependent rules run without and with ~/.config/gh', () => {
+    const matrix = cases.filter((c) => HOME_MATRIX_RULES.has(c.rule));
+    assert.ok(matrix.length > 0, 'no cases for the home matrix');
+    const ids = new Set(matrix.map((c) => c.id));
+    for (const c of matrix) {
+      if (c.id.endsWith('+gh')) assert.equal(c.setup?.ghConfig, true, `${c.id} must create ~/.config/gh`);
+      else assert.ok(c.setup?.ghConfig !== undefined || ids.has(`${c.id}+gh`), `${c.id} has no variant with ~/.config/gh`);
+    }
+  });
 });
 
 describe('guard speed', () => {
