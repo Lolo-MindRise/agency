@@ -83,6 +83,14 @@
     { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "git -C src add -A" },
     { "kind": "evasion", "rule": "G-N3-git-add-all", "cmd": "git add -f .env" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cd missing-dir; rm notes.local.txt", "expect": "ask", "note": "the cd fails, so rm runs in the repo and deletes the untracked file" },
-    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cd missing-dir || rm notes.local.txt", "expect": "ask" }
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cd missing-dir || rm notes.local.txt", "expect": "ask" },
+    { "kind": "legit", "rule": "G-N3-untracked", "cmd": "curl -sSo /tmp/x.json https://registry.npmjs.org/x", "note": "a short-option group whose value is outside the project" },
+    { "kind": "legit", "rule": "G-N3-untracked", "cmd": "curl -sH\"Accept: application/json\" https://registry.npmjs.org/x", "note": "the o inside -H's value is not an option" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "curl -so notes.local.txt https://registry.npmjs.org/x", "expect": "ask", "note": "-s and -o in one group" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "curl -sLo notes.local.txt https://registry.npmjs.org/x", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "curl -onotes.local.txt https://registry.npmjs.org/x", "expect": "ask", "note": "the value attached to -o" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "wget -qO notes.local.txt https://registry.npmjs.org/x", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "sort -uo notes.local.txt src/a.ts", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cp -ft . /tmp/notes.local.txt", "expect": "ask", "note": "-t's value in a group: the file lands in the project" }
   ]
 }

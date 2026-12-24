@@ -12,7 +12,7 @@ import { GIT_BUILTINS, parseGit, splitArgs } from './gitargs.ts';
 import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } from './parser.ts';
 import { PM_NAMES, parsePm, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
 import { targetsOf } from './effects.ts';
-import { DYN, lit, literalPrefix, pathOf, resolveWord, type RWord } from './words.ts';
+import { DYN, isShortGroup, lit, literalPrefix, pathOf, resolveWord, shortGroup, type RWord } from './words.ts';
 
 export type Stdin =
   | { kind: 'inherit' }
@@ -117,6 +117,8 @@ interface WrapSpec {
   skip?: number;
   assigns?: boolean;
   chdir?: readonly string[];
+  /** A lone `-` is an option, not the command (env - cmd is env -i cmd). */
+  dash?: boolean;
 }
 
 const WRAPPERS: Record<string, WrapSpec> = {
@@ -144,7 +146,7 @@ const WRAPPERS: Record<string, WrapSpec> = {
   strace: { values: ['-o', '-e', '-p', '-s', '-u', '-E', '-a', '-b', '-I', '-O', '-S', '-X', '-P'] },
   ltrace: { values: ['-o', '-e', '-p', '-s', '-u', '-n', '-a'] },
   'cross-env': { values: [], assigns: true },
-  env: { values: ['-u', '--unset', '-C', '--chdir'], assigns: true, chdir: ['-C', '--chdir'] },
+  env: { values: ['-u', '--unset', '-C', '--chdir'], assigns: true, chdir: ['-C', '--chdir'], dash: true },
   busybox: { values: [] },
   toybox: { values: [] },
   runuser: { values: ['-u', '-g', '-G', '--user', '--group', '--supp-group', '-s', '--shell'] },
@@ -409,21 +411,30 @@ export class Analyzer {
         i++;
         break;
       }
-      if (t.startsWith('-') && t.length > 1 && !a.dynamic) {
+      if (t === '-' && spec.dash === true && !a.dynamic) continue;
+      const chdirTo = (v: RWord | undefined): void => {
+        dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
+        textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
+      };
+      const eq = t.indexOf('=');
+      if (t.startsWith('--') && !(eq > 0 ? t.slice(0, eq) : t).includes(DYN)) {
         if (spec.values.includes(t)) {
-          const v = args[i + 1];
-          if (spec.chdir?.includes(t) === true) {
-            dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
-            textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
-          }
+          if (spec.chdir?.includes(t) === true) chdirTo(args[i + 1]);
           i++;
-        } else if (t.startsWith('--') && t.includes('=')) {
-          const k = t.slice(0, t.indexOf('='));
-          if (spec.chdir?.includes(k) === true) {
-            const v = { ...a, text: t.slice(k.length + 1) };
-            dir = pathOf(v, dir);
-            textDir = pathOf(v, textDir);
-          }
+        } else if (eq > 0) {
+          const k = t.slice(0, eq);
+          if (spec.chdir?.includes(k) === true) chdirTo({ ...a, text: t.slice(eq + 1), dynamic: t.slice(eq + 1).includes(DYN) });
+        }
+        continue;
+      }
+      // Short groups are read the way getopt does, so in env -iC /tmp git the value of -C
+      // is /tmp, and in sudo -Eu root git the value of -u is root: neither is the command.
+      if (isShortGroup(a)) {
+        const g = shortGroup(t, spec.values);
+        if (g.opt !== null) {
+          const v = g.attached !== null ? { ...a, text: g.attached } : args[i + 1];
+          if (g.takesNext) i++;
+          if (spec.chdir?.includes(g.opt) === true) chdirTo(v);
         }
         continue;
       }
