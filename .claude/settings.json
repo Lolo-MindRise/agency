@@ -39,7 +39,8 @@
         "~/.npmrc",
         "~/dev/**",
         "/mnt/**",
-        "~/.claude/.credentials.json"
+        "~/.claude/.credentials.json",
+        "~/.config/gh/**"
       ]
     }
   },
@@ -95,6 +96,7 @@
       "Edit(~/.aws/**)",
       "Edit(~/.gnupg/**)",
       "Edit(~/.config/gh/**)",
+      "Edit(~/.config/gh-agency/**)",
       "Edit(~/.npmrc)",
       "Edit(~/.netrc)",
       "Edit(~/.claude/.credentials.json)",
@@ -117,7 +119,8 @@
       "Read(~/.npmrc)",
       "Read(~/dev/**)",
       "Read(//mnt/**)",
-      "Read(~/.claude/.credentials.json)"
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.config/gh/**)"
     ]
   },
   "hooks": {
