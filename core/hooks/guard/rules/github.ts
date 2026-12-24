@@ -1,6 +1,6 @@
 // GitHub: gh pr merge, gh api and curl writes, GitHub settings, credentials, MCP tools (R1).
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { Analysis, Cmd } from '../shell/analyze.ts';
 import { pathOf, type RWord } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
@@ -322,6 +322,30 @@ export function githubReposIn(text: string): string[] {
 /** Commands, tool inputs and scripts that mention a gh config folder or hosts.yml. */
 export function mentionsTokenPath(text: string): boolean {
   return TOKEN_PATH_TEXT.test(text);
+}
+
+/**
+ * The token-path check for Read, Grep, Glob and the edit tools: every path field, and a
+ * Glob pattern or Grep glob joined to the path it applies to, as text and as a pattern.
+ * Returns the text that names or can match a gh config folder, or null.
+ */
+export function toolTokenPath(tool: string, input: Record<string, unknown>, home: string, cwd: string): string | null {
+  const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+  const expand = (p: string): string => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
+  const base = str(input.path);
+  // Glob's pattern is a path pattern; Grep's pattern is a content regex and its glob is the path pattern.
+  const pathPattern = str(tool === 'Glob' ? input.pattern : tool === 'Grep' ? input.glob : undefined);
+  const texts = [str(input.file_path), str(input.notebook_path), base, pathPattern].filter((t): t is string => t !== null);
+  if (pathPattern !== null && base !== null && !isAbsolute(expand(pathPattern))) texts.push(`${base}/${pathPattern}`);
+  const targets = ghConfigDirs(home).flatMap((d) => [d, join(d, 'hosts.yml'), join(d, 'config.yml')]);
+  for (const t of texts) {
+    if (mentionsTokenPath(t)) return t;
+    if (!/[*?[{]/.test(t)) continue;
+    const p = expand(t);
+    const re = globToRegExp(isAbsolute(p) ? p : join(cwd, p));
+    if (targets.some((x) => re.test(x) || re.test(`${x}/`))) return t;
+  }
+  return null;
 }
 
 /** The same check on what the analyzer resolved: unquoted words, globs and the working folder. */

@@ -6,7 +6,7 @@ import { add, type RuleCtx } from './context.ts';
 import { checkEdit } from './edits.ts';
 import { checkTarget, checkToolPath } from './files.ts';
 import { checkGit } from './git.ts';
-import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath } from './github.ts';
+import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath, toolTokenPath } from './github.ts';
 import { checkAlias, checkEnv, checkPackages } from './packages.ts';
 import { checkPackageRuns, checkProtected, protectedSet } from './protected.ts';
 
@@ -21,8 +21,8 @@ function toolPath(input: Record<string, unknown>, ctx: RuleCtx): string | null {
 
 export function runRules(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
   if (tool !== 'Bash') {
-    const raw = input.file_path ?? input.notebook_path ?? input.path ?? (tool === 'Glob' ? input.pattern : undefined);
-    if (typeof raw === 'string' && mentionsTokenPath(raw)) {
+    const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
+    if (raw !== null) {
       add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens.`);
     }
   }
