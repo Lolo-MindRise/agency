@@ -58,7 +58,7 @@ export function checkTarget(t, cmd, ctx) {
             add(ctx, 'G-R5-lockfile-edit', 'deny', `${t.how} changes ${short(ctx, t.path)} by hand; lockfiles change only through an approved install${at}.`);
         }
         if (SUPPLY_CHAIN_FILES.has(b)) {
-            add(ctx, 'G-N1-shell-write', 'ask', `${t.how} changes ${short(ctx, t.path)}, which holds dependency and supply-chain settings; use the Edit tool so the guard can check the result${at}.`);
+            add(ctx, 'G-N1-shell-write', 'ask', `${t.how} changes ${short(ctx, t.path)}, which holds dependency and supply-chain settings. This change needs Manuel: do not retry it with another tool or command${at}.`);
         }
     }
     untracked(t, cmd, ctx, at);

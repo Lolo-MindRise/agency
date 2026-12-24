@@ -94,6 +94,9 @@ function isDir(path) {
         return false;
     }
 }
+function textCwdOf(sc) {
+    return sc.textCwd === undefined ? sc.cwd : sc.textCwd;
+}
 function q(s) {
     const one = s.replaceAll('\n', ' ');
     return `"${one.length > 60 ? `${one.slice(0, 57)}...` : one}"`;
@@ -216,13 +219,13 @@ export class Analyzer {
     }
     emit(argv, assigns, redirs, stdin, sc) {
         const cmd = {
-            argv, name: null, cwd: sc.cwd, assigns, redirs, stdin, via: sc.via, branchChanged: new Set(this.changed),
+            argv, name: null, cwd: sc.cwd, textCwd: textCwdOf(sc), assigns, redirs, stdin, via: sc.via, branchChanged: new Set(this.changed),
         };
         this.cmds.push(cmd);
         return cmd;
     }
     nested(sc, via) {
-        return { cwd: sc.cwd, depth: sc.depth + 1, via: `${sc.via}${via} → ` };
+        return { cwd: sc.cwd, textCwd: textCwdOf(sc), depth: sc.depth + 1, via: `${sc.via}${via} → ` };
     }
     run(argv, assigns, redirs, stdin, sc) {
         this.budget--;
@@ -256,9 +259,9 @@ export class Analyzer {
         if (spec !== undefined) {
             if ((name === 'runuser' || name === 'su') && this.dashC(args, sc, name))
                 return;
-            const inner = this.unwrap(spec, args, sc.cwd);
+            const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
             if (inner.argv.length > 0) {
-                this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd });
+                this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd, textCwd: inner.textCwd });
             }
             return;
         }
@@ -276,6 +279,7 @@ export class Analyzer {
                 return;
             case 'popd':
                 sc.cwd = null;
+                sc.textCwd = null;
                 return;
             case 'eval':
                 if (args.some((a) => a.dynamic))
@@ -319,9 +323,10 @@ export class Analyzer {
                 return;
         }
     }
-    unwrap(spec, args, cwd) {
+    unwrap(spec, args, cwd, textCwd = cwd) {
         let skip = spec.skip ?? 0;
         let dir = cwd;
+        let textDir = textCwd;
         const assigns = [];
         let i = 0;
         for (; i < args.length; i++) {
@@ -336,14 +341,19 @@ export class Analyzer {
             if (t.startsWith('-') && t.length > 1 && !a.dynamic) {
                 if (spec.values.includes(t)) {
                     const v = args[i + 1];
-                    if (spec.chdir?.includes(t) === true)
+                    if (spec.chdir?.includes(t) === true) {
                         dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
+                        textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
+                    }
                     i++;
                 }
                 else if (t.startsWith('--') && t.includes('=')) {
                     const k = t.slice(0, t.indexOf('='));
-                    if (spec.chdir?.includes(k) === true)
-                        dir = pathOf({ ...a, text: t.slice(k.length + 1) }, dir);
+                    if (spec.chdir?.includes(k) === true) {
+                        const v = { ...a, text: t.slice(k.length + 1) };
+                        dir = pathOf(v, dir);
+                        textDir = pathOf(v, textDir);
+                    }
                 }
                 continue;
             }
@@ -358,7 +368,7 @@ export class Analyzer {
             }
             break;
         }
-        return { argv: args.slice(i), assigns, cwd: dir };
+        return { argv: args.slice(i), assigns, cwd: dir, textCwd: textDir };
     }
     envSplit(args, sc) {
         const k = args.findIndex((a) => a.text === '-S' || a.text.startsWith('-S') || a.text.startsWith('--split-string'));
@@ -401,14 +411,24 @@ export class Analyzer {
         }
         return false;
     }
+    /**
+     * cwd follows a cd only when the target is confirmed on disk: a cd that fails leaves the
+     * shell where it was, so disk-based rules must not look in the named folder. textCwd
+     * follows the path text, for rules that match paths.
+     */
     cd(args, sc) {
         const t = args.find((a) => !['-L', '-P', '-e', '-@', '--'].includes(a.text));
-        if (t === undefined)
+        if (t === undefined) {
             sc.cwd = this.home;
-        else if (t.dynamic || t.glob || t.text === '-')
+            sc.textCwd = this.home;
+        }
+        else if (t.dynamic || t.glob || t.text === '-') {
             sc.cwd = null;
+            sc.textCwd = null;
+        }
         else {
             const p = pathOf(t, sc.cwd);
+            sc.textCwd = pathOf(t, textCwdOf(sc));
             sc.cwd = p !== null && isDir(p) ? p : null;
         }
     }
@@ -429,6 +449,7 @@ export class Analyzer {
         const inner = this.nested(sc, `source ${f.raw}`);
         this.analyzeText(text, inner, stdin);
         sc.cwd = inner.cwd;
+        sc.textCwd = textCwdOf(inner);
     }
     shell(name, args, stdin, sc) {
         let wantC = false;
@@ -801,8 +822,10 @@ export class Analyzer {
                 j++;
             }
             const scope = this.nested(sc, `find ${t}`);
-            if (t.endsWith('dir'))
+            if (t.endsWith('dir')) {
                 scope.cwd = null;
+                scope.textCwd = null;
+            }
             this.run(inner, [], [], { kind: 'inherit' }, scope);
             i = j;
         }
