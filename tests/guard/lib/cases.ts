@@ -105,8 +105,8 @@ export function loadCases(dir: string = CASES_DIR): LoadedCase[] {
 }
 
 /**
- * Rules whose cases run twice: without and with an (empty) ~/.config/gh in the fixture's
- * home, so their decisions cannot depend on whether the folder exists on the machine.
+ * Rules whose cases run twice: without and with (empty) ~/.config/gh and ~/.config/gh-agency
+ * in the fixture's home, so their decisions cannot depend on whether the folders exist.
  */
 export const HOME_MATRIX_RULES: ReadonlySet<string> = new Set(['G-R1-gh-token-path']);
 

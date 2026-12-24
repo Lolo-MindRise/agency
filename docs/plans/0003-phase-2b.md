@@ -5,7 +5,9 @@ Follows plan 0002 (phase 2a, merged as PR #2, 2fec1ae). Phase 2 exits after PR 2
 
 Phase 2b has two PRs:
 
-- **PR 2b-1** (`feat/phase-2b-1`): the live guard gaps B2, B4, B5 and B6.
+- **PR 2b-1** (`feat/phase-2b-1`): the live guard gaps B2, B4, B5 and B6, the token-path
+  rule for `~/.config/gh-agency` (moved from 2b-2 on 2026-12-24, because Manuel set up the
+  scoped token that day) and combined short options (B7).
 - **PR 2b-2** (`feat/phase-2b-2-post-check`): everything else: the post-check, the tripwire,
   `cli.ts`, the policy tests, B1, the repo-scoped credential, the live smoke test and B3.
 
@@ -123,6 +125,33 @@ HOME) and both mutation modes.
 
 - **Design:** one `t.diagnostic` line, so CI shows the median on green runs.
 
+### Token path for `~/.config/gh-agency` (moved here from 2b-2.5)
+
+- **Design:** the gh token folders live in one module, `core/hooks/guard/ghpaths.ts`
+  (`gh` and `gh-agency`), used by both the shell analyzer and the GitHub rules.
+  `G-R1-gh-token-path` covers `~/.config/gh-agency` the same way as `~/.config/gh`: text,
+  globs, a cd into it by text, the folder split over two words, relative globs in an
+  unknown folder, and scripts that name it. The folder is also a secret path, so reading
+  it is denied (`G-R1-credentials`), as for `~/.config/gh`.
+- **Tests:** 16 cases (2 legit, 6 attacks, 8 evasions), run with and without both folders
+  in the fixture home (the matrix now creates both).
+- **Not in guard.json:** the folder names are fixed in the guard; `GH_CONFIG_DIR` lives in
+  `.claude/settings.local.json` (section 6), which CI cannot see.
+
+### B7. Combined short options with a value
+
+- **Design:** one helper (`shortCluster` in `shell/words.ts`) reads a short-option group
+  the way getopt does: the first letter that takes a value ends the group, and its value is
+  the rest of the word or the next word. Used by the effects parser (curl, wget, sort, tar,
+  unzip, cp/mv/ln/install, sed, perl, rsync, truncate, touch, mkdir, shred) and by wrapper
+  unwrapping (env, sudo, timeout, nice and the others in `WRAPPERS`).
+- **Catches:** `curl -so .env URL`, `curl -o.env URL`, `sort -uo .env f`, and two R1
+  bypasses found on 2026-12-24: `env -iC /tmp git push origin main` and
+  `sudo -Eu root git push origin main` passed, because the guard took the option's value
+  for the command.
+- **Not changed:** `gitargs.splitArgs` has the same pattern, but there it errs towards
+  asking (an unconsumed value is checked as a path).
+
 ### PR 2b-1 also carries
 
 - **ADR-0002 status line (D8):** "Accepted (2026-12-24). In effect once both PR 2b-2 and
@@ -234,7 +263,7 @@ HOME) and both mutation modes.
 
 | Target | Checks |
 |---|---|
-| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse and PostToolUseFailure entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`, `GH_CONFIG_DIR` per section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
+| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse and PostToolUseFailure entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
 | `.claude/agency/guard.json` | valid; `githubRepo` equals `GITHUB_REPOSITORY`; `protectedBranches` includes `main`; `protectedCommands` includes guard-sync and reset; `regenerablePaths` within the baseline |
 | Installed guard | `node scripts/guard-sync.ts --check` matches a fresh build (agents may run `--check`, D7) |
 | Workflows | no `pull_request_target`; `ci.yml` runs on `pull_request` into `main` and `integration/**` (R7); top-level `permissions: contents: read`; every `uses:` pinned to a 40-character SHA; `verify` runs `test:guard` and `test:policy`; `guard-mutation` keeps its paths and triggers. Parsed with `yaml`, pinned to an exact version, with its `docs/dependencies.md` entry (D6) |
@@ -284,10 +313,14 @@ HOME) and both mutation modes.
 - **Settings:** `~/.config/gh/**` joins `sandbox.filesystem.denyRead` and gets a
   `Read(~/.config/gh/**)` rule; `Edit(~/.config/gh-agency/**)` joins the deny rules.
 - **Guard:**
-  - `G-R1-gh-token-path` also covers `.config/gh-agency` (now the readable token);
+  - `G-R1-gh-token-path` also covers `.config/gh-agency`: done in PR 2b-1 (section 3);
   - `GH_CONFIG_DIR`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST` and `GH_ENTERPRISE_TOKEN` in a
-    command's environment ask (`G-R2-env`);
-  - `guard.json` gains the token folder, and a policy test checks it matches the settings.
+    command's environment ask (`G-R2-env`), in 2b-2;
+  - `cli.ts status` reports whether `GH_CONFIG_DIR` points at `~/.config/gh-agency`, since
+    `.claude/settings.local.json` is outside CI's reach.
+- **Where `GH_CONFIG_DIR` lives (Manuel, 2026-12-24):** in `.claude/settings.local.json`,
+  not the committed `settings.json`, so the public repo holds no machine path. The rest of
+  the settings change (`denyRead` and the deny rules) goes in `settings.json`.
 - **What this closes:** sandboxed code can no longer reach Manuel's other repositories, his
   gists or his account settings; GitHub enforces it server-side, not the guard's text checks.
 - **What stays open:**
@@ -390,9 +423,11 @@ Each step stops for Manuel's review.
 
 | Step | Content | Manuel present? |
 |---|---|---|
-| 2b-1.1 | B6 median, B2 `node --test`, B5 runtime files | No |
-| 2b-1.2 | B4 pnpm 12 audit and the help-comparison test | No |
-| 2b-1.3 | guard-sync by Manuel, PR 2b-1 with the ADR-0002 status line, handoff | For guard-sync |
+| 2b-1.1 | B6 median, B2 `node --test`, B5 runtime files (done, 746715a) | No |
+| 2b-1.2 | Token path for `~/.config/gh-agency`; B7 combined short options | No |
+| 2b-1.3 | **Manuel:** guard-sync, creates the scoped token (section 6 (1)), applies the settings | **Yes** |
+| 2b-1.4 | B4 pnpm 12 audit and the help-comparison test | No |
+| 2b-1.5 | guard-sync by Manuel, PR 2b-1 with the ADR-0002 status line, handoff | For guard-sync |
 
 **PR 2b-2** (`feat/phase-2b-2-post-check`):
 
@@ -403,8 +438,8 @@ Each step stops for Manuel's review.
 | 2b-2.2 | A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip; B1 | No |
 | 2b-2.3 | A1b and the cost gate (D2) | No |
 | 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map | No |
-| 2b-2.5 | Guard changes for the scoped token (section 6 (1)) | No |
-| 2b-2.6 | **Credential:** Manuel creates the PAT and runs `gh auth login` into `~/.config/gh-agency` | **Yes** |
+| 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
+| 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown; Manuel applies them, runs guard-sync, restarts | **Yes** |
 | 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed), B3, the token checks | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |

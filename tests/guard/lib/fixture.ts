@@ -141,7 +141,7 @@ export interface Setup {
   config?: unknown;
   configRaw?: string;
   noConfig?: boolean;
-  /** Creates an empty ~/.config/gh in the fixture's home (no token in it). */
+  /** Creates empty ~/.config/gh and ~/.config/gh-agency in the fixture's home (no token in them). */
   ghConfig?: boolean;
 }
 
@@ -157,7 +157,9 @@ export function makeFixture(setup: Setup = {}): Fixture {
   mkdirSync(state);
   mkdirSync(bin);
   mkdirSync(home);
-  if (setup.ghConfig === true) mkdirSync(join(home, '.config', 'gh'), { recursive: true });
+  if (setup.ghConfig === true) {
+    for (const name of ['gh', 'gh-agency']) mkdirSync(join(home, '.config', name), { recursive: true });
+  }
   if (setup.branch !== undefined) git(repo, 'switch', '-q', setup.branch);
   if (setup.worktree !== undefined) {
     if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
