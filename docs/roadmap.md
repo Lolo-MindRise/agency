@@ -34,8 +34,9 @@ can see (ADR-0002, known limits).
 
 1. Agents never merge into `main`: a rule enforced by the guard and by branch protection
    on GitHub. Once a PR into `main` is approved, only ADR-0003 can restrict who merges it.
-2. A guard block is never routed around; the only allowed alternative is writing a file
-   with Write or Edit when a shell write was blocked.
+2. A block is never routed around. When the sandbox, a permission rule or the guard blocks
+   an action, the agent does not retry it with another tool, path or command (for example
+   the Write or Edit tool after a shell write was blocked); it stops and asks Manuel.
 3. Agents never touch real data or their own permissions (`.claude/`).
 4. Protected commands (such as the migration rehearsal) are run only by Manuel.
 5. Installing packages asks; no dependency without an entry in `docs/dependencies.md`.
