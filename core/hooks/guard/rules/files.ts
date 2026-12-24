@@ -1,5 +1,6 @@
 // File writes, from shell commands and from the Write/Edit tools: .claude folders (R3),
-// lockfiles (R5), supply-chain config files (N1) and untracked or ignored files (N3).
+// lockfiles (R5), supply-chain config and runtime files (N1) and untracked or ignored
+// files (N3).
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import type { Cmd } from '../shell/analyze.ts';
@@ -14,6 +15,16 @@ export const LOCKFILES: ReadonlySet<string> = new Set([
 export const SUPPLY_CHAIN_FILES: ReadonlySet<string> = new Set([
   'pnpm-workspace.yaml', 'pnpm-workspace.yml', '.npmrc', 'package.json', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', '.pnpmfile.cjs', '.pnpmfile.mjs',
 ]);
+/**
+ * Files that pick the Node version: the SessionStart hook and CI's setup-node read .nvmrc.
+ * Creating, changing or deleting one changes the runtime, so every write asks.
+ */
+export const RUNTIME_FILES: ReadonlySet<string> = new Set(['.nvmrc', '.node-version', '.tool-versions']);
+
+function runtimeFile(path: string, how: string, ctx: RuleCtx, at: string): void {
+  if (!RUNTIME_FILES.has(basename(path)) || !inProject(path, ctx)) return;
+  add(ctx, 'G-N1-runtime-file', 'ask', `${how} writes ${short(ctx, path)}, which picks the Node version for sessions and CI. This change needs Manuel: do not retry it with another tool or command${at}.`);
+}
 
 // Claude Code's own protected paths (permission-modes docs, "Protected directories" and
 // "Protected files"). An edit-tool write there gets Claude Code's built-in prompt, which
@@ -64,6 +75,7 @@ export function checkTarget(t: Target, cmd: Cmd, ctx: RuleCtx): void {
       add(ctx, 'G-N1-shell-write', 'ask', `${t.how} changes ${short(ctx, t.path)}, which holds dependency and supply-chain settings. This change needs Manuel: do not retry it with another tool or command${at}.`);
     }
   }
+  if (t.path !== null && !bulk) runtimeFile(t.path, t.how, ctx, at);
   untracked(t, cmd, ctx, at);
 }
 
@@ -135,6 +147,7 @@ export function checkToolPath(tool: string, path: string, ctx: RuleCtx): void {
       `${tool} writes ${short(ctx, path)}, inside ${why}. Claude Code's own prompt for protected paths would hide the guard's reason, so edit tools are denied there: ask Manuel.`,
     );
   }
+  runtimeFile(path, tool, ctx, '');
   if (!existsSync(path)) {
     if (tool === 'Write') ctx.state.addCreated(path);
     return;

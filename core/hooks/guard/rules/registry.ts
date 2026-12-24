@@ -39,6 +39,7 @@ export const RULES: readonly RuleInfo[] = [
   { id: 'G-N1-supply-chain-edit', requirement: 'N1', summary: 'Deny edits that add or change supply-chain settings' },
   { id: 'G-N1-supply-chain-cmd', requirement: 'N1', summary: 'Deny commands, flags and variables that change supply-chain settings' },
   { id: 'G-N1-shell-write', requirement: 'N1', summary: 'Ask before shell writes to workspace, .npmrc and package.json files' },
+  { id: 'G-N1-runtime-file', requirement: 'N1', summary: 'Ask before any write to .nvmrc, .node-version or .tool-versions' },
   { id: 'G-N3-untracked', requirement: 'N3', summary: 'Ask before deleting or overwriting untracked or ignored files' },
   { id: 'G-N3-git-clean', requirement: 'N3', summary: 'Ask before git clean' },
   { id: 'G-N3-git-add-all', requirement: 'N3', summary: 'Ask before staging everything; stage named paths' },

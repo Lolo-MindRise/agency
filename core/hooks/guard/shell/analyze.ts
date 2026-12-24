@@ -10,6 +10,7 @@ import type { Finding } from '../types.ts';
 import { GIT_BUILTINS, parseGit, splitArgs } from './gitargs.ts';
 import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } from './parser.ts';
 import { PM_NAMES, parsePm, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
+import { targetsOf } from './effects.ts';
 import { DYN, lit, literalPrefix, pathOf, resolveWord, type RWord } from './words.ts';
 
 export type Stdin =
@@ -730,9 +731,20 @@ export class Analyzer {
   /**
    * node --test: the targets are test files, folders or patterns. Their code runs in the
    * sandbox, so targets inside a checkout of this project (outside .claude folders) pass;
-   * a single file still gets the text check. Anything else asks.
+   * a single file still gets the text check. Anything else asks, and so does a target the
+   * guard cannot read first: one an earlier command on the same line writes, or a file
+   * that does not exist yet.
    */
   private testTargets(targets: RWord[], sc: Scope, name: string): void {
+    // The current command is the last one emitted; everything before it ran earlier.
+    const written = this.cmds.slice(0, -1).flatMap((c) => targetsOf(c)).filter((t) => t.kind !== 'delete' && t.kind !== 'bulk-delete');
+    const writtenBefore = (p: string, exactTarget: boolean): boolean =>
+      written.some((w) => {
+        if (w.path === null) return true;
+        const a = w.exact ? w.path : literalPrefix(w.path);
+        const b = exactTarget ? p : literalPrefix(p);
+        return isUnder(a, b) || isUnder(b, a);
+      });
     const roots = this.git.worktreeRoots(this.projectDir);
     const where = (p: string): 'ok' | 'claude' | 'outside' => {
       const root = roots.filter((r) => isUnder(p, r)).sort((x, y) => y.length - x.length)[0];
@@ -743,6 +755,9 @@ export class Analyzer {
     if (targets.length === 0) {
       const w = sc.cwd === null ? 'outside' : where(sc.cwd);
       if (w !== 'ok') this.opaque(`${name} --test runs the tests it finds in the current folder, ${why(w)}`);
+      else if (sc.cwd !== null && writtenBefore(sc.cwd, true)) {
+        this.opaque(`${name} --test runs the tests in the current folder, where an earlier command on this line writes files the guard cannot read first`);
+      }
       return;
     }
     for (const t of targets) {
@@ -756,7 +771,15 @@ export class Analyzer {
         this.opaque(`${name} --test runs ${q(t.raw)}, ${why(w === 'ok' ? 'outside' : w)}`);
         continue;
       }
-      if (readText(p) !== null) this.scriptFile(t, sc, name);
+      // node --test expands patterns itself, so a quoted pattern is still a pattern.
+      const pattern = t.glob || /[*?[{]/.test(t.text);
+      if (writtenBefore(p, !pattern)) {
+        this.opaque(`${name} --test runs ${q(t.raw)}, which an earlier command on this line writes, so the guard cannot read it first`);
+        continue;
+      }
+      if (pattern || isDir(p)) continue;
+      if (readText(p) === null) this.opaque(`${name} --test runs ${q(t.raw)}, which the guard cannot read`);
+      else this.scriptFile(t, sc, name);
     }
   }
 

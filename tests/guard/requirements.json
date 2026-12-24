@@ -51,7 +51,7 @@
   },
   "N1": {
     "title": "No supply-chain exceptions by agents",
-    "guardRules": ["G-N1-supply-chain-edit", "G-N1-supply-chain-cmd", "G-N1-shell-write"],
+    "guardRules": ["G-N1-supply-chain-edit", "G-N1-supply-chain-cmd", "G-N1-shell-write", "G-N1-runtime-file"],
     "elsewhere": ["CI policy test: exceptions only in approved-exceptions.json (2b)"]
   },
   "N2": {
