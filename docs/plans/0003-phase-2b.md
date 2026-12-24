@@ -177,6 +177,17 @@ HOME) and both mutation modes.
 - **Tests:** an unknown short and long option on sudo, env and timeout asks; the known
   forms in the corpus (`nice -n 5`, `timeout -sKILL 5`, `sudo -Eu root`, `env -iC`) keep
   their decisions.
+- **As built (2026-12-24, Manuel: "any wrapper"):**
+  - `xargs`, `watch` and `flock` read their options with the same specs, so `xargs -0n 1 cmd`
+    is now read the way getopt does, like B7.
+  - The guard still checks its guess at the command after asking, so a deny inside still
+    denies.
+  - `env -a`/`--argv0` (GNU 9.5+, uutils) take a value. `env -f`/`--file` (uutils) asks:
+    it sets variables from a file that `G-R2-env` cannot see.
+  - The `--session-command` option of `su` and `runuser` is read like `-c`.
+  - Option lists come from `--help` of the tools installed here (uutils coreutils 0.10.0,
+    GNU findutils 4.10.0, procps, util-linux). The lists for sudo, doas, strace, ltrace and
+    caffeinate come from their man pages.
 
 ### B9. Missing write options and the tracked fixture key
 

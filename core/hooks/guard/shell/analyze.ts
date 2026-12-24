@@ -112,45 +112,143 @@ const FS_WRITE = new RegExp(
   ].join('|'),
 );
 
+/**
+ * How a wrapper reads its options before the command it runs. An option in none of the
+ * lists makes the call ask (B8): if it takes a value, the guard would otherwise take that
+ * value for the command and never check the real one.
+ */
 interface WrapSpec {
+  /** Options that take a value: the rest of a short group, after `=`, or the next word. */
   values: readonly string[];
+  /** Options without a value. */
+  flags: readonly string[];
+  /** Options whose value can only be attached (`-i{}`, `--replace=R`), never the next word. */
+  optional?: readonly string[];
   skip?: number;
   assigns?: boolean;
   chdir?: readonly string[];
   /** A lone `-` is an option, not the command (env - cmd is env -i cmd). */
   dash?: boolean;
+  /** `-NUMBER` is an option (nice -10 cmd). */
+  numeric?: boolean;
 }
 
+/** An option a wrapper read, with its value when it has one. */
+interface SeenOpt {
+  opt: string;
+  value: RWord | null;
+}
+
+interface Unwrapped {
+  argv: RWord[];
+  assigns: CmdAssign[];
+  cwd: string | null;
+  textCwd: string | null;
+  seen: SeenOpt[];
+  /** The first option the wrapper's spec does not know, as written, or null. */
+  unknown: string | null;
+}
+
+const HV = ['-h', '--help', '-V', '--version'];
+
 const WRAPPERS: Record<string, WrapSpec> = {
-  command: { values: [] },
-  builtin: { values: [] },
-  exec: { values: ['-a'] },
-  nohup: { values: [] },
-  nice: { values: ['-n', '--adjustment'] },
-  timeout: { values: ['-s', '--signal', '-k', '--kill-after'], skip: 1 },
-  setsid: { values: [] },
-  stdbuf: { values: ['-i', '-o', '-e', '--input', '--output', '--error'] },
-  ionice: { values: ['-c', '-n', '--class', '--classdata'] },
-  taskset: { values: [], skip: 1 },
-  chrt: { values: [], skip: 1 },
+  command: { values: [], flags: ['-p', '-v', '-V'] },
+  builtin: { values: [], flags: [] },
+  exec: { values: ['-a'], flags: ['-c', '-l'] },
+  nohup: { values: [], flags: ['--help', '--version'] },
+  nice: { values: ['-n', '--adjustment'], flags: HV, numeric: true },
+  timeout: {
+    values: ['-s', '--signal', '-k', '--kill-after'],
+    flags: ['-f', '--foreground', '-p', '--preserve-status', '-v', '--verbose', ...HV],
+    skip: 1,
+  },
+  setsid: { values: [], flags: ['-c', '--ctty', '-f', '--fork', '-w', '--wait', ...HV] },
+  stdbuf: { values: ['-i', '-o', '-e', '--input', '--output', '--error'], flags: HV },
+  ionice: {
+    values: ['-c', '-n', '-p', '-P', '-u', '--class', '--classdata', '--pid', '--pgid', '--uid'],
+    flags: ['-t', '--ignore', ...HV],
+  },
+  taskset: { values: [], flags: ['-a', '--all-tasks', '-p', '--pid', '-c', '--cpu-list', ...HV], skip: 1 },
+  chrt: {
+    values: ['-T', '-P', '-D', '--sched-runtime', '--sched-period', '--sched-deadline'],
+    flags: ['-a', '--all-tasks', '-b', '--batch', '-d', '--deadline', '-f', '--fifo', '-i', '--idle', '-m', '--max',
+      '-o', '--other', '-p', '--pid', '-r', '--rr', '-R', '--reset-on-fork', '-v', '--verbose', ...HV],
+    skip: 1,
+  },
   sudo: {
-    values: ['-u', '-g', '-h', '-p', '-U', '-C', '-D', '-r', '-t', '-T', '--user', '--group', '--host', '--prompt',
-      '--other-user', '--close-from', '--chdir', '--role', '--type', '--command-timeout'],
+    values: ['-a', '-c', '-C', '-D', '-g', '-h', '-p', '-r', '-R', '-t', '-T', '-U', '-u', '--close-from', '--chdir',
+      '--group', '--host', '--prompt', '--role', '--chroot', '--type', '--command-timeout', '--other-user', '--user'],
+    optional: ['--preserve-env'],
+    flags: ['-A', '--askpass', '-B', '--bell', '-b', '--background', '-E', '-e', '--edit', '-H', '--set-home', '-i',
+      '--login', '-K', '--remove-timestamp', '-k', '--reset-timestamp', '-l', '--list', '-N', '--no-update', '-n',
+      '--non-interactive', '-P', '--preserve-groups', '-S', '--stdin', '-s', '--shell', '-V', '--version', '-v',
+      '--validate', '--help'],
     assigns: true,
   },
-  doas: { values: ['-u', '-C'] },
-  time: { values: ['-f', '-o', '--format', '--output'] },
-  unbuffer: { values: [] },
-  chronic: { values: [] },
-  caffeinate: { values: ['-t', '-w'] },
-  strace: { values: ['-o', '-e', '-p', '-s', '-u', '-E', '-a', '-b', '-I', '-O', '-S', '-X', '-P'] },
-  ltrace: { values: ['-o', '-e', '-p', '-s', '-u', '-n', '-a'] },
-  'cross-env': { values: [], assigns: true },
-  env: { values: ['-u', '--unset', '-C', '--chdir'], assigns: true, chdir: ['-C', '--chdir'], dash: true },
-  busybox: { values: [] },
-  toybox: { values: [] },
-  runuser: { values: ['-u', '-g', '-G', '--user', '--group', '--supp-group', '-s', '--shell'] },
-  catchsegv: { values: [] },
+  doas: { values: ['-u', '-C'], flags: ['-n', '-s', '-L'] },
+  time: {
+    values: ['-f', '-o', '--format', '--output'],
+    flags: ['-a', '--append', '-p', '--portability', '-q', '--quiet', '-v', '--verbose', '--help', '-V', '--version'],
+  },
+  unbuffer: { values: [], flags: ['-p'] },
+  chronic: { values: [], flags: ['-e', '-v'] },
+  caffeinate: { values: ['-t', '-w'], flags: ['-d', '-i', '-m', '-s', '-u'] },
+  strace: {
+    values: ['-o', '-e', '-p', '-s', '-u', '-E', '-a', '-b', '-I', '-O', '-S', '-X', '-P', '--output', '--trace',
+      '--attach', '--string-limit', '--user', '--env', '--signal', '--status', '--trace-path', '--columns'],
+    optional: ['--quiet', '--decode-fds', '--absolute-timestamps', '--summary-only', '--summary', '--follow-forks'],
+    flags: ['-f', '-F', '-c', '-C', '-d', '-D', '-h', '-i', '-k', '-n', '-q', '-r', '-t', '-T', '-v', '-V', '-w', '-x',
+      '-y', '-Y', '-z', '-Z', '--output-separately', '--summary-wall-clock', '--relative-timestamps', '--syscall-times',
+      '--no-abbrev', '--stack-trace', '--help', '--version'],
+  },
+  ltrace: {
+    values: ['-o', '-e', '-p', '-s', '-u', '-n', '-a', '-l', '-A', '-D', '-F', '-L', '-w', '-x', '--output', '--library',
+      '--indent', '--align'],
+    flags: ['-b', '-c', '-C', '-f', '-h', '-i', '-r', '-S', '-t', '-T', '-V', '--demangle', '--no-signals', '--help',
+      '--version'],
+  },
+  'cross-env': { values: [], flags: [], assigns: true },
+  env: {
+    values: ['-u', '--unset', '-C', '--chdir', '-a', '--argv0', '-f', '--file'],
+    optional: ['--ignore-signal', '--default-signal', '--block-signal'],
+    flags: ['-i', '--ignore-environment', '-0', '--null', '-v', '--debug', '--list-signal-handling', ...HV],
+    assigns: true,
+    chdir: ['-C', '--chdir'],
+    dash: true,
+  },
+  busybox: { values: [], flags: ['--list', '--list-full', '--help'] },
+  toybox: { values: [], flags: ['--help', '--version', '--long'] },
+  runuser: {
+    values: ['-u', '-g', '-G', '-s', '-w', '--user', '--group', '--supp-group', '--shell', '--whitelist-environment'],
+    flags: ['-l', '--login', '-m', '-p', '--preserve-environment', '-f', '--fast', '-P', '--pty', '-T', '--no-pty', ...HV],
+    dash: true,
+  },
+  catchsegv: { values: [], flags: ['--help', '--version'] },
+};
+
+/** GNU findutils xargs; -I, -i and --replace set the replace string. */
+const XARGS: WrapSpec = {
+  values: ['-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '--max-lines', '-n', '--max-args', '-P',
+    '--max-procs', '-s', '--max-chars', '--process-slot-var'],
+  optional: ['-e', '--eof', '-i', '--replace', '-l'],
+  flags: ['-0', '--null', '-o', '--open-tty', '-p', '--interactive', '-r', '--no-run-if-empty', '--show-limits', '-t',
+    '--verbose', '-x', '--exit', '--help', '--version'],
+};
+
+/** procps watch; -x runs the command with exec instead of sh -c. */
+const WATCH: WrapSpec = {
+  values: ['-n', '--interval', '-q', '--equexit'],
+  optional: ['-d', '--differences'],
+  flags: ['-b', '--beep', '-c', '--color', '-C', '--no-color', '-e', '--errexit', '-g', '--chgexit', '-p', '--precise',
+    '-r', '--no-rerun', '-t', '--no-title', '-w', '--no-wrap', '-x', '--exec', '-h', '--help', '-v', '--version'],
+};
+
+/** util-linux flock FILE COMMAND (-c is read by dashC first). */
+const FLOCK: WrapSpec = {
+  values: ['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'],
+  flags: ['-s', '--shared', '-x', '-e', '--exclusive', '-u', '--unlock', '-n', '--nb', '--nonblock', '-o', '--close',
+    '-F', '--no-fork', '--fcntl', '--verbose', ...HV],
+  skip: 1,
 };
 
 function readText(path: string): string | null {
@@ -333,6 +431,10 @@ export class Analyzer {
     if (spec !== undefined) {
       if ((name === 'runuser' || name === 'su') && this.dashC(args, sc, name)) return;
       const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
+      this.unknownOpt(name, inner);
+      if (name === 'env' && inner.seen.some((s) => s.opt === '-f' || s.opt === '--file')) {
+        this.opaque('env -f sets variables from a file the guard does not read');
+      }
       if (inner.argv.length > 0) {
         this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd, textCwd: inner.textCwd });
       }
@@ -392,16 +494,28 @@ export class Analyzer {
     }
   }
 
-  private unwrap(
-    spec: WrapSpec,
-    args: RWord[],
-    cwd: string | null,
-    textCwd: string | null = cwd,
-  ): { argv: RWord[]; assigns: CmdAssign[]; cwd: string | null; textCwd: string | null } {
+  /** Asks when a wrapper was given an option its spec does not know (B8). */
+  private unknownOpt(name: string, u: Unwrapped): void {
+    if (u.unknown === null) return;
+    this.opaque(`${name} ${q(u.unknown)}: the guard does not know this option, so it cannot tell where the command starts`);
+  }
+
+  /**
+   * Reads a wrapper's options and returns the command it runs. An unknown option is
+   * reported in `unknown` and read as a flag, so the guess is still checked as well.
+   */
+  private unwrap(spec: WrapSpec, args: RWord[], cwd: string | null, textCwd: string | null = cwd): Unwrapped {
     let skip = spec.skip ?? 0;
     let dir = cwd;
     let textDir = textCwd;
     const assigns: CmdAssign[] = [];
+    const seen: SeenOpt[] = [];
+    const optional = spec.optional ?? [];
+    let unknown: string | null = null;
+    const flag = (o: string, raw: string): void => {
+      if (spec.flags.includes(o)) seen.push({ opt: o, value: null });
+      else unknown ??= raw;
+    };
     let i = 0;
     for (; i < args.length; i++) {
       const a = args[i];
@@ -417,25 +531,33 @@ export class Analyzer {
         textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
       };
       const eq = t.indexOf('=');
-      if (t.startsWith('--') && !(eq > 0 ? t.slice(0, eq) : t).includes(DYN)) {
-        if (spec.values.includes(t)) {
-          if (spec.chdir?.includes(t) === true) chdirTo(args[i + 1]);
-          i++;
-        } else if (eq > 0) {
-          const k = t.slice(0, eq);
-          if (spec.chdir?.includes(k) === true) chdirTo({ ...a, text: t.slice(eq + 1), dynamic: t.slice(eq + 1).includes(DYN) });
-        }
+      const key = eq > 0 ? t.slice(0, eq) : t;
+      if (t.startsWith('--') && !key.includes(DYN)) {
+        const attached = eq > 0 ? { ...a, text: t.slice(eq + 1), dynamic: t.slice(eq + 1).includes(DYN) } : null;
+        if (spec.values.includes(key)) {
+          const v = attached ?? args[i + 1];
+          if (attached === null) i++;
+          seen.push({ opt: key, value: v ?? null });
+          if (spec.chdir?.includes(key) === true) chdirTo(v);
+        } else if (optional.includes(key)) seen.push({ opt: key, value: attached });
+        else flag(key, a.raw);
         continue;
       }
       // Short groups are read the way getopt does, so in env -iC /tmp git the value of -C
       // is /tmp, and in sudo -Eu root git the value of -u is root: neither is the command.
       if (isShortGroup(a)) {
-        const g = shortGroup(t, spec.values);
-        if (g.opt !== null) {
-          const v = g.attached !== null ? { ...a, text: g.attached } : args[i + 1];
-          if (g.takesNext) i++;
-          if (spec.chdir?.includes(g.opt) === true) chdirTo(v);
+        if (spec.numeric === true && /^-\d+$/.test(t)) {
+          seen.push({ opt: t, value: null });
+          continue;
         }
+        const g = shortGroup(t, spec.values, optional);
+        for (const f of g.flags) flag(f, a.raw);
+        if (g.opt !== null) {
+          const v = g.attached !== null ? { ...a, text: g.attached } : g.takesNext ? args[i + 1] : undefined;
+          if (g.takesNext) i++;
+          seen.push({ opt: g.opt, value: v ?? null });
+          if (spec.chdir?.includes(g.opt) === true) chdirTo(v);
+        } else if (g.flags.length < t.length - 1) unknown ??= a.raw; // a letter known only at run time
         continue;
       }
       if (spec.assigns === true && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
@@ -449,7 +571,7 @@ export class Analyzer {
       }
       break;
     }
-    return { argv: args.slice(i), assigns, cwd: dir, textCwd: textDir };
+    return { argv: args.slice(i), assigns, cwd: dir, textCwd: textDir, seen, unknown };
   }
 
   private envSplit(args: RWord[], sc: Scope): void {
@@ -471,13 +593,17 @@ export class Analyzer {
     this.analyzeText(`env ${value.text} ${rest}`, this.nested(sc, 'env -S'), { kind: 'inherit' });
   }
 
-  /** `-c STRING` style options (su, runuser, script, flock). Returns true if one was found. */
+  /**
+   * `-c STRING` style options (su, runuser, script, flock), and su and runuser's
+   * `--session-command`. Returns true if one was found.
+   */
   private dashC(args: RWord[], sc: Scope, name: string): boolean {
     for (let i = 0; i < args.length; i++) {
       const t = args[i]?.text ?? '';
       let value: RWord | undefined;
-      if (t === '-c' || t === '--command' || /^-[a-zA-Z]*c$/.test(t)) value = args[i + 1];
-      else if (t.startsWith('--command=')) value = { ...(args[i] as RWord), text: t.slice('--command='.length) };
+      const long = ['--command', '--session-command'].find((o) => t.startsWith(`${o}=`));
+      if (t === '-c' || t === '--command' || t === '--session-command' || /^-[a-zA-Z]*c$/.test(t)) value = args[i + 1];
+      else if (long !== undefined) value = { ...(args[i] as RWord), text: t.slice(long.length + 1) };
       else continue;
       if (value === undefined || value.dynamic) this.opaque(`${name} runs a command that is only known at run time`);
       else this.analyzeText(value.text, this.nested(sc, `${name} -c`), { kind: 'inherit' });
@@ -831,24 +957,13 @@ export class Analyzer {
   }
 
   private xargs(args: RWord[], sc: Scope): void {
-    const values = ['-L', '-n', '-P', '-s', '-d', '-E', '-a', '--max-args', '--max-lines', '--max-procs', '--max-chars',
-      '--delimiter', '--eof', '--arg-file', '--process-slot-var'];
+    const u = this.unwrap(XARGS, args, sc.cwd);
+    this.unknownOpt('xargs', u);
     let replace: string | null = null;
-    let i = 0;
-    for (; i < args.length; i++) {
-      const t = args[i]?.text ?? '';
-      if (t === '-I' || t === '--replace') {
-        replace = args[i + 1]?.text ?? '{}';
-        i++;
-      } else if (t.startsWith('--replace=')) replace = t.slice(10) || '{}';
-      else if (t.startsWith('-I')) replace = t.slice(2);
-      else if (t === '-i') replace = '{}';
-      else if (t.startsWith('-i')) replace = t.slice(2);
-      else if (values.includes(t)) i++;
-      else if (t.startsWith('-') && t.length > 1) continue;
-      else break;
+    for (const s of u.seen) {
+      if (s.opt === '-I' || s.opt === '-i' || s.opt === '--replace') replace = s.value === null || s.value.text === '' ? '{}' : s.value.text;
     }
-    let inner = args.slice(i);
+    let inner = u.argv;
     if (inner.length === 0) inner = [lit('echo')];
     const r = replace;
     if (r !== null && r !== '') {
@@ -879,16 +994,10 @@ export class Analyzer {
   }
 
   private watch(args: RWord[], sc: Scope): void {
-    let execMode = false;
-    let i = 0;
-    for (; i < args.length; i++) {
-      const t = args[i]?.text ?? '';
-      if (t === '-n' || t === '--interval' || t === '-q' || t === '--equexit') i++;
-      else if (t === '-x' || t === '--exec') execMode = true;
-      else if (t.startsWith('-') && t.length > 1) continue;
-      else break;
-    }
-    const rest = args.slice(i);
+    const u = this.unwrap(WATCH, args, sc.cwd);
+    this.unknownOpt('watch', u);
+    const execMode = u.seen.some((s) => s.opt === '-x' || s.opt === '--exec');
+    const rest = u.argv;
     if (rest.length === 0) return;
     if (execMode) this.run(rest, [], [], { kind: 'inherit' }, this.nested(sc, 'watch'));
     else if (rest.some((w) => w.dynamic)) this.opaque('watch runs a command that is only known at run time');
@@ -897,7 +1006,8 @@ export class Analyzer {
 
   private flock(args: RWord[], sc: Scope): void {
     if (this.dashC(args, sc, 'flock')) return;
-    const inner = this.unwrap({ values: ['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'], skip: 1 }, args, sc.cwd);
+    const inner = this.unwrap(FLOCK, args, sc.cwd);
+    this.unknownOpt('flock', inner);
     if (inner.argv.length > 0) this.run(inner.argv, [], [], { kind: 'inherit' }, this.nested(sc, 'flock'));
   }
 
