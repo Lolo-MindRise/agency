@@ -32,7 +32,8 @@ can see (ADR-0002, known limits).
 
 ## Inherited requirements (become guard tests in phase 2)
 
-1. Agents never merge into `main`; branch protection on GitHub.
+1. Agents never merge into `main`: a rule enforced by the guard and by branch protection
+   on GitHub. Once a PR into `main` is approved, only ADR-0003 can restrict who merges it.
 2. A guard block is never routed around; the only allowed alternative is writing a file
    with Write or Edit when a shell write was blocked.
 3. Agents never touch real data or their own permissions (`.claude/`).
