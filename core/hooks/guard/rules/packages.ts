@@ -2,6 +2,7 @@
 import type { Cmd } from '../shell/analyze.ts';
 import { PM_NAMES, parsePm, pmOf, selectPackages } from '../shell/pm.ts';
 import { judgePnpm, parsePnpm, PNPM_COMMANDS, type PnpmInv } from '../shell/pnpm.ts';
+import { lit } from '../shell/words.ts';
 import { add, where, type RuleCtx } from './context.ts';
 import { isSupplyChainKey, normKey, SUPPLY_CHAIN_KEYS } from './settings.ts';
 
@@ -47,20 +48,21 @@ function badFlag(t: string, pm: string): boolean {
  */
 const PNPM_BAD_OPTIONS: ReadonlySet<string> = new Set(['--env-file', '--npmrc-auth-file']);
 
-/** Commands of npm, yarn and bun that write to a registry or use its credentials (pnpm: see pnpm.ts). */
+/**
+ * Commands of npm, yarn and bun that write to a registry or use its credentials (pnpm: see
+ * pnpm.ts). npm's are the full names: npmCommand resolves its aliases and shortened words.
+ */
 const REGISTRY_SUBS: Record<string, ReadonlySet<string>> = {
-  npm: new Set(['publish', 'unpublish', 'deprecate', 'undeprecate', 'dist-tag', 'dist-tags', 'owner', 'author', 'access',
-    'team', 'org', 'ogr', 'token', 'profile', 'login', 'adduser', 'add-user', 'logout', 'star', 'unstar', 'stage', 'trust', 'hook']),
+  npm: new Set(['publish', 'unpublish', 'deprecate', 'undeprecate', 'dist-tag', 'owner', 'access', 'team', 'org', 'token',
+    'profile', 'login', 'adduser', 'logout', 'star', 'unstar', 'stage', 'trust', 'hook']),
   yarn: new Set(['publish', 'login', 'logout', 'owner', 'tag', 'team', 'access']),
   bun: new Set(['publish']),
 };
 
 /** Install-like commands of npm, yarn and bun (pnpm: see pnpm.ts). */
 const INSTALL_SUBS: Record<string, ReadonlySet<string>> = {
-  npm: new Set(['install', 'i', 'in', 'ins', 'inst', 'insta', 'instal', 'isnt', 'isnta', 'isntal', 'isntall', 'add',
-    'ci', 'clean-install', 'ic', 'install-clean', 'isntall-clean', 'update', 'up', 'upgrade', 'udpate', 'uninstall',
-    'un', 'unlink', 'remove', 'rm', 'r', 'exec', 'x', 'link', 'ln', 'rebuild', 'rb', 'dedupe', 'ddp', 'prune', 'init',
-    'create', 'innit', 'install-test', 'it', 'install-ci-test', 'cit']),
+  npm: new Set(['install', 'ci', 'update', 'uninstall', 'exec', 'link', 'rebuild', 'dedupe', 'prune', 'init', 'install-test',
+    'install-ci-test', 'shrinkwrap']),
   yarn: new Set(['add', 'install', 'remove', 'up', 'upgrade', 'dlx', 'global', 'link', 'unlink', 'import', 'set',
     'plugin', 'patch-commit', 'rebuild', 'dedupe', 'create']),
   bun: new Set(['install', 'i', 'add', 'a', 'remove', 'rm', 'update', 'upgrade', 'x', 'create', 'c', 'link', 'unlink',
@@ -125,8 +127,8 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
   const ask = (msg: string): void => add(ctx, 'G-R5-install', 'ask', `${msg}; installing packages or tools needs Manuel, and every new package an entry in docs/dependencies.md${at}.`);
   const denyN1 = (msg: string): void => add(ctx, 'G-N1-supply-chain-cmd', 'deny', `${msg}; supply-chain exceptions are Manuel's (N1)${at}.`);
   const denyRegistry = (msg: string): void => add(ctx, 'G-N1-registry-write', 'deny', `${msg}; agents never publish or touch registry credentials${at}.`);
-  if (pmOf(name) === 'pnpm') {
-    const inv = parsePnpm(args);
+  if (pmOf(name) === 'pnpm' || pmOf(name) === 'pnpx') {
+    const inv = parsePnpm(pmOf(name) === 'pnpx' ? [lit('dlx'), ...args] : args);
     // When a package script replaces pnpm's own command, only the options before the word
     // are pnpm's, and the script's commands are checked on their own.
     const script = scriptReplaces(inv, cmd.cwd);
@@ -143,26 +145,36 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
   }
   if (PM_NAMES.has(name) && name !== 'corepack') {
     const inv = parsePm(name, args);
-    for (const o of inv.options) if (badFlag(o.text, inv.pm)) denyN1(`${name} ${o.raw} changes a supply-chain setting for this command`);
+    // The option is judged by its full name, not as it was typed (npm --regist is --registry).
+    for (const o of inv.opts) {
+      if (badFlag(o.value === null ? o.key : `${o.key}=${o.value.text}`, inv.pm)) denyN1(`${name} ${o.word.raw} changes a supply-chain setting for this command`);
+    }
     const pm = inv.pm;
-    if (pm === 'npx' || pm === 'pnpx' || pm === 'bunx') {
+    if (pm === 'npx' || pm === 'bunx') {
       ask(`${name} downloads and runs a package`);
       return;
     }
-    const sub = inv.sub?.text ?? null;
+    // npm 11 dropped hook; older versions still have it.
+    const sub = inv.command ?? (pm === 'npm' && inv.sub?.text === 'hook' ? 'hook' : null);
     const second = inv.positional[1]?.text;
-    if (sub === null) {
-      if (pm === 'yarn' && inv.options.length === 0) ask('a bare yarn installs every dependency');
+    if (inv.sub === null) {
+      if (pm === 'yarn' && inv.opts.length === 0) ask('a bare yarn installs every dependency');
       return;
     }
-    if ((sub === 'config' || sub === 'c' || (pm === 'npm' && sub === 'set')) && (sub === 'set' || ['set', 'delete', 'edit', 'fix', 'unset', 'rm'].includes(second ?? ''))) {
+    if (sub === null) return;
+    if (pm === 'npm' && ['approve-scripts', 'install-scripts', 'deny-scripts'].includes(sub)) {
+      denyN1(`npm ${sub} changes which packages may run install scripts`);
+      return;
+    }
+    if (pm === 'npm' && sub === 'audit' && second === 'fix') ask('npm audit fix installs packages');
+    if ((sub === 'config' || (pm === 'npm' && sub === 'set')) && (sub === 'set' || ['set', 'delete', 'edit', 'fix', 'unset', 'rm'].includes(second ?? ''))) {
       denyN1(`${name} ${sub} ${sub === 'set' ? '' : second ?? ''} writes package-manager settings`);
       return;
     }
     // yarn 2+ groups its registry commands under `yarn npm`.
     const reg = pm === 'yarn' && sub === 'npm' ? second : sub;
     // Only a lone --help prints help for certain; after another option it may be its value.
-    const help = inv.options.length === 1 && inv.options[0]?.text === '--help';
+    const help = inv.opts.length === 1 && inv.opts[0]?.word.text === '--help';
     if (reg !== undefined && REGISTRY_SUBS[pm]?.has(reg) === true && !help) {
       denyRegistry(`${name} ${reg} writes to a package registry or uses its credentials`);
       return;

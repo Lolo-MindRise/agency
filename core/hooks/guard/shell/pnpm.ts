@@ -70,30 +70,17 @@ const FLAGS: ReadonlySet<string> = new Set([...PNPM_FLAGS, ...PNPM_UNLISTED.flag
 /** Flags that change which packages a command runs in. */
 const SELECTING_FLAGS: ReadonlySet<string> = new Set(['--recursive', '--parallel', '--workspace-root', '--include-workspace-root', '--ignore-workspace']);
 
-export interface PnpmOpt {
-  /** The option without its value: `--dir`, `-C`. */
-  key: string;
-  value: RWord | null;
-  word: RWord;
-}
-
 /** Which packages a command line reaches. */
 export type Selection = Pick<PmInv, 'dir' | 'filters' | 'recursive' | 'workspaceRoot' | 'includeRoot'>;
 
 export interface PnpmInv extends PmInv {
-  /** pnpm's own options, wherever they are on the line; never a script's arguments. */
-  opts: PnpmOpt[];
   /** The packages selected by the options before the command word alone, and their count in opts. */
   before: Selection;
   beforeCount: number;
   /** `pnpm pm <command>`: a same-named script does not replace the command. */
   forced: boolean;
-  /** An option the guard does not know, at a place where it could hide the next word. */
-  unknown: RWord | null;
   /** The words after the command word. */
   rest: RWord[];
-  /** For run, exec, dlx, create and with: the script, program or version and what follows. */
-  inner: RWord[];
 }
 
 export type Verdict =
@@ -140,12 +127,21 @@ const THAWS: readonly string[] = [
   '--ignore-manifest-check', '--merge-git-branch-lockfiles', '--merge-git-branch-lockfiles-branch-pattern', '--lockfile-dir',
 ];
 
+/**
+ * Options that build another node_modules than the project's settings do: packages can then
+ * import what they do not declare, so what passes here fails in CI. Only the plain frozen
+ * install is exempt from asking (ADR-0002).
+ */
+const LAYOUT: readonly string[] = ['--node-linker', '--shamefully-hoist', '--modules-dir', '--virtual-store-dir'];
+
 function install(inv: PnpmInv): Verdict {
   const name = inv.sub?.text ?? 'install';
   const extra = inv.positional.slice(1);
   if (extra.length > 0) return installs(`pnpm ${name} ${extra.map((e) => e.raw).join(' ')} adds packages`);
   const thaw = inv.opts.find((o) => THAWS.includes(o.key));
   if (thaw !== undefined) return installs(`pnpm ${name} ${thaw.word.raw} can change the lockfile or install from another one`);
+  const layout = inv.opts.find((o) => LAYOUT.includes(o.key));
+  if (layout !== undefined) return installs(`pnpm ${name} ${layout.word.raw} builds node_modules differently from the project's settings`);
   const isCi = PNPM_COMMANDS.get(name)?.names[0] === 'ci';
   const frozen = isCi || inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value === null);
   const melted = inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value !== null);
@@ -327,7 +323,7 @@ const RECURSIVE: ReadonlySet<string> = new Set(PNPM_COMMANDS.get('recursive')?.n
 
 export function parsePnpm(args: readonly RWord[]): PnpmInv {
   const inv: PnpmInv = {
-    pm: 'pnpm', options: [], positional: [], sub: null, subIndex: args.length, filters: [], dir: null, recursive: false,
+    pm: 'pnpm', command: null, positional: [], sub: null, subIndex: args.length, filters: [], dir: null, recursive: false,
     workspaceRoot: false, includeRoot: false, opts: [], before: { dir: null, filters: [], recursive: false, workspaceRoot: false, includeRoot: false },
     beforeCount: 0, forced: false, unknown: null, rest: [], inner: [],
   };
@@ -349,7 +345,6 @@ export function parsePnpm(args: readonly RWord[]): PnpmInv {
   const option = (i: number, guessing: boolean): number => {
     const w = args[i];
     if (w === undefined) return i + 1;
-    inv.options.push(w);
     const next = args[i + 1];
     if (w.text.startsWith('--')) {
       const eq = w.text.indexOf('=');
@@ -400,6 +395,7 @@ export function parsePnpm(args: readonly RWord[]): PnpmInv {
   const sub = args[i];
   if (sub === undefined) return inv;
   inv.sub = sub;
+  inv.command = sub.dynamic ? null : sub.text;
   inv.subIndex = i;
   inv.positional.push(sub);
   inv.rest = args.slice(i + 1);
