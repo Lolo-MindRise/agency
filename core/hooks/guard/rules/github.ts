@@ -282,7 +282,7 @@ export function checkHttp(cmd: Cmd, ctx: RuleCtx): void {
   const at0 = where(cmd);
   const hit = args.find((w) => GITHUB_HOST.test(w.text));
   if (hit !== undefined) {
-    add(ctx, 'G-R1-github-http', 'ask', `${cmd.name} ${hit.raw} reaches GitHub outside gh; agents use gh for GitHub${at0}.`);
+    add(ctx, 'G-R1-github-http', 'ask', `${cmd.name} ${hit.raw} reaches GitHub outside gh${at0}.`);
   } else {
     // A host only known at run time could be GitHub. Option values (-o "$f") are fine.
     const unseen = args.find((w, i) => w.dynamic && !w.text.startsWith('-') && (i === 0 || !(args[i - 1]?.text ?? '').startsWith('-') || args[i - 1]?.text === '--url'));

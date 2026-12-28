@@ -723,7 +723,7 @@ export class Analyzer {
       this.findings.push({ rule: 'G-N3-untracked', decision: 'ask', message: `${label} deletes or overwrites files, and the guard cannot see which` });
     }
     if (GITHUB_TEXT.test(text) && NET_CALL.test(text)) {
-      this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh; agents use gh for GitHub` });
+      this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh` });
     }
     if (TOKEN_PATH_TEXT.test(text)) {
       this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens` });

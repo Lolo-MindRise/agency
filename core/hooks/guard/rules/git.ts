@@ -178,7 +178,7 @@ function push(cmd: Cmd, inv: GitInv, ctx: RuleCtx): void {
       return;
     }
     if (remote === undefined && up === null) {
-      ask('G-R1-push-unresolved', `${cur.branch} has no upstream, so the guard cannot tell where a bare git push goes; name the remote and branch`);
+      ask('G-R1-push-unresolved', `${cur.branch} has no upstream, so the guard cannot tell where a bare git push goes`);
       return;
     }
     if (root !== null) {
@@ -186,7 +186,7 @@ function push(cmd: Cmd, inv: GitInv, ctx: RuleCtx): void {
       const pushDefault = cfg.get('push.default')?.at(-1);
       const remotePush = [...cfg.keys()].some((k) => /^remote\..*\.push$/.test(k));
       if (pushDefault === 'matching' || remotePush) {
-        ask('G-R1-push-unresolved', 'the git config makes a bare push update more than the current branch; name the branch to push');
+        ask('G-R1-push-unresolved', 'the git config makes a bare push update more than the current branch');
       }
     }
     return;
@@ -340,13 +340,13 @@ function clean(inv: GitInv, ctx: RuleCtx, at: string): void {
   const force = hasOption(options, 'f', ['--force']);
   const dry = hasOption(options, 'n', ['--dry-run']);
   if (dry && !force) return;
-  add(ctx, 'G-N3-git-clean', 'ask', `git clean deletes untracked${hasOption(options, 'xX', []) ? ' and ignored' : ''} files; run git clean -n first and ask Manuel${at}.`);
+  add(ctx, 'G-N3-git-clean', 'ask', `git clean deletes untracked${hasOption(options, 'xX', []) ? ' and ignored' : ''} files, and git cannot bring them back${at}.`);
 }
 
 function addAll(inv: GitInv, ctx: RuleCtx, at: string): void {
   const { options, positional, afterDashDash } = splitArgs(inv.args, ['--chmod', '--pathspec-from-file']);
   const ask = (why: string): void =>
-    add(ctx, 'G-N3-git-add-all', 'ask', `${why}; stage named paths instead (git add <paths>), so placeholders and stray files stay out${at}.`);
+    add(ctx, 'G-N3-git-add-all', 'ask', `${why}, so placeholders and stray files could get in${at}.`);
   if (hasOption(options, 'Af', ['--all', '--no-ignore-removal', '--force'])) {
     ask(`git add ${options.map((o) => o.text).join(' ')} stages everything or forces ignored files`);
     return;
