@@ -39,10 +39,22 @@ function cwdFor(setup: CaseSetup, fx: Fixture): string {
   throw new Error(`unknown cwd ${cwd}`);
 }
 
+/** git programs that fail the ways a real one can: always, by never answering, or on some calls. */
+const GIT_STUBS: Readonly<Record<string, string>> = {
+  'git-fails': '#!/bin/sh\necho "fatal: cannot read the index" >&2\nexit 128\n',
+  'git-hangs': '#!/bin/sh\nexec sleep 30\n',
+  // rev-parse answers (the real git comes later on PATH); everything else fails.
+  'git-half-fails': '#!/bin/sh\nif [ "$1" = rev-parse ]; then PATH=${PATH#*:}; exec git "$@"; fi\necho "fatal: cannot lock ref" >&2\nexit 128\n',
+};
+
 /** The guard's environment. HOME is the fixture's, so no decision depends on this machine. */
 export function guardEnv(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
   let path = `${FAKE_BIN}:${process.env.PATH ?? ''}`;
-  if (setup.path === 'stub-node-fails') {
+  const gitStub = setup.path === undefined ? undefined : GIT_STUBS[setup.path];
+  if (gitStub !== undefined) {
+    writeFileSync(join(fx.bin, 'git'), gitStub, { mode: 0o755 });
+    path = `${fx.bin}:${path}`;
+  } else if (setup.path === 'stub-node-fails') {
     writeFileSync(join(fx.bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     path = `${fx.bin}:${path}`;
   } else if (setup.path === 'empty') {
