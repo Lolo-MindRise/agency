@@ -1,0 +1,4 @@
+# Every change to main needs Manuel's approval (ADR-0003). GitHub reads this file from the
+# base branch, so a PR cannot change its own rule. Without it, the agents' GitHub App, which
+# can write reviews, might approve a PR that Manuel opened and then merge it.
+* @Lolo-MindRise

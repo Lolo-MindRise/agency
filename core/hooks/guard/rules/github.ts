@@ -5,12 +5,16 @@ import type { Analysis, Cmd } from '../shell/analyze.ts';
 import { GH_API, GH_AUTH_STATUS, GH_CONFIG, GH_PR_MERGE, GH_PR_REVIEW, isHelp, isOn, lastValue, parseGh } from '../shell/ghargs.ts';
 import { DYN, part, pathOf, readArgs, type RWord } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
-import { ghConfigDirs } from '../ghpaths.ts';
+import { APP_KEY_DIR, ghConfigDirs } from '../ghpaths.ts';
 import { add, inProject, isProtectedBranch, where, type RuleCtx } from './context.ts';
 
+/** pulls/N/merge[^/?]* also covers merge-async, GitHub's second merge endpoint. */
 const SENSITIVE_API =
-  /(^|\/)(merges|pulls\/[^/]+\/merge|git\/refs|git\/tags|refs|protection|rulesets?|secrets|variables|environments|hooks|keys|collaborators|invitations|teams|transfer|releases|deployments|actions\/permissions|branches\/[^/]+\/rename|pages|autolinks|interactions|git-receive-pack)(\/|$|\?)/;
-const REPO_ROOT_API = /^\/?repos\/[^/]+\/[^/]+\/?$/;
+  /(^|\/)(merges|pulls\/[^/]+\/merge[^/?]*|git\/refs|git\/tags|refs|protection|rulesets?|secrets|variables|environments|hooks|keys|collaborators|invitations|teams|transfer|releases|deployments|actions\/permissions|branches\/[^/]+\/rename|pages|autolinks|interactions|git-receive-pack)(\/|$|\?)/;
+/** The endpoints that create or submit a PR review. */
+const REVIEWS_API = /(^|\/)pulls\/[^/]+\/reviews(\/|$|\?)/;
+const APPROVE_QUERY = /[?&]event=approve/i;
+const REPO_ROOT_API =/^\/?repos\/[^/]+\/[^/]+\/?$/;
 /** A github.com host (or subdomain) in a word. */
 const GITHUB_HOST = /(^|[^A-Za-z0-9.-])([A-Za-z0-9-]+\.)*github\.com(?![A-Za-z0-9-])/i;
 /** owner/name after github.com in a URL or an scp-style remote. */
@@ -139,7 +143,7 @@ function repoFromValue(value: string): string | null {
 
 function scope(args: readonly RWord[], g: string | undefined, s: string | undefined, pos: readonly RWord[], ctx: RuleCtx, at: string): void {
   const own = ctx.config.githubRepo.toLowerCase();
-  const ask = (msg: string): void => add(ctx, 'G-R1-gh-scope', 'ask', `${msg}; the gh token reaches every repository Manuel can see, so gh outside ${ctx.config.githubRepo} needs Manuel${at}.`);
+  const ask = (msg: string): void => add(ctx, 'G-R1-gh-scope', 'ask', `${msg}; agents work only in ${ctx.config.githubRepo}, so gh outside it needs Manuel${at}.`);
   if (g === 'gist') {
     ask('gh gist reads or publishes gists');
     return;
@@ -268,6 +272,8 @@ function endpointPath(ep: string): string {
   }
 }
 
+const FIELD_OPTIONS: readonly string[] = ['-f', '--raw-field', '-F', '--field'];
+
 function api(cmd: Cmd, args: readonly RWord[], ctx: RuleCtx, at: string): void {
   if (isHelp(args, GH_API)) return;
   const { opts, positional, unknown } = readArgs(args, GH_API, 'pflag');
@@ -286,7 +292,7 @@ function api(cmd: Cmd, args: readonly RWord[], ctx: RuleCtx, at: string): void {
   const hostname = lastValue(opts, '--hostname')?.text ?? null;
   const ownGet = reads && !endpoint.dynamic && (hostname === null || hostname.toLowerCase() === 'github.com') && ownEndpoint(ep, cmd, ctx);
   if (!ownGet) {
-    add(ctx, 'G-R1-gh-scope', 'ask', `gh api ${how} ${endpoint.raw}: agents may only read ${ctx.config.githubRepo} through gh api without asking; the gh token reaches every repository Manuel can see${at}.`);
+    add(ctx, 'G-R1-gh-scope', 'ask', `gh api ${how} ${endpoint.raw}: agents may only read ${ctx.config.githubRepo} through gh api without asking${at}.`);
   }
   if (ep === 'graphql' || ep.endsWith('/graphql')) {
     const queries = opts.flatMap((o) => (['-f', '--raw-field', '-F', '--field'].includes(o.key) && o.value?.text.startsWith('query=') === true ? [o.value] : []));
@@ -299,6 +305,8 @@ function api(cmd: Cmd, args: readonly RWord[], ctx: RuleCtx, at: string): void {
   const paths = positional.map((w) => endpointPath(w.text));
   if (paths.some((p) => SENSITIVE_API.test(p) || (REPO_ROOT_API.test(p) && m !== 'POST' && m !== 'GET' && m !== 'HEAD'))) {
     add(ctx, 'G-R1-github-write', 'deny', `gh api ${how} ${ep} can merge, move branches or change repository settings; that is Manuel's${at}.`);
+  } else if (paths.some((p) => REVIEWS_API.test(p)) && (paths.some((p) => APPROVE_QUERY.test(p)) || opts.some((o) => FIELD_OPTIONS.includes(o.key) && /^event=approve/i.test(o.value?.text ?? '')))) {
+    add(ctx, 'G-R1-github-write', 'deny', `gh api ${how} ${ep} approves a PR; reviews that count are Manuel's${at}.`);
   } else if (endpoint.dynamic) add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${how} to an endpoint only known at run time${at}.`);
   else add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${how} ${ep} writes to GitHub${at}.`);
 }
@@ -338,7 +346,9 @@ export function checkHttp(cmd: Cmd, ctx: RuleCtx): void {
   if (method === 'GET' || method === 'HEAD') return;
   const at = where(cmd);
   const sensitive = urls.some((u) => u.dynamic || SENSITIVE_API.test(u.text.replace(/^[a-z]+:\/\/[^/]+/i, '')));
+  const approves = urls.some((u) => REVIEWS_API.test(u.text)) && args.some((w) => /\bapprove\b/i.test(w.text));
   if (sensitive) add(ctx, 'G-R1-github-write', 'deny', `${cmd.name} ${method} to GitHub can merge, move branches or change settings; that is Manuel's${at}.`);
+  else if (approves) add(ctx, 'G-R1-github-write', 'deny', `${cmd.name} ${method} to GitHub approves a PR; reviews that count are Manuel's${at}.`);
   else add(ctx, 'G-R1-gh-api-write', 'ask', `${cmd.name} ${method} writes to GitHub${at}.`);
 }
 
@@ -351,6 +361,7 @@ export function githubReposIn(text: string): string[] {
 export function secretPaths(home: string): string[] {
   return [
     ...ghConfigDirs(home),
+    APP_KEY_DIR,
     join(home, '.git-credentials'),
     join(home, '.config', 'git', 'credentials'),
     join(home, '.netrc'),

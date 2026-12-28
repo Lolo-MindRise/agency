@@ -9,8 +9,9 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && pnpm test:ops",
     "test:guard": "node --test tests/guard/",
+    "test:ops": "node --test tests/ops/",
     "test:guard:mutation": "node tests/guard/mutation.ts"
   },
   "devDependencies": {

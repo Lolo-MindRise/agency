@@ -522,6 +522,12 @@ effect without it.
     `main` protection already exposes both fields (`dismiss_stale_reviews: false`,
     `require_last_push_approval: false`, read with a GET). `scripts/check-branch-protection.ts`
     gains checks for both when ADR-0003 is applied.
+- **Answered in ADR-0003 (2026-12-28), which wins where it differs from this section:** a systemd
+  timer that runs as its own user mints the tokens; the App opens every PR, so Manuel never has to
+  approve his own; and a fourth setting, a code owner's review, joins the three above, because the
+  App can write reviews. For PR 2b-2: the policy tests also pin CODEOWNERS and the `GH_CONFIG_DIR`
+  and `GIT_*` values, now in the committed `settings.json`, and `cli.ts status` checks
+  `GH_CONFIG_DIR` against `/run/agency-gh`.
 - **Open questions for ADR-0003, to verify against GitHub's docs first:**
   - how installation tokens are minted without the App's private key being readable in
     the sandbox (a hook runs outside the sandbox; a git credential helper does not);
@@ -604,7 +610,8 @@ Each step stops for Manuel's review.
 | 2b-1b.2 | guard-sync by Manuel, PR 2b-1b | For guard-sync |
 
 **The GitHub App** (section 6 (2)), before PR 2b-2: ADR-0003 first, with its open questions
-answered; then Manuel creates and installs the App and turns on the required review.
+answered; then Manuel creates and installs the App and turns on the required review. The steps are
+in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and carries the live tests.
 
 **PR 2b-2** (`feat/phase-2b-2-post-check`):
 

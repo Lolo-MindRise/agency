@@ -4,7 +4,7 @@
 // scripts and Makefiles. What it cannot follow becomes an ask (G-R2-opaque).
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, extname, relative, sep } from 'node:path';
-import { CONFIG_DIR_TEXT, TOKEN_PATH_TEXT, TOKEN_VAR, TOKEN_VAR_CODE } from "../ghpaths.js";
+import { CONFIG_DIR_TEXT, TOKEN_DIRS_LABEL, TOKEN_PATH_TEXT, TOKEN_VAR, TOKEN_VAR_CODE } from "../ghpaths.js";
 import { isUnder } from "../state.js";
 import { AWK_NAMES, AWK_SPEC, awkRuns } from "./awk.js";
 import { GIT_BUILTINS, parseGit, splitArgs } from "./gitargs.js";
@@ -862,12 +862,12 @@ export class Analyzer {
             this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh` });
         }
         if (TOKEN_PATH_TEXT.test(text)) {
-            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens` });
+            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions a gh token folder (${TOKEN_DIRS_LABEL}) or hosts.yml` });
         }
         if (TOKEN_VAR_CODE.test(text))
             this.tokenCode(label);
         if (inline && CONFIG_DIR_TEXT.test(text)) {
-            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} names ~/.config, the folder above the gh config folders, which hold gh tokens` });
+            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} names ~/.config or /run, the folders above the ones that hold gh tokens` });
         }
     }
     interp(name, args, stdin, sc) {

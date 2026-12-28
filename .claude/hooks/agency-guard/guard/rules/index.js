@@ -1,5 +1,6 @@
 // Runs every rule on one tool call and collects their findings.
 import { isAbsolute, normalize, resolve } from 'node:path';
+import { TOKEN_DIRS_LABEL } from "../ghpaths.js";
 import { analyzeBash } from "../shell/analyze.js";
 import { targetsOf } from "../shell/effects.js";
 import { PM_NAMES } from "../shell/pm.js";
@@ -31,7 +32,7 @@ function judge(tool, input, ctx) {
     if (tool !== 'Bash') {
         const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
         if (raw !== null) {
-            add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens.`);
+            add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: ${TOKEN_DIRS_LABEL} hold gh tokens, and agents never read tokens.`);
         }
     }
     if (tool === 'Bash') {
@@ -70,7 +71,7 @@ function bash(input, ctx) {
         ...ctx.config.protectedCommands.map((c) => (c.kind === 'node-script' ? c.path : c.script)),
     ];
     if (mentionsTokenPath(command)) {
-        add(ctx, 'G-R1-gh-token-path', 'ask', 'the command mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens; agents never read tokens.');
+        add(ctx, 'G-R1-gh-token-path', 'ask', `the command mentions a gh token folder (${TOKEN_DIRS_LABEL}) or hosts.yml; agents never read tokens.`);
     }
     const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
     ctx.out.push(...a.findings);
