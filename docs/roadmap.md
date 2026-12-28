@@ -7,7 +7,7 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 | Phase | Deliverables | Exit test | Claude Code effort |
 | --- | --- | --- | --- |
 | 1. Foundations | Repo, CLAUDE.md, ADR-0001, dependency policy, base CI, sandbox app, seeded-fault catalogue format | CI green on a PR; catalogue validated by a test | Medium |
-| 2. Guard | Guard rewritten; inherited requirements as tests; branch protection | Blocks every attack in the guard test suite | High |
+| 2. Guard | Guard rewritten; inherited requirements as tests; branch protection; the agents' GitHub App with a required review on `main` (ADR-0003) | Blocks every attack in the guard test suite | High |
 | 3. Core flow | Orchestrator, planner, product critic, implementer, reviewer, templates | A small plan end to end, with Manuel present | High |
 | 4. Security | Five security skills, threat-model template, security gates | Detects every seeded security fault | Max |
 | 5. Code and tests | Architecture, testing and data-migration skills; type and test gates; a Postgres that runs inside the Bash sandbox, so agents can run integration tests (plan 0002 §10) | Every acceptance criterion has a test | High |
@@ -17,11 +17,12 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 
 ## Pilots
 
-**ADR-0003 comes before the first pilot on a real repository.** A GitHub bot account with
-a fine-grained token limited to agency opens every agent PR, and `main` requires one
-approving review. Each pilot then grants that token its own repository only. Until then
-the token agents can read is Manuel's own, with `repo` scope over every repository he
-can see (ADR-0002, known limits).
+**ADR-0003 comes next, before PR 2b-2 (Manuel, 2026-12-28).** A GitHub App, installed only on
+the repositories it works on, pushes and opens every agent PR, and `main` requires one
+approving review. ADR-0002 takes effect only once that and PR 2b-2 are both in place. Order
+of what is left in phase 2: PR 2b-1b (guard gaps), the GitHub App, PR 2b-2. Each pilot then
+adds its own repository to the App. Until the App is in place, agents use a fine-grained
+token of Manuel's, limited to agency (plan 0003, section 6).
 
 | Pilot | Profile | Starts after | Validates |
 | --- | --- | --- | --- |

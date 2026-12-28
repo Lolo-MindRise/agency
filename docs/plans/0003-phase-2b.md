@@ -3,12 +3,18 @@
 Status: **approved by Manuel on 2026-12-24, with the decisions in section 9.**
 Follows plan 0002 (phase 2a, merged as PR #2, 2fec1ae). Phase 2 exits after PR 2b-2.
 
-Phase 2b has two PRs:
+**Changed on 2026-12-28 (Manuel), after an independent review of PR #3:** a third PR, 2b-1b,
+fixes the guard gaps that review found; the GitHub App (section 6 (2)) moves before PR 2b-2;
+and ADR-0002 takes effect only once both the App and PR 2b-2 are in place (section 8).
+Order: 2b-1 (merged as PR #3), 2b-1b, the App, 2b-2.
+
+Phase 2b has three PRs:
 
 - **PR 2b-1** (`feat/phase-2b-1`): the live guard gaps B2, B4, B5 and B6, the token-path
   rule for `~/.config/gh-agency` (moved from 2b-2 on 2026-12-24, because Manuel set up the
   scoped token that day), combined short options (B7), unknown wrapper options (B8) and
   the missing write options with the tracked fixture key (B9).
+- **PR 2b-1b** (`feat/phase-2b-1b`): the gaps the review of PR #3 found (section 3b).
 - **PR 2b-2** (`feat/phase-2b-2-post-check`): everything else: the post-check, the tripwire,
   `cli.ts`, the policy tests, B1, the repo-scoped credential, the live smoke test and B3.
 
@@ -265,6 +271,46 @@ HOME) and both mutation modes.
   hold." Only the status line changes.
 - The 2a handoff items B2, B4 and B6 are marked done in the 2b-1 handoff.
 
+## 3b. PR 2b-1b: gaps found by the review of PR #3 (built 2026-12-28)
+
+Nearly all of them were in `main` before PR #3 too. Each one was first a failing corpus case.
+
+- **Options are read the way each program reads them.** One reader (`readArgs` in
+  `shell/words.ts`) knows the three styles: getopt and git (grouped, attached and shortened)
+  and gh's (grouped, attached, never shortened). npm has its own (`shell/npm.ts`), which also
+  resolves shortened commands. `tests/guard/options.test.ts` compares the tables with the
+  installed node, npm and git.
+- **gh:** a `gh api` call that is not provably a GET counts as a write. An option the guard
+  does not know on `gh api`, `pr merge`, `pr review` or `auth status` asks or is denied.
+  `gh <command> --help` passes, `gh pr merge --help` included.
+- **git:** an unknown global option, git command or push option asks. The `heads/x` form of a
+  refspec and `:` are read as git reads them.
+- **Commands run by other programs are followed:** `git rebase --exec`,
+  `git submodule foreach`, `git bisect run`, `git difftool -x`, `git grep -O`,
+  `git for-each-repo`, awk's `system()` and pipes, `trap`, `coproc`, `flock`, `setarch`,
+  `xargs`, `su`, `runuser` and `script`. The guard asks when it cannot follow one, and always
+  asks on launchers it does not model (`tmux`, `systemd-run`, `unshare`, `chroot`...).
+- **Tokens:** `$GH_CONFIG_DIR` asks wherever it is expanded. `~/.config` asks unless the
+  command only lists it. A command that reads whole trees (`grep -r`, `cp -r`, `tar -c`, the
+  Grep tool) also asks from `~`, `/home` or `/`.
+- **Missing information asks:** a git call of the guard that fails or times out, and a script,
+  Makefile or patch over 1 MiB.
+- **Files:** shortened long options of the GNU tools, `git mv`, `git rm`, `--output` of
+  git diff and git archive, `yq -i`, `sponge`, `ruby -i`, `gawk -i inplace`, `sd` and node's
+  test reporters count as writes. `git apply`, `git am` and `patch` are checked against the
+  files their patch names, and ask when the guard cannot read the patch.
+- **`pnpm install --frozen-lockfile --node-linker hoisted` asks again,** as do the other
+  options that change the layout of node_modules (`--shamefully-hoist`, `--modules-dir`,
+  `--virtual-store-dir`). ADR-0002 exempts only a *bare* frozen install; `nodeLinker` in
+  `pnpm-workspace.yaml` already asks; and with another layout, code can import packages it
+  does not declare, so it passes here and fails in CI.
+- **`block` cases name their rule.** The runner now checks it. The 16 cases that another rule
+  caught moved to that rule.
+- **Not covered:** sed's `e` command, `tar --to-command`, `sort --compress-program`,
+  `mapfile -C`, files awk writes with `print > file`, the folder `git format-patch` writes to,
+  the output file of `script`, and grouped short options of curl's `-X` (any curl call to
+  GitHub already asks).
+
 ## 4. PR 2b-2: post-check, tripwire, cli.ts, B1, B3
 
 ### A1. Post-check (PostToolUse and PostToolUseFailure, N2)
@@ -382,12 +428,12 @@ HOME) and both mutation modes.
   himself (agents are denied by the sandbox and the permission rules), updates
   `tests/policy/baseline.json` in the same PR, and says so under "Policy changes" in the PR
   body.
-- **Why agents cannot:** edits to `tests/policy/**`, `approved-exceptions.json` and
-  `.github/workflows/**` ask through the guard (the 2a ask list is extended), and a program
-  that writes there during a call the guard passed trips the post-check.
-- **Plainly:** CI cannot tell Manuel's commit from an agent's while both use the same
-  GitHub identity. The protection is local; the policy tests catch what slipped past it.
-  Section 6 (2) makes it a GitHub-side control.
+- **Why agents cannot (changed 2026-12-28):** an agent can edit `tests/policy/**`,
+  `approved-exceptions.json` and `.github/workflows/**` on its branch, without an ask, like
+  `core/hooks/**` and `tests/guard/**` (ADR-0002, amendment 2). None of it counts until
+  Manuel merges the PR, and with the App in place (section 6 (2)) GitHub requires his
+  approval for that. A program that writes there during a call trips the post-check;
+  step 2b-2.2 has to settle how an agent's own edit to those files is told apart.
 
 ## 6. GitHub credential (replaces the ADR-0003 bot-account idea)
 
@@ -441,7 +487,10 @@ HOME) and both mutation modes.
     expires, but only on agency.
   - Manuel's `!` commands and terminal still use his broad token.
 
-### (2) Before the first pilot: a GitHub App as the agents' identity, plus 1 required review
+### (2) Before PR 2b-2: a GitHub App as the agents' identity, plus 1 required review
+
+Moved forward on 2026-12-28; it was planned for before the first pilot. ADR-0002 does not take
+effect without it.
 
 - A private GitHub App owned by `Lolo-MindRise`, installed only on the repositories it
   works on, with the permissions in (1). Agents push and open PRs as the App, with
@@ -495,10 +544,11 @@ HOME) and both mutation modes.
 ## 8. ADR-0002: status and when it takes effect
 
 - **Status:** "Accepted (2026-12-24)": PR 2a merged that day, as the ADR required.
-- **In effect only once both are in place:** PR 2b-2 merged, and the repo-scoped GitHub
-  credential of section 6 (1) in use. The ADR's other conditions still apply (guard
-  enabled and matching, sandbox running, no tripwire).
-- Only the status line changes (in PR 2b-1). Until it takes effect, every commit and push
+- **In effect only once both are in place (changed 2026-12-28):** PR 2b-2 merged, and the
+  GitHub App with a required review on `main` (section 6 (2)). The scoped token of
+  section 6 (1) is not enough: it can still merge a green PR into `main`. The ADR's other
+  conditions still apply (guard enabled and matching, sandbox running, no tripwire).
+- PR 2b-1 changed only the status line; PR 2b-1b amends the ADR in place, with a dated note. Until it takes effect, every commit and push
   is asked first, including all of phase 2b (D15).
 
 ## 9. Decisions (Manuel, 2026-12-24)
@@ -512,7 +562,7 @@ HOME) and both mutation modes.
 | D5 | §10.2.1's blanket `.claude/**` CI failure is replaced by baseline checks and the installed-guard check |
 | D6 | `yaml` for the workflow policy tests, pinned to an exact version, with its `docs/dependencies.md` entry |
 | D7 | Agents may run `guard-sync --check`. Not in effect yet: until it is done in PR 2b-2 (step 2b-2.4), the guard denies agents every guard-sync call, `--check` included, and only Manuel runs it |
-| D8 | ADR-0002: "Accepted (2026-12-24)", in effect only once PR 2b-2 and the repo-scoped credential are both in place |
+| D8 | ADR-0002: "Accepted (2026-12-24)", in effect only once PR 2b-2 and the GitHub App with a required review are both in place (changed 2026-12-28; it was the repo-scoped credential) |
 | D9 | A pnpm command pnpm does not know is treated as a script run |
 | D10 | A bare `pnpm ci` passes |
 | D11 | If step 1 confirms the setting that disables bypass mode, it goes into `settings.json`, with a policy test |
@@ -521,7 +571,7 @@ HOME) and both mutation modes.
 | D14 | Policy style: supersets for deny lists, exact values for booleans and hook entries |
 | D15 | Every commit and push in phase 2b is asked first |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
-| Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before the first pilot: a GitHub App plus 1 required review |
+| Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
 ## 10. Work order
 
@@ -538,6 +588,16 @@ Each step stops for Manuel's review.
 | 2b-1.5 | B4 pnpm 12 audit and the help-comparison test | No |
 | 2b-1.6 | B9: the missing write options; the `tracked` fixture key | No |
 | 2b-1.7 | guard-sync by Manuel, PR 2b-1 with the ADR-0002 status line, handoff | For guard-sync |
+
+**PR 2b-1b** (`feat/phase-2b-1b`):
+
+| Step | Content | Manuel present? |
+|---|---|---|
+| 2b-1b.1 | The gaps of section 3b, failing cases first; ADR-0002, plan and roadmap | No |
+| 2b-1b.2 | guard-sync by Manuel, PR 2b-1b | For guard-sync |
+
+**The GitHub App** (section 6 (2)), before PR 2b-2: ADR-0003 first, with its open questions
+answered; then Manuel creates and installs the App and turns on the required review.
 
 **PR 2b-2** (`feat/phase-2b-2-post-check`):
 
