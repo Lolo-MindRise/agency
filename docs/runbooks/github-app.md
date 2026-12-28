@@ -638,7 +638,9 @@ not red, that the base is `main`, and that the approval is yours: the App's revi
 ### Merge from the terminal
 
 With the ruleset on, `gh pr merge` needs `--admin`, even when the PR is approved: that is how gh uses
-your bypass. **`--admin` asks GitHub to skip every rule it lets you skip, so check first, every time:**
+your bypass. It skips the ruleset only, not the branch protection: on 2026-12-28, `--admin` on PR #9
+without an approval was refused with "Waiting on code owner review". That holds while **Do not allow
+bypassing the above settings** is ticked ([part 7](#7-turn-on-protection)). **Check first, every time:**
 
 ```bash
 read -r -p 'Number of the PR: ' N
