@@ -40,17 +40,25 @@ Repository admin role, for pull requests only. The App is not an administrator.
 | T5: the App against PR #6 | Pass: merge got HTTP 405, push to `main` rejected, no self-approval | Manuel (reported) |
 | T6: the App approves and merges Manuel's PR #7 | **Fail**: it merged | Manuel (reported); the approval and the merge by the App also seen by the agent |
 | T6b: the same on PR #8, with the ruleset | Pass: HTTP 405, "Cannot update this protected ref" | Manuel (reported); the agent saw #8 approved by the App and not merged |
+| T5b: the App merges PR #6 after Manuel's approval | Pass: refused by the ruleset. Both queued `merge-async` requests ended as `failed` | Manuel (reported); the agent saw #6 approved by Manuel and still open |
 
-The agent also saw that an `update` rule from a ruleset applies to `main`. It did not check the
-ruleset's bypass list.
+## Changes after the tests (the push for T7)
+
+- ADR-0003: the ruleset is part of the decision; T6 explained; "only organizations can restrict who
+  merges" corrected. Still Proposed.
+- Runbook: the ruleset (part 7), T5b, T6b, T7 to T9 read from `reviewDecision`, emergency exits, undo.
+- `scripts/check-branch-protection.ts` fails unless an active ruleset restricts updates on the default
+  branch with Repository admin, for pull requests only, as its only bypass. It also fails if GitHub
+  hides the bypass list, as it does from the App's token.
 
 ## Not verified
 
 - T4 (clock after a sleep), T7 to T11.
-- `scripts/check-branch-protection.ts` does not look at the ruleset, so nothing checks that it stays.
+- The bypass list of `main-only-manuel`, and the new script against it: only an administrator's login
+  can read it.
 
 ## Next step
 
-1. T7, with the next push to PR #6: ADR-0003 and the runbook updated for the ruleset.
-2. T8 to T10, then part 9.
-3. PR #8 was still open when this was written: close it and delete its branch.
+1. Manuel: `node scripts/check-branch-protection.ts Lolo-MindRise/agency` from this branch. Expect
+   eleven `ok` lines, one `INFO`, no `FAIL`.
+2. T7 on this push, then T8 to T10, T4 and part 9.

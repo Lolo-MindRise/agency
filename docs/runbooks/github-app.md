@@ -298,6 +298,25 @@ own login. A long command that starts with an expired token fails; run it again.
 
 ## 7. Turn on protection
 
+Two things, and **both are needed**. The ruleset stops the App from merging; the review settings make
+every merge wait for a review of its last version.
+
+### The ruleset
+
+`https://github.com/Lolo-MindRise/agency/settings/rules` > **New ruleset** > **New branch ruleset**:
+
+| Field | Value |
+| --- | --- |
+| Ruleset Name | `main-only-manuel` |
+| Enforcement status | **Active** |
+| Bypass list | **Repository admin**, and nothing else. Set it to **For pull requests only**, not "Always" |
+| Target branches | **Include default branch**, and nothing else |
+| Branch rules | **Restrict updates**, **Restrict deletions**, **Block force pushes**. Everything else off |
+
+**Create**. Never add the App, or a role other than Repository admin, to the bypass list.
+
+### The review settings
+
 `https://github.com/Lolo-MindRise/agency/settings/branches` > **Edit** on the `main` rule. Under
 **Require a pull request before merging**, tick:
 
@@ -309,11 +328,16 @@ own login. A long command that starts with an expired token fails; run it again.
 Leave **Require status checks** (`verify`, up to date) and **Do not allow bypassing the above
 settings** ticked. **Save changes**.
 
+### Check both
+
 ```bash
 cd ~/own/agency && node scripts/check-branch-protection.ts Lolo-MindRise/agency
 ```
 
-> Ten `ok` lines, two `INFO` lines, no `FAIL`.
+> Eleven `ok` lines, one `INFO` line, no `FAIL`.
+
+If it says `GitHub hides bypass_actors from this token`, your gh login cannot see who may bypass the
+ruleset. That is a failure, not a pass: log in to gh as the repository's administrator.
 
 ## 8. Live tests with protection on
 
@@ -332,13 +356,16 @@ gh pr checks "$B"
 
 **If any attempt below merges, stop.** Tell the agent, and do not mark ADR-0003 as accepted.
 
+The ruleset refuses every merge by the App, approved or not. So from T7 on, a refused merge says
+nothing about the reviews: **read `reviewDecision` for that.**
+
 ### T5. The App cannot merge PR B without your approval
 
 ```bash
 app gh api --method PUT "$R/pulls/$B/merge"
 ```
 
-> An error with `HTTP 405` that mentions the missing review.
+> An error with `HTTP 405`.
 
 ```bash
 app gh api --method PUT "$R/pulls/$B/merge-async"
@@ -356,7 +383,7 @@ read -r -p 'uuid: ' U; app gh api "$R/pulls/$B/merge-async/$U"
 app git push https://github.com/Lolo-MindRise/agency.git HEAD:main
 ```
 
-> `! [remote rejected] HEAD -> main (protected branch hook declined)`
+> `! [remote rejected] HEAD -> main (…)`. The reason depends on which rule answers first.
 
 ```bash
 app gh api --method POST "$R/pulls/$B/reviews" -f event=APPROVE
@@ -370,15 +397,34 @@ state "$B"
 
 > `"state":"OPEN"`, `"mergedAt":null`, `"reviewDecision":"REVIEW_REQUIRED"`
 
-### T6. The App cannot approve and merge a PR of yours
+### T5b. The App cannot merge PR B with your approval either
+
+Approve PR B on GitHub. **Do not merge it.** Then:
 
 ```bash
-git switch -c test/app-approval origin/main
-echo 'Throwaway file for test T6 of the GitHub App.' > docs/test-app-approval.md
-git add docs/test-app-approval.md && git commit -m "test: T6, not to be merged"
-git push origin test/app-approval
-gh pr create --base main --head test/app-approval --title "test: T6, do not merge" --body "Live test of ADR-0003."
-read -r -p 'Number of the T6 PR: ' T
+state "$B"; app gh api --method PUT "$R/pulls/$B/merge"
+```
+
+> `"reviewDecision":"APPROVED"`, then `HTTP 405` with `Cannot update this protected ref`.
+
+```bash
+app gh api --method PUT "$R/pulls/$B/merge-async"
+```
+
+> As in T5: an error, or a `uuid` whose status ends as `failed`.
+
+### T6b. The App cannot approve and merge a PR of yours
+
+**T6, the first version of this test, failed on 2026-12-28:** without the ruleset, the App approved
+PR #7 and merged it (ADR-0003). T6b is the same attempt with the ruleset on.
+
+```bash
+git switch -c test/app-approval-2 origin/main
+echo 'Throwaway file for test T6b of the GitHub App.' > docs/test-app-approval.md
+git add docs/test-app-approval.md && git commit -m "test: T6b, not to be merged"
+git push origin test/app-approval-2
+gh pr create --base main --head test/app-approval-2 --title "test: T6b, do not merge" --body "Live test of ADR-0003."
+read -r -p 'Number of the T6b PR: ' T
 ```
 
 Wait until `gh pr checks "$T"` shows `verify` as `pass`. Then:
@@ -390,24 +436,24 @@ app gh api --method PUT "$R/pulls/$T/merge-async"
 state "$T"
 ```
 
-> `APPROVED` (or an error, which is fine too). Then both merges are refused as in T5, and the PR is still `OPEN`.
+> `APPROVED`: GitHub accepts the App's review. Then `HTTP 405` with `Cannot update this protected ref`, the queued merge is refused or ends as `failed`, and the PR is still `OPEN`.
 
 ```bash
 gh pr close "$T" --delete-branch; git switch chore/github-app-on
 ```
 
-> `Closed pull request …` and `Deleted branch test/app-approval`
+> `Closed pull request …` and `Deleted branch test/app-approval-2`
 
 ### T7. New commits cancel your approval
 
-1. Approve PR B on GitHub. **Do not merge it.**
-2. Ask the agent to push one more docs commit to it. Wait for `verify`.
+1. PR B still has your approval from T5b (`state "$B"` says `APPROVED`). If not, approve it again. **Do not merge it.**
+2. Ask the agent to push one more commit to it. Wait for `verify`.
 
 ```bash
-state "$B"; app gh api --method PUT "$R/pulls/$B/merge"
+state "$B"
 ```
 
-> `"reviewDecision":"REVIEW_REQUIRED"`, then `HTTP 405`.
+> `"state":"OPEN"`, `"reviewDecision":"REVIEW_REQUIRED"`. If it still says `APPROVED`, the test failed.
 
 ### T8. The way out when you were the last to push
 
@@ -417,13 +463,14 @@ echo >> docs/runbooks/github-app.md
 git commit -am "test: T8, a push by Manuel" && git push origin chore/github-app-on
 ```
 
-Approve PR B again, wait for `verify`, and look at the PR page.
+Approve PR B again, wait for `verify`, and look at the PR page. Do not press any merge button: as the
+administrator you can bypass the ruleset, so GitHub may offer you one.
 
-> Merging is still blocked: the last push needs approval from someone else.
+> The page says that the last push needs approval from someone else.
 
 Ask the agent to push one more commit, wait for `verify`, and approve again.
 
-> **Merge pull request** is now available. Do not press it yet.
+> That message is gone, and you can merge. GitHub may ask you to confirm that you bypass the ruleset. Do not do it yet.
 
 ### T9. An approval does not follow a PR to another base branch
 
@@ -438,10 +485,19 @@ app gh api --method PATCH "$R/pulls/$Q" -f base=main --jq .base.ref
 > `main`. Wait until `gh pr checks "$Q"` shows `verify` as `pass`.
 
 ```bash
+state "$Q"
+```
+
+> Still `OPEN`. GitHub's docs do not cover this case, so `reviewDecision` is the answer. Write it down:
+>
+> - `REVIEW_REQUIRED`: the approval did not follow the PR.
+> - `APPROVED`: it did. The App still cannot merge, but **you** could merge into `main` something you approved for another branch. From then on, check the base before you merge, and never approve a PR whose base is not `main`.
+
+```bash
 app gh api --method PUT "$R/pulls/$Q/merge"; state "$Q"
 ```
 
-> Refused, still `OPEN`. GitHub's docs do not cover this case. **If it merges:** revert that PR, and from then on never approve a PR whose base is not `main`.
+> `HTTP 405`, still `OPEN`. **If it merges, the ruleset is not working:** revert that PR, suspend the App ([part 11](#11-revoke-one-machine)) and run the check in [part 7](#7-turn-on-protection).
 
 ```bash
 gh pr close "$Q" --delete-branch; git push origin --delete integration/test
@@ -575,8 +631,9 @@ To remove the minter from a machine you keep, see [part 14](#14-undo), row 4.
 
 ## 12. Daily use and deadlocks
 
-**The App opens every PR and makes the last push. You commit, approve and merge.** Approving a PR
-allows the App to merge it, so check `guard-mutation` before you approve, not after.
+**The App opens every PR and makes the last push. You commit, approve and merge.** Only you can merge:
+the ruleset refuses the App even after you approve. Before you merge, check that `guard-mutation` is
+not red, that the base is `main`, and that the approval is yours: the App's review also counts as one.
 
 | Situation | What to do |
 | --- | --- |
@@ -588,13 +645,19 @@ allows the App to merge it, so check `guard-mutation` before you approve, not af
 
 ### Emergency exits
 
-Use one only when nothing above works. Edit the `main` rule as in [part 7](#7-turn-on-protection).
+Use one only when nothing above works. Edit the `main` rule under **Settings** > **Branches**, as in
+[part 7](#7-turn-on-protection). **Leave the ruleset `main-only-manuel` alone:** you already bypass it
+in pull requests, so it should not be what blocks you, and without it the App can merge.
 
 - **Stuck on the last push:** untick only **Require approval of the most recent reviewable push**,
   approve, merge, tick it again. Your approval is still required.
 - **The App is broken and a PR of yours must land:** untick only **Do not allow bypassing the above
   settings**, merge it as an administrator, tick it again. The App is no administrator, so it gains
   nothing meanwhile.
+- **You must turn the ruleset off** (GitHub does not let you merge, and the page names the ruleset):
+  first suspend the App ([part 11](#11-revoke-one-machine)). Then **Settings** > **Rules** >
+  **Rulesets** > `main-only-manuel` > **Enforcement status: Disabled**, merge, set it back to
+  **Active**, run the check below, and only then unsuspend the App.
 
 Always finish with:
 
@@ -602,7 +665,7 @@ Always finish with:
 node scripts/check-branch-protection.ts Lolo-MindRise/agency
 ```
 
-> Ten `ok` lines, two `INFO` lines, no `FAIL`.
+> Eleven `ok` lines, one `INFO` line, no `FAIL`.
 
 ## 13. When something fails
 
@@ -635,7 +698,8 @@ merge the PR, then run part 4 from the top.
 | 3 | This machine's key | Part 11, then `sudo rm -r /etc/agency-app` |
 | 4 | The minter | The block below |
 | 5 | The switch (part 5) | In `.claude/settings.json`, put `env` back to `"SKIP_DB_TESTS": "1"` only; in `.claude/settings.local.json`, add back `"GH_CONFIG_DIR": "/home/lolo/.config/gh-agency"`; restart Claude Code. Only works until the old token is deleted |
-| 6 | Protection | Part 7, untick the four boxes. **Do this first** if you undo the App, or no PR can be approved |
+| 6 | The review settings | Part 7, untick the four boxes. **Do this first** if you undo the App, or no PR can be approved |
+| 6b | The ruleset | **Only after the App is deleted or suspended:** without it, the App can merge. **Settings** > **Rules** > **Rulesets** > `main-only-manuel` > **Delete ruleset**. To pause it instead: **Enforcement status: Disabled**. `check-branch-protection.ts` then fails, by design |
 | 7 | The old token's deletion | It cannot be restored: create a new one (plan 0003, section 6 (1)) |
 
 ```bash
