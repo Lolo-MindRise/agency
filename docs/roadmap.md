@@ -7,7 +7,7 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 | Phase | Deliverables | Exit test | Claude Code effort |
 | --- | --- | --- | --- |
 | 1. Foundations | Repo, CLAUDE.md, ADR-0001, dependency policy, base CI, sandbox app, seeded-fault catalogue format | CI green on a PR; catalogue validated by a test | Medium |
-| 2. Guard | Guard rewritten; inherited requirements as tests; branch protection; the agents' GitHub App with a required review on `main` (ADR-0003) | Blocks every attack in the guard test suite | High |
+| 2. Guard | Guard rewritten; inherited requirements as tests; branch protection; the agents' GitHub App with a required review on `main` (ADR-0003) | Plan 0003, section 11: the App blocks an unapproved merge into `main`; post-check and tripwire pass the live smoke test; a second independent review finds no way to `main`, the tokens, supply-chain settings or agent permissions; lesser findings listed with severity | High |
 | 3. Core flow | Orchestrator, planner, product critic, implementer, reviewer, templates | A small plan end to end, with Manuel present | High |
 | 4. Security | Five security skills, threat-model template, security gates | Detects every seeded security fault | Max |
 | 5. Code and tests | Architecture, testing and data-migration skills; type and test gates; a Postgres that runs inside the Bash sandbox, so agents can run integration tests (plan 0002 §10) | Every acceptance criterion has a test | High |

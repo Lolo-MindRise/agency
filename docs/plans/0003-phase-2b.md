@@ -614,7 +614,7 @@ answered; then Manuel creates and installs the App and turns on the required rev
 | 2b-2.1 | A3 `cli.ts`, A2 tripwire check in PreToolUse | No |
 | 2b-2.2 | A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip; B1 | No |
 | 2b-2.3 | (deferred: A1b and its cost gate, section 11) | — |
-| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; D7: the guard lets agents run `guard-sync --check` | No |
+| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; D7: the guard lets agents run `guard-sync --check`; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown; Manuel applies them, runs guard-sync, restarts | **Yes** |
