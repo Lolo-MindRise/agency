@@ -1,12 +1,12 @@
 // G-R1-gh-token-path: anything that could read a gh token folder. Three relations matter:
-//   - a path in ~/.config/gh or ~/.config/gh-agency always asks;
-//   - ~/.config itself asks, unless the command only lists it;
+//   - a path in ~/.config/gh, ~/.config/gh-agency or /run/agency-gh always asks;
+//   - ~/.config and /run themselves ask, unless the command only lists them;
 //   - a folder further up (~, /home, /) asks only when the command reads whole trees.
 // Paths are matched as text against the folder they name, which may not exist on this
 // machine: the decision must not depend on whether a gh folder is there.
 import { isAbsolute, join, sep } from 'node:path';
 import { globToRegExp } from "../config.js";
-import { ghConfigDirs, TOKEN_PATH_TEXT } from "../ghpaths.js";
+import { ghConfigDirs, TOKEN_DIRS_LABEL, TOKEN_PATH_TEXT } from "../ghpaths.js";
 import { hasOption, parseGit, splitArgs } from "../shell/gitargs.js";
 import { DYN, lit, pathOf, readArgs } from "../shell/words.js";
 import { isUnder } from "../state.js";
@@ -241,7 +241,7 @@ export function toolTokenPath(tool, input, home, cwd) {
 /** The same check on what the analyzer resolved: unquoted words, globs and the working folder. */
 export function checkTokenPath(cmd, ctx) {
     const home = ctx.env.home;
-    const ask = (what) => add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens${where(cmd)}.`);
+    const ask = (what) => add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; ${TOKEN_DIRS_LABEL} hold gh tokens, and agents never read tokens${where(cmd)}.`);
     const base = cmd.textCwd;
     const name = cmd.name ?? 'this command';
     const inside = [cmd.cwd, base].flatMap((c) => (c === null ? [] : ghConfigDirs(home).filter((d) => isUnder(c, d))))[0];
@@ -264,7 +264,7 @@ export function checkTokenPath(cmd, ctx) {
             if (r === 'inside')
                 return ask(`${w.raw} names or can match a gh config folder`);
             if (r === 'config' && !onlyLists(cmd))
-                return ask(`${name} ${w.raw} reaches ~/.config, the folder above the gh config folders`);
+                return ask(`${name} ${w.raw} reaches a folder that holds the gh token folders`);
         }
     }
     for (const w of treesRead(cmd) ?? []) {
@@ -293,5 +293,5 @@ export function checkTokenListing(a, ctx) {
         (TAKES_NAMES.has(c.name) || c.argv.some((w) => w.dynamic)));
     if (reader === undefined)
         return;
-    add(ctx, 'G-R1-gh-token-path', 'ask', `${lister.name ?? ''} lists a folder that contains the gh config folders, and ${reader.name ?? ''} can then read what it lists; ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens.`);
+    add(ctx, 'G-R1-gh-token-path', 'ask', `${lister.name ?? ''} lists a folder that contains the gh config folders, and ${reader.name ?? ''} can then read what it lists; ${TOKEN_DIRS_LABEL} hold gh tokens, and agents never read tokens.`);
 }
