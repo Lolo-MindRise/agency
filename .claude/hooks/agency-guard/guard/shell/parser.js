@@ -249,6 +249,15 @@ class Parser {
             return this.parseCond();
         if (this.isWord('function'))
             return this.parseFunction();
+        if (this.isWord('coproc')) {
+            // coproc [NAME] command: the command runs in a subshell; only a compound one has a name.
+            this.i += 6;
+            this.skipBlanks(false);
+            const named = /^[A-Za-z_]\w*[ \t]+(?=\{\s|\(|\[\[\s|(?:if|for|while|until|case|select)\s)/.exec(this.s.slice(this.i, this.i + 200));
+            if (named !== null && !/^(if|for|while|until|case|select)\s/.test(named[0]))
+                this.i += named[0].length;
+            return { t: 'subshell', body: this.parseCommand(), redirs: [] };
+        }
         return this.parseSimple();
     }
     parseIf() {
@@ -762,7 +771,12 @@ function asAssign(w) {
     if (m === null || m[1] === undefined)
         return null;
     const rest = first.text.slice(m[0].length);
-    const parts = rest === '' ? [] : [{ k: 'lit', text: rest, quoted: false }];
+    // The shell expands a ~ right after the = as well.
+    const home = /^~(?=\/|$)/.test(rest) && (rest.length > 1 || w.parts.length === 1);
+    const text = home ? rest.slice(1) : rest;
+    const parts = home ? [{ k: 'tilde' }] : [];
+    if (text !== '')
+        parts.push({ k: 'lit', text, quoted: false });
     parts.push(...w.parts.slice(1));
     return { name: m[1], value: { parts, raw: w.raw.slice(m[0].length) } };
 }

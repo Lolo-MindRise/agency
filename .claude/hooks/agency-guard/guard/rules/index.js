@@ -7,8 +7,10 @@ import { add } from "./context.js";
 import { checkEdit } from "./edits.js";
 import { checkTarget, checkToolPath } from "./files.js";
 import { checkGit } from "./git.js";
-import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath, toolTokenPath } from "./github.js";
+import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from "./github.js";
 import { checkAlias, checkEnv, checkPackages } from "./packages.js";
+import { checkPatch } from "./patch.js";
+import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from "./tokenpath.js";
 import { checkPackageRuns, checkProtected, protectedSet } from "./protected.js";
 export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -19,6 +21,13 @@ function toolPath(input, ctx) {
     return isAbsolute(raw) ? normalize(raw) : resolve(ctx.cwd, raw);
 }
 export function runRules(tool, input, ctx) {
+    judge(tool, input, ctx);
+    // The rules above may have read a failed git call as "no repository" or "nothing to lose".
+    if (ctx.git.failure !== null) {
+        add(ctx, 'G-R2-opaque', 'ask', `the guard's own git call gave no answer (${ctx.git.failure}), so it cannot tell which branch or files this reaches.`);
+    }
+}
+function judge(tool, input, ctx) {
     if (tool !== 'Bash') {
         const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
         if (raw !== null) {
@@ -78,6 +87,8 @@ function bash(input, ctx) {
         checkProtected(cmd, prot, ctx);
         for (const t of targetsOf(cmd))
             checkTarget(t, cmd, ctx);
+        checkPatch(cmd, a, ctx);
     }
+    checkTokenListing(a, ctx);
     checkPackageRuns(a, prot, ctx);
 }

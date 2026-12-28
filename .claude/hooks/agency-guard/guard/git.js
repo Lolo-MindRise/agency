@@ -2,7 +2,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+const GIT_TIMEOUT_MS = 5000;
+const noRepository = (_status, stderr) => stderr.includes('not a git repository');
 export class Git {
+    /** What went wrong with the first git call that gave no answer, or null. */
+    failure = null;
+    timedOut = false;
     env;
     tops = new Map();
     heads = new Map();
@@ -16,18 +21,36 @@ export class Git {
                 delete this.env[k];
         }
     }
-    run(cwd, args) {
+    /**
+     * Runs git and returns its output, or null when it fails. `answer` recognises the
+     * failures that are an answer (no repository here, HEAD is detached). Any other one is
+     * kept in `failure`, and the call asks (see runRules): the rules read null as "nothing
+     * there", which must never come from a git that did not work.
+     */
+    run(cwd, args, answer) {
+        // One timeout is enough: more of them could outlast the hook's own limit.
+        if (this.timedOut)
+            return null;
         try {
             return execFileSync('git', args, {
                 cwd,
                 env: this.env,
                 encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'ignore'],
-                timeout: 5000,
+                stdio: ['ignore', 'pipe', 'pipe'],
+                timeout: GIT_TIMEOUT_MS,
                 maxBuffer: 16 * 1024 * 1024,
             });
         }
-        catch {
+        catch (e) {
+            const err = e;
+            const stderr = err.stderr ?? '';
+            if (typeof err.status === 'number' && answer?.(err.status, stderr) === true)
+                return null;
+            this.timedOut = err.code === 'ETIMEDOUT';
+            const why = this.timedOut
+                ? `took more than ${String(GIT_TIMEOUT_MS / 1000)} seconds`
+                : (stderr.trim().split('\n')[0] ?? '').slice(0, 160) || `failed (${err.code ?? err.signal ?? `exit ${String(err.status)}`})`;
+            this.failure ??= `git ${args[0] ?? ''}: ${why}`;
             return null;
         }
     }
@@ -39,7 +62,7 @@ export class Git {
         const cached = this.tops.get(d);
         if (cached !== undefined)
             return cached;
-        const out = this.run(d, ['rev-parse', '--show-toplevel']);
+        const out = this.run(d, ['rev-parse', '--show-toplevel'], noRepository);
         const top = out === null ? null : out.trim() || null;
         this.tops.set(d, top);
         return top;
@@ -49,7 +72,8 @@ export class Git {
         const cached = this.heads.get(root);
         if (cached !== undefined)
             return cached;
-        const out = this.run(root, ['symbolic-ref', '-q', '--short', 'HEAD']);
+        // With -q, exit 1 and no message mean that HEAD is detached.
+        const out = this.run(root, ['symbolic-ref', '-q', '--short', 'HEAD'], (status, stderr) => status === 1 && stderr.trim() === '');
         const b = out === null ? null : out.trim() || null;
         this.heads.set(root, b);
         return b;
@@ -102,7 +126,7 @@ export class Git {
     worktreeRoots(projectDir) {
         if (this.worktrees !== null)
             return this.worktrees;
-        const out = this.run(projectDir, ['worktree', 'list', '--porcelain']) ?? '';
+        const out = this.run(projectDir, ['worktree', 'list', '--porcelain'], noRepository) ?? '';
         const roots = [projectDir];
         for (const line of out.split('\n')) {
             if (line.startsWith('worktree ')) {

@@ -3,11 +3,11 @@
 import { join, normalize } from 'node:path';
 import { analyzeBash } from "../shell/analyze.js";
 import { sourcesOf } from "../shell/effects.js";
+import { RUNNER_VALUES } from "../shell/node.js";
 import { workspacePackages } from "../shell/pm.js";
 import { pathOf } from "../shell/words.js";
 import { add, where } from "./context.js";
 const RUNNERS = new Set(['node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'esno', 'vite-node', 'bun', 'deno']);
-const NODE_VALUES = ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--input-type', '--env-file', '--title', '--tsconfig'];
 export function protectedSet(config, projectDir, home, git) {
     const scripts = [];
     const packageScripts = [];
@@ -57,7 +57,7 @@ function scriptOf(cmd) {
         if (['-e', '--eval', '-p', '--print'].includes(a.text))
             return null;
         if (a.text.startsWith('-') && !a.dynamic) {
-            if (NODE_VALUES.includes(a.text))
+            if (RUNNER_VALUES.includes(a.text))
                 i++;
             continue;
         }

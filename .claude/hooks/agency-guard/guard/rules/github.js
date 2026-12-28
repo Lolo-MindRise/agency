@@ -1,10 +1,10 @@
 // GitHub: gh pr merge, gh api and curl writes, GitHub settings, credentials, MCP tools (R1).
 import { execFileSync } from 'node:child_process';
-import { isAbsolute, join } from 'node:path';
-import { pathOf } from "../shell/words.js";
+import { join } from 'node:path';
+import { GH_API, GH_AUTH_STATUS, GH_CONFIG, GH_PR_MERGE, GH_PR_REVIEW, isHelp, isOn, lastValue, parseGh } from "../shell/ghargs.js";
+import { DYN, part, pathOf, readArgs } from "../shell/words.js";
 import { isUnder } from "../state.js";
-import { globToRegExp } from "../config.js";
-import { GH_CONFIG_DIR_NAMES, ghConfigDirs, TOKEN_PATH_TEXT } from "../ghpaths.js";
+import { ghConfigDirs } from "../ghpaths.js";
 import { add, inProject, isProtectedBranch, where } from "./context.js";
 const SENSITIVE_API = /(^|\/)(merges|pulls\/[^/]+\/merge|git\/refs|git\/tags|refs|protection|rulesets?|secrets|variables|environments|hooks|keys|collaborators|invitations|teams|transfer|releases|deployments|actions\/permissions|branches\/[^/]+\/rename|pages|autolinks|interactions|git-receive-pack)(\/|$|\?)/;
 const REPO_ROOT_API = /^\/?repos\/[^/]+\/[^/]+\/?$/;
@@ -43,29 +43,39 @@ function positionals(args, values) {
     }
     return out;
 }
-function hasFlag(args, ...flags) {
-    return args.some((a) => flags.some((f) => a.text === f || a.text.startsWith(`${f}=`)));
-}
 export function checkGh(cmd, a, ctx) {
     if (cmd.name !== 'gh')
         return;
-    const args = cmd.argv.slice(1);
+    const inv = parseGh(cmd.argv.slice(1));
+    const args = inv.args;
     const at = where(cmd);
-    const pos = positionals(args, ['-R', '--repo', '-b', '--body', '-t', '--title', '--subject', '-F', '--body-file', '-q', '--jq', '-X', '--method', '-f', '-H', '--header', '--input', '--hostname']);
-    const [g, s] = [pos[0]?.text, pos[1]?.text];
+    const g = inv.group ?? undefined;
+    const s = inv.sub ?? undefined;
+    const pos = positionals(args, ['-R', '--repo', '-b', '--body', '-t', '--title', '--subject', '-F', '--body-file', '-q', '--jq', '-X', '--method', '-f', '-H', '--header', '--input', '--hostname', '--json']);
     const deny = (msg) => add(ctx, 'G-R1-github-write', 'deny', msg + at + '.');
+    if (inv.runtime !== null)
+        add(ctx, 'G-R2-opaque', 'ask', `gh ${inv.runtime.raw} is a command only known at run time${at}.`);
     scope(args, g, s, pos, ctx, at);
+    // gh COMMAND --help prints help and does nothing else.
+    if (args.length > 0 && args.every((w) => w.text === '--help'))
+        return;
     switch (g) {
         case 'pr':
             if (s === 'merge')
-                prMerge(cmd, a, ctx);
-            else if (s === 'review' && hasFlag(args, '--approve', '-a'))
-                deny('gh pr review --approve approves a PR; reviews that count are Manuel\'s');
+                prMerge(cmd, args, a, ctx);
+            else if (s === 'review')
+                prReview(args, ctx, at);
             return;
         case 'api':
-            api(cmd, args.slice(args.findIndex((w) => w.text === 'api') + 1), ctx, at);
+            api(cmd, args, ctx, at);
+            return;
+        case 'config':
+            if (s === 'get' || s === 'set')
+                ghConfig(s, args, ctx, at);
             return;
         case 'repo':
+            if (s === 'autolink' && pos[0] !== undefined && !['list', 'ls', 'view'].includes(pos[0].text))
+                deny(`gh repo autolink ${pos[0].raw} changes the repository's settings`);
             if (s !== undefined && ['sync', 'edit', 'delete', 'rename', 'archive', 'unarchive', 'deploy-key', 'set-default'].includes(s)) {
                 deny(`gh repo ${s} changes the repository or its branches`);
             }
@@ -76,7 +86,7 @@ export function checkGh(cmd, a, ctx) {
                 deny(`gh ${g} ${s ?? ''} changes repository ${g}s`);
             return;
         case 'release':
-            if (s !== undefined && ['create', 'delete', 'edit', 'upload', 'delete-asset'].includes(s))
+            if (s !== undefined && !['view', 'list', 'ls', 'download', 'verify', 'verify-asset'].includes(s))
                 deny(`gh release ${s} publishes or changes a release`);
             return;
         case 'ruleset':
@@ -89,11 +99,42 @@ export function checkGh(cmd, a, ctx) {
                 deny(`gh ${g} ${s} changes account keys`);
             return;
         case 'auth':
-            if (s === 'status' && !hasFlag(args, '-t', '--show-token'))
-                return;
+            if (s === 'status') {
+                const { opts, positional, unknown } = readArgs(args, GH_AUTH_STATUS, 'pflag');
+                if (!isOn(opts, '-t', '--show-token')) {
+                    const odd = unknown ?? positional[0];
+                    if (odd !== undefined)
+                        add(ctx, 'G-R1-credentials', 'ask', `gh auth status ${odd.raw}: the guard cannot tell whether this shows the token${at}.`);
+                    return;
+                }
+            }
             add(ctx, 'G-R1-credentials', 'deny', `gh auth ${s ?? ''} reads or changes the GitHub login; agents never touch tokens${at}.`);
             return;
     }
+}
+function prReview(args, ctx, at) {
+    if (isHelp(args, GH_PR_REVIEW))
+        return;
+    const { opts, positional, unknown } = readArgs(args, GH_PR_REVIEW, 'pflag');
+    if (isOn(opts, '-a') || isOn(opts, '--approve')) {
+        add(ctx, 'G-R1-github-write', 'deny', `gh pr review --approve approves a PR; reviews that count are Manuel's${at}.`);
+        return;
+    }
+    const odd = unknown ?? positional.find((w) => w.text.startsWith(DYN));
+    if (odd !== undefined)
+        add(ctx, 'G-R1-github-write', 'ask', `gh pr review ${odd.raw}: the guard cannot tell whether this approves the PR${at}.`);
+}
+/** gh config get can print the login's token. */
+function ghConfig(s, args, ctx, at) {
+    const { positional, unknown } = readArgs(args, GH_CONFIG, 'pflag');
+    const key = positional[0];
+    if (key !== undefined && /oauth|token/i.test(key.text)) {
+        add(ctx, 'G-R1-credentials', 'deny', `gh config ${s} ${key.raw} reads or changes a GitHub token; agents never touch tokens${at}.`);
+        return;
+    }
+    const odd = unknown ?? (key?.dynamic === true ? key : null);
+    if (odd !== null)
+        add(ctx, 'G-R1-credentials', 'ask', `gh config ${s} ${odd.raw}: the guard cannot tell whether this is the token${at}.`);
 }
 /** owner/name, lower-cased, from a --repo value: owner/name, HOST/owner/name or a URL. */
 function repoFromValue(value) {
@@ -136,12 +177,19 @@ function scope(args, g, s, pos, ctx, at) {
         if (w === undefined)
             break;
         let value;
+        const group = /^-[A-Za-z]+?R=?(.*)$/s.exec(w.text);
         if (w.text === '-R' || w.text === '--repo')
             value = args[i + 1];
         else if (w.text.startsWith('--repo='))
-            value = { ...w, text: w.text.slice(7) };
+            value = part(w, w.text.slice(7));
         else if (/^-R./.test(w.text))
-            value = { ...w, text: w.text.slice(2) };
+            value = part(w, w.text.replace(/^-R=?/, ''));
+        else if (group !== null) {
+            // -wR owner/name. The R may belong to another option's value, so only what reads as a repository counts.
+            value = group[1] === '' ? args[i + 1] : part(w, group[1] ?? '');
+            if (value === undefined || (!value.dynamic && repoFromValue(value.text) === null))
+                continue;
+        }
         else
             continue;
         if (value === undefined || value.dynamic || value.glob) {
@@ -160,32 +208,35 @@ function scope(args, g, s, pos, ctx, at) {
                 ask(`${w.raw} names the repository ${repo}`);
     }
     // gh repo <sub> [owner/]name: the positional names the repository.
-    const target = pos[2];
-    if (g === 'repo' && s !== undefined && target !== undefined && !/github\.com/i.test(target.text)) {
+    const target = pos[0];
+    if (g === 'repo' && s !== undefined && !['autolink', 'deploy-key', 'gitignore', 'license'].includes(s) && target !== undefined && !/github\.com/i.test(target.text)) {
         if (target.dynamic || target.glob || repoFromValue(target.text) !== own)
             ask(`gh repo ${s} ${target.raw} works on a repository other than this one`);
     }
 }
-function prMerge(cmd, a, ctx) {
+function prMerge(cmd, args, a, ctx) {
     const at = where(cmd);
     const deny = (msg) => add(ctx, 'G-R1-pr-merge', 'deny', msg + at + '.');
-    const args = cmd.argv.slice(1);
-    const k = args.findIndex((w) => w.text === 'merge');
-    const rest = args.slice(k + 1);
-    if (hasFlag(rest, '--auto'))
+    if (isHelp(args, GH_PR_MERGE))
+        return;
+    const { opts, positional, unknown } = readArgs(args, GH_PR_MERGE, 'pflag');
+    if (unknown !== null)
+        deny(`the guard does not know the gh pr merge option ${unknown.raw}, so it cannot tell what gets merged`);
+    if (isOn(opts, '--auto'))
         deny('gh pr merge --auto merges later, after the guard has stopped watching');
-    if (hasFlag(rest, '--admin'))
+    if (isOn(opts, '--admin'))
         deny('gh pr merge --admin bypasses branch protection');
-    if (hasFlag(rest, '-R', '--repo'))
+    if (opts.some((o) => o.key === '-R' || o.key === '--repo'))
         deny('gh pr merge -R merges in another repository; merge from this checkout');
     const others = a.cmds.filter((c) => c.argv.length > 0 && c !== cmd).length;
     if (others > 0) {
         deny('gh pr merge must be the only command in the call, so the base the guard checks is the base that gets merged');
         return;
     }
-    const target = positionals(rest, ['-b', '--body', '-t', '--subject', '-F', '--body-file', '--match-head-commit', '-A', '--author-email', '-R', '--repo'])[0];
-    if (target?.dynamic === true) {
-        deny(`the guard cannot tell which PR ${target.raw} is`);
+    const target = positional[0];
+    const unclear = positional.find((w) => w.dynamic);
+    if (unclear !== undefined) {
+        deny(`the guard cannot tell which PR ${unclear.raw} is`);
         return;
     }
     if (cmd.cwd === null) {
@@ -232,82 +283,56 @@ function ownEndpoint(ep, cmd, ctx) {
     // agents from changing (.git/config is write-denied).
     return /^repos\/\{owner\}\/\{repo\}(\/|\?|$)/.test(e) && cmd.cwd !== null && inProject(cmd.cwd, ctx);
 }
-function api(cmd, args, ctx, at) {
-    let method = null;
-    let hostname = null;
-    let body = false;
-    let endpoint = null;
-    const queries = [];
-    const values = ['-H', '--header', '-q', '--jq', '-t', '--template', '--hostname', '--cache', '-p', '--preview'];
-    for (let i = 0; i < args.length; i++) {
-        const w = args[i];
-        if (w === undefined)
-            break;
-        const t = w.text;
-        const next = args[i + 1];
-        if (t === '-X' || t === '--method') {
-            method = (next?.text ?? '').toUpperCase();
-            i++;
-        }
-        else if (t.startsWith('--method='))
-            method = t.slice(9).toUpperCase();
-        else if (t.startsWith('-X'))
-            method = t.slice(2).toUpperCase();
-        else if (['-f', '--raw-field', '-F', '--field'].includes(t)) {
-            body = true;
-            if (next !== undefined && next.text.startsWith('query='))
-                queries.push(next);
-            i++;
-        }
-        else if (/^--(raw-field|field)=/.test(t)) {
-            body = true;
-            const v = t.slice(t.indexOf('=') + 1);
-            if (v.startsWith('query='))
-                queries.push({ ...w, text: v });
-        }
-        else if (t === '--input' || t.startsWith('--input=')) {
-            body = true;
-            if (t === '--input')
-                i++;
-        }
-        else if (t === '--hostname' || t.startsWith('--hostname=')) {
-            hostname = t === '--hostname' ? (next?.text ?? '') : t.slice(11);
-            if (t === '--hostname')
-                i++;
-        }
-        else if (values.includes(t))
-            i++;
-        else if (t.startsWith('-') && !w.dynamic)
-            continue;
-        else
-            endpoint ??= w;
+/** The path of an API endpoint, without a host and with %2F and the like decoded. */
+function endpointPath(ep) {
+    const path = ep.replace(/^[a-z]+:\/\/[^/]+/i, '');
+    try {
+        return decodeURIComponent(path);
     }
-    if (endpoint === null)
+    catch {
+        return path;
+    }
+}
+function api(cmd, args, ctx, at) {
+    if (isHelp(args, GH_API))
+        return;
+    const { opts, positional, unknown } = readArgs(args, GH_API, 'pflag');
+    // A run-time word that is not an option's value could be an option itself.
+    const loose = args.find((w) => /^-{0,2}\u0000/.test(w.text) && !opts.some((o) => o.value === w));
+    const endpoint = positional.find((w) => w !== loose) ?? positional[0];
+    if (endpoint === undefined)
         return;
     const ep = endpoint.text;
-    const m = method ?? (body ? 'POST' : 'GET');
-    const ownGet = (m === 'GET' || m === 'HEAD') && !endpoint.dynamic && (hostname === null || hostname.toLowerCase() === 'github.com') && ownEndpoint(ep, cmd, ctx);
+    const given = lastValue(opts, '-X', '--method');
+    const body = opts.some((o) => ['-f', '--raw-field', '-F', '--field', '--input'].includes(o.key));
+    const m = given === null ? (body ? 'POST' : 'GET') : given.dynamic ? 'with a method only known at run time' : given.text.toUpperCase();
+    const override = opts.some((o) => ['-H', '--header'].includes(o.key) && (o.value === null || /^(\u0000|[^:]*method)/i.test(o.value.text)));
+    // Only a call that is certainly a GET counts as a read.
+    const reads = (m === 'GET' || m === 'HEAD') && unknown === null && loose === undefined && !override && positional.length === 1;
+    const how = reads || (m !== 'GET' && m !== 'HEAD') ? m : `${m} with ${(unknown ?? loose)?.raw ?? (override ? 'a method header' : 'extra words')}, which the guard cannot tell is a read,`;
+    const hostname = lastValue(opts, '--hostname')?.text ?? null;
+    const ownGet = reads && !endpoint.dynamic && (hostname === null || hostname.toLowerCase() === 'github.com') && ownEndpoint(ep, cmd, ctx);
     if (!ownGet) {
-        add(ctx, 'G-R1-gh-scope', 'ask', `gh api ${m} ${endpoint.raw}: agents may only read ${ctx.config.githubRepo} through gh api without asking; the gh token reaches every repository Manuel can see${at}.`);
+        add(ctx, 'G-R1-gh-scope', 'ask', `gh api ${how} ${endpoint.raw}: agents may only read ${ctx.config.githubRepo} through gh api without asking; the gh token reaches every repository Manuel can see${at}.`);
     }
     if (ep === 'graphql' || ep.endsWith('/graphql')) {
+        const queries = opts.flatMap((o) => (['-f', '--raw-field', '-F', '--field'].includes(o.key) && o.value?.text.startsWith('query=') === true ? [o.value] : []));
         const mutation = queries.some((q) => q.dynamic || /\bmutation\b/i.test(q.text) || q.text.startsWith('query=@')) ||
-            (queries.length === 0 && body) || args.some((w) => w.text === '--input');
+            (queries.length === 0 && body) || opts.some((o) => o.key === '--input') || unknown !== null || loose !== undefined;
         if (mutation)
             add(ctx, 'G-R1-github-write', 'deny', `gh api graphql runs a mutation (or one the guard cannot read); mutations can merge or change protection${at}.`);
         return;
     }
-    if (m === 'GET' || m === 'HEAD')
+    if (reads)
         return;
-    if (endpoint.dynamic) {
-        add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${m} to an endpoint only known at run time${at}.`);
-        return;
+    const paths = positional.map((w) => endpointPath(w.text));
+    if (paths.some((p) => SENSITIVE_API.test(p) || (REPO_ROOT_API.test(p) && m !== 'POST' && m !== 'GET' && m !== 'HEAD'))) {
+        add(ctx, 'G-R1-github-write', 'deny', `gh api ${how} ${ep} can merge, move branches or change repository settings; that is Manuel's${at}.`);
     }
-    if (SENSITIVE_API.test(ep) || (REPO_ROOT_API.test(ep) && (m === 'PATCH' || m === 'DELETE' || m === 'PUT'))) {
-        add(ctx, 'G-R1-github-write', 'deny', `gh api ${m} ${ep} can merge, move branches or change repository settings; that is Manuel's${at}.`);
-    }
+    else if (endpoint.dynamic)
+        add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${how} to an endpoint only known at run time${at}.`);
     else
-        add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${m} ${ep} writes to GitHub${at}.`);
+        add(ctx, 'G-R1-gh-api-write', 'ask', `gh api ${how} ${ep} writes to GitHub${at}.`);
 }
 /** HTTP clients other than gh: any call to github.com asks; curl and wget writes to GitHub are checked like gh api. */
 export function checkHttp(cmd, ctx) {
@@ -367,92 +392,6 @@ export function checkHttp(cmd, ctx) {
 /** owner/name (lower-cased) of every github.com repository URL in a word. */
 export function githubReposIn(text) {
     return [...text.matchAll(GITHUB_REPO_URL)].map((m) => `${m[1] ?? ''}/${(m[2] ?? '').replace(/\.git$/i, '')}`.toLowerCase());
-}
-/** Commands, tool inputs and scripts that mention a gh config folder or hosts.yml. */
-export function mentionsTokenPath(text) {
-    return TOKEN_PATH_TEXT.test(text);
-}
-/**
- * The token-path check for Read, Grep, Glob and the edit tools: every path field, and a
- * Glob pattern or Grep glob joined to the path it applies to, as text and as a pattern.
- * Returns the text that names or can match a gh config folder, or null.
- */
-export function toolTokenPath(tool, input, home, cwd) {
-    const str = (v) => (typeof v === 'string' && v !== '' ? v : null);
-    const expand = (p) => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
-    const base = str(input.path);
-    // Glob's pattern is a path pattern; Grep's pattern is a content regex and its glob is the path pattern.
-    const pathPattern = str(tool === 'Glob' ? input.pattern : tool === 'Grep' ? input.glob : undefined);
-    const texts = [str(input.file_path), str(input.notebook_path), base, pathPattern].filter((t) => t !== null);
-    if (pathPattern !== null && base !== null && !isAbsolute(expand(pathPattern)))
-        texts.push(`${base}/${pathPattern}`);
-    const targets = ghConfigDirs(home).flatMap((d) => [d, join(d, 'hosts.yml'), join(d, 'config.yml')]);
-    for (const t of texts) {
-        if (mentionsTokenPath(t))
-            return t;
-        if (!/[*?[{]/.test(t))
-            continue;
-        const p = expand(t);
-        const re = globToRegExp(isAbsolute(p) ? p : join(cwd, p));
-        if (targets.some((x) => re.test(x) || re.test(`${x}/`)))
-            return t;
-    }
-    return null;
-}
-/** The same check on what the analyzer resolved: unquoted words, globs and the working folder. */
-export function checkTokenPath(cmd, ctx) {
-    const ghDirs = ghConfigDirs(ctx.env.home);
-    const targets = ghDirs.flatMap((d) => [d, join(d, 'hosts.yml'), join(d, 'config.yml')]);
-    const inGhDir = (p) => ghDirs.find((d) => isUnder(p, d));
-    const words = [...cmd.argv, ...cmd.redirs.map((r) => r.target), ...cmd.assigns.map((x) => x.value)];
-    const ask = (what) => add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens${where(cmd)}.`);
-    // Paths are matched against the folder the text names, which may not exist on this
-    // machine: the decision must not depend on whether a gh folder is there.
-    const base = cmd.textCwd;
-    const inside = (cmd.cwd !== null ? inGhDir(cmd.cwd) : undefined) ?? (base !== null ? inGhDir(base) : undefined);
-    if (inside !== undefined) {
-        ask(`${cmd.name ?? 'this command'} runs inside ${inside}`);
-        return;
-    }
-    // A cd into a gh folder asks by itself, whatever follows it.
-    if (cmd.name === 'cd' || cmd.name === 'pushd') {
-        for (const a of cmd.argv.slice(1)) {
-            const p = a.dynamic ? null : pathOf(a, base);
-            if (p !== null && inGhDir(p) !== undefined) {
-                ask(`${cmd.name} ${a.raw} enters a gh config folder`);
-                return;
-            }
-        }
-    }
-    // The folder split over two words, as in tar -C ~/.config gh.
-    const configDir = join(ctx.env.home, '.config');
-    const namesGhDir = (w) => GH_CONFIG_DIR_NAMES.some((n) => w.text === n || w.text.startsWith(`${n}/`));
-    if (words.some((w) => pathOf(w, base) === configDir) && words.some(namesGhDir)) {
-        ask(`${cmd.name ?? 'this command'} names ~/.config and a gh config folder`);
-        return;
-    }
-    for (const w of words) {
-        if (mentionsTokenPath(w.text)) {
-            ask(`${w.raw} names a gh config folder`);
-            return;
-        }
-        if (!w.glob && !w.dynamic)
-            continue;
-        const p = pathOf(w, base);
-        if (p === null) {
-            // A relative glob in a folder the guard cannot name could be a gh config folder.
-            if (w.glob && !w.dynamic) {
-                ask(`${w.raw} is a glob in a folder the guard cannot tell, which could be a gh config folder`);
-                return;
-            }
-            continue;
-        }
-        const re = globToRegExp(p);
-        if (targets.some((t) => re.test(t))) {
-            ask(`${w.raw} can match a gh config folder`);
-            return;
-        }
-    }
 }
 /** Paths that hold GitHub or git credentials. */
 export function secretPaths(home) {
