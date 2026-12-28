@@ -1,8 +1,9 @@
 // Package managers: their command lines and the workspace packages a command reaches.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { npmCommand, npxCommandAt, readNpm } from './npm.ts';
 import { parsePnpm, type Selection } from './pnpm.ts';
-import type { RWord } from './words.ts';
+import { lit, readArgs, type OptSpec, type ReadOpt, type RWord } from './words.ts';
 
 /** Other names of the same program: pnpm installs pn and pnx next to pnpm and pnpx. */
 const ALIASES: Readonly<Record<string, string>> = { yarnpkg: 'yarn', pn: 'pnpm', pnx: 'pnpx' };
@@ -16,25 +17,58 @@ export function pmOf(name: string): string {
   return Object.hasOwn(ALIASES, name) ? (ALIASES[name] ?? name) : name;
 }
 
-/** npm, yarn, bun and the runners; pnpm has its own parser (pnpm.ts). */
-const VALUE_OPTIONS: Record<string, readonly string[]> = {
-  npm: [
-    '--prefix', '-w', '--workspace', '--registry', '--userconfig', '--globalconfig', '--cache', '--loglevel',
-    '--tag', '--otp', '--access', '--before', '--omit', '--include', '--install-strategy', '--script-shell',
-    '--node-options', '--package', '-L', '--location',
-  ],
-  yarn: ['--cwd', '--registry', '--modules-folder', '--cache-folder', '--network-timeout', '--mutex'],
-  bun: ['--cwd', '--filter', '-F', '--registry', '--config', '-c', '--backend', '--cache-dir', '--preload', '-r'],
-  npx: ['--package', '-p', '--registry'],
-  pnpx: ['--package'],
-  bunx: ['--package', '-p'],
-  corepack: [],
+/**
+ * The options yarn, bun and corepack read before their command word and before a script
+ * name (npm and pnpm have their own parsers, npm.ts and pnpm.ts). An option that is not
+ * here asks: its value would be read as the command.
+ */
+const SPECS: Record<string, OptSpec> = {
+  yarn: {
+    values: [
+      '--cwd', '--registry', '--modules-folder', '--preferred-cache-folder', '--cache-folder', '--network-concurrency',
+      '--network-timeout', '--mutex', '--proxy', '--https-proxy', '--use-yarnrc', '--global-folder', '--link-folder', '--otp',
+      '--tag', '--access', '--require',
+    ],
+    optional: ['--emoji', '--production', '--prod', '--scripts-prepend-node-path', '--inspect', '--inspect-brk'],
+    flags: [
+      '-v', '--version', '-h', '--help', '--no-default-rc', '--verbose', '--offline', '--prefer-offline', '--enable-pnp',
+      '--pnp', '--disable-pnp', '--strict-semver', '--json', '--ignore-scripts', '--har', '--ignore-platform',
+      '--ignore-engines', '--ignore-optional', '--force', '--skip-integrity-check', '--check-files', '--no-bin-links',
+      '--link-duplicates', '--flat', '--no-lockfile', '--pure-lockfile', '--frozen-lockfile', '--immutable',
+      '--update-checksums', '--no-node-version-check', '--focus', '-s', '--silent', '--no-progress', '--non-interactive',
+      '--no-emoji', '-T', '--top-level', '-B', '--binaries-only', '-q', '--quiet',
+    ],
+  },
+  bun: {
+    values: [
+      '--cwd', '--filter', '-F', '--registry', '-c', '--config', '--backend', '--cache-dir', '-r', '--preload', '--require',
+      '--import', '-e', '--eval', '-p', '--print', '--port', '--env-file', '--tsconfig-override', '-d', '--define', '-l',
+      '--loader', '--conditions', '--main-fields', '--shell', '--elide-lines',
+    ],
+    optional: ['--inspect', '--inspect-wait', '--inspect-brk', '--install'],
+    flags: [
+      '-v', '--version', '--revision', '-h', '--help', '--watch', '--hot', '--smol', '-b', '--bun', '--silent', '--if-present',
+      '--no-install', '-i', '--no-clear-screen', '--no-deprecation', '--prefer-offline', '--prefer-latest', '--workspaces',
+      '--parallel', '--sequential', '--no-exit-on-error',
+    ],
+  },
+  bunx: { values: ['--package', '-p'], flags: ['--bun', '--silent', '--verbose', '--no-install', '--version', '--help', '-h'] },
+  corepack: { values: [], flags: ['-h', '--help', '-v', '--version'] },
 };
+
+/** Commands whose next word is a script, a program or a workspace: options before it matter too. */
+const TAKES_WORD: ReadonlySet<string> = new Set(['run', 'run-script', 'exec', 'x', 'dlx', 'workspace', 'workspaces', 'node']);
 
 export interface PmInv {
   pm: string;
-  /** All option words, anywhere on the line (values included after their flag). */
-  options: RWord[];
+  /** The command the word stands for (npm publis is publish), or null. */
+  command: string | null;
+  /** The package manager's options, wherever they are on the line. */
+  opts: ReadOpt[];
+  /** An option the guard does not know, at a place where it could hide the next word. */
+  unknown: RWord | null;
+  /** For run, exec and the like: the script or program and every word after it. */
+  inner: RWord[];
   positional: RWord[];
   sub: RWord | null;
   /** Index of the subcommand in the argument list, or args.length. */
@@ -50,45 +84,61 @@ export interface PmInv {
 export function parsePm(name: string, args: readonly RWord[]): PmInv {
   const pm = pmOf(name);
   if (pm === 'pnpm') return parsePnpm(args);
-  const values = VALUE_OPTIONS[pm] ?? [];
+  if (pm === 'pnpx') return parsePnpm([lit('dlx'), ...args]);
   const inv: PmInv = {
-    pm, options: [], positional: [], sub: null, subIndex: args.length, filters: [], dir: null,
+    pm, command: null, opts: [], unknown: null, inner: [], positional: [], sub: null, subIndex: args.length, filters: [], dir: null,
     recursive: false, workspaceRoot: false, includeRoot: false,
   };
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined) break;
-    const t = a.text;
-    if (t === '--') {
-      inv.positional.push(...args.slice(i + 1));
-      break;
-    }
-    if (t.startsWith('-') && t.length > 1 && !a.dynamic) {
-      inv.options.push(a);
-      let value: RWord | null = null;
-      let flag = t;
-      const eq = t.indexOf('=');
-      if (t.startsWith('--') && eq > 0) {
-        flag = t.slice(0, eq);
-        value = { ...a, text: t.slice(eq + 1) };
-      } else if (values.includes(t)) {
-        value = args[i + 1] ?? null;
-        if (value !== null) inv.options.push(value);
-        i++;
-      }
-      if ((flag === '--filter' || flag === '-F' || flag === '--filter-prod') && value !== null) inv.filters.push(value);
-      if ((flag === '--dir' || flag === '-C' || flag === '--prefix' || flag === '--cwd') && value !== null) inv.dir = value;
-      if (pm === 'npm' && (flag === '-w' || flag === '--workspace') && value !== null) inv.filters.push(value);
-      if (flag === '-r' || flag === '--recursive' || flag === '--workspaces' || flag === '-ws') inv.recursive = true;
-      continue;
-    }
-    if (inv.sub === null) {
-      inv.sub = a;
-      inv.subIndex = i;
-    }
-    inv.positional.push(a);
+  if (pm === 'npm') npmLine(inv, args);
+  else if (pm === 'npx') {
+    const at = npxCommandAt(args);
+    const own = readNpm(args.slice(0, at));
+    inv.opts = own.opts;
+    inv.unknown = own.unknown[0]?.word ?? null;
+    inv.positional = [...own.positional, ...args.slice(args[at]?.text === '--' ? at + 1 : at)];
+  } else otherLine(inv, args, SPECS[pm] ?? { values: [], flags: [] });
+  for (const { key, value } of inv.opts) {
+    if (value !== null && ['--filter', '-F', '--workspace'].includes(key)) inv.filters.push(value);
+    if (value !== null && ['--prefix', '--cwd'].includes(key)) inv.dir = value;
+    if (key === '--workspaces' && value?.text !== 'false') inv.recursive = true;
   }
   return inv;
+}
+
+function npmLine(inv: PmInv, args: readonly RWord[]): void {
+  const line = readNpm(args);
+  inv.opts = line.opts;
+  inv.positional = line.positional;
+  inv.sub = line.positional[0] ?? null;
+  inv.subIndex = line.at[0] ?? args.length;
+  inv.command = inv.sub === null || inv.sub.dynamic ? null : npmCommand(inv.sub.text);
+  const second = line.at[1] ?? args.length;
+  if (inv.command === 'run' || inv.command === 'exec') {
+    // The words npm itself would drop are kept: more to check, never less.
+    const words = args.slice(second);
+    const dd = words.findIndex((w) => w.text === '--');
+    inv.inner = dd < 0 ? words : [...words.slice(0, dd), ...words.slice(dd + 1)];
+  }
+  const end = inv.inner.length > 0 ? second : inv.subIndex;
+  inv.unknown = line.unknown.find((u) => u.at < end)?.word ?? null;
+}
+
+function otherLine(inv: PmInv, args: readonly RWord[], spec: OptSpec): void {
+  const before = readArgs(args, spec, 'pflag', true);
+  inv.opts = before.opts;
+  inv.unknown = before.unknown;
+  inv.sub = before.positional[0] ?? null;
+  inv.subIndex = before.at[0] ?? args.length;
+  if (inv.sub === null) return;
+  inv.command = inv.sub.dynamic ? null : inv.sub.text;
+  const rest = args.slice(inv.subIndex + 1);
+  const after = readArgs(rest, spec, 'pflag');
+  inv.opts = [...inv.opts, ...after.opts];
+  inv.positional = [inv.sub, ...after.positional];
+  if (inv.command === null || !TAKES_WORD.has(inv.command)) return;
+  const inner = readArgs(rest, spec, 'pflag', true);
+  inv.inner = inner.positional;
+  inv.unknown ??= inner.unknown;
 }
 
 export interface Pkg {
@@ -128,15 +178,22 @@ export function nearestPkgDir(start: string): string | null {
   }
 }
 
+/** The workspace patterns npm, yarn and bun read from package.json. */
+function packageWorkspaces(dir: string): string[] {
+  const field = existsSync(join(dir, 'package.json')) ? readPkg(dir)?.json?.workspaces : undefined;
+  const list: unknown = Array.isArray(field) ? field : typeof field === 'object' && field !== null ? (field as { packages?: unknown }).packages : undefined;
+  return Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string') : [];
+}
+
 function workspaceRoot(start: string): string | null {
   for (let d = start; ; d = dirname(d)) {
-    if (existsSync(join(d, 'pnpm-workspace.yaml'))) return d;
+    if (existsSync(join(d, 'pnpm-workspace.yaml')) || packageWorkspaces(d).length > 0) return d;
     if (dirname(d) === d) return null;
   }
 }
 
 function workspacePatterns(root: string): string[] {
-  const out: string[] = [];
+  const out: string[] = packageWorkspaces(root);
   try {
     const text = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8');
     let inPackages = false;

@@ -1,10 +1,12 @@
 // The files a command writes, appends to, creates or deletes, as far as its words tell.
 // Rules use this for N3 (untracked files), N1 and R5 (config and lockfiles) and R3.
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { parseGit, splitArgs } from "./gitargs.js";
+import { AWK_SPEC } from "./awk.js";
+import { hasOption, parseGit, splitArgs } from "./gitargs.js";
+import { NODE_VALUES, NODE_WRITES } from "./node.js";
 import { parsePnpm } from "./pnpm.js";
-import { DYN, exact, isShortGroup, pathOf, shortGroup } from "./words.js";
+import { DYN, exact, isShortGroup, longOption, pathOf, readArgs, shortGroup } from "./words.js";
 function isDir(p) {
     try {
         return statSync(p).isDirectory();
@@ -21,9 +23,10 @@ function target(w, cmd, kind, how, recursive = false) {
  * into single letters, as `-x`), the values of options in `values` (the last of each in
  * `vals`, every one in `all`). Short groups are read the way getopt does (see shortGroup),
  * so `curl -so .env` and `curl -o.env` give `-o` the value `.env`. `optional` letters take
- * only an attached value (`sed -i.bak`).
+ * only an attached value (`sed -i.bak`). With `longs`, the program's long options without a
+ * value, a shortened long option counts as the full one, as GNU getopt_long reads it.
  */
-function operands(args, values, optional = []) {
+function operands(args, values, optional = [], longs = null) {
     const ops = [];
     const opts = [];
     const all = [];
@@ -41,18 +44,16 @@ function operands(args, values, optional = []) {
         const eq = t.indexOf('=');
         // A long option whose name is known; its value may be known only at run time.
         if (!done && t.startsWith('--') && !(eq > 0 ? t.slice(0, eq) : t).includes(DYN)) {
-            if (eq > 0) {
-                opts.push(t.slice(0, eq));
-                keep(t.slice(0, eq), { ...a, text: t.slice(eq + 1) });
-            }
-            else {
-                opts.push(t);
-                if (values.includes(t)) {
-                    const v = args[i + 1];
-                    if (v !== undefined)
-                        keep(t, v);
-                    i++;
-                }
+            const typed = eq > 0 ? t.slice(0, eq) : t;
+            const key = longs === null ? typed : (longOption(typed, { values, flags: longs }, 'getopt') ?? typed);
+            opts.push(key);
+            if (eq > 0)
+                keep(key, { ...a, text: t.slice(eq + 1) });
+            else if (values.includes(key)) {
+                const v = args[i + 1];
+                if (v !== undefined)
+                    keep(key, v);
+                i++;
             }
             continue;
         }
@@ -79,6 +80,40 @@ function operands(args, values, optional = []) {
 function shortHas(opts, letters, longs = []) {
     return opts.some((o) => (o.startsWith('--') ? longs.includes(o) : [...o.slice(1)].some((c) => letters.includes(c))));
 }
+// Long options without a value of the GNU tools, so a shortened one reads as the tool reads it.
+const RM_LONGS = ['--force', '--interactive', '--one-file-system', '--no-preserve-root', '--preserve-root', '--recursive', '--dir', '--verbose', '--help', '--version'];
+const TEE_LONGS = ['--append', '--ignore-interrupts', '--help', '--version'];
+const COPY_LONGS = [
+    '--archive', '--attributes-only', '--backup', '--copy-contents', '--debug', '--dereference', '--force', '--interactive', '--link',
+    '--no-clobber', '--no-copy', '--no-dereference', '--no-target-directory', '--parents', '--preserve', '--no-preserve', '--recursive',
+    '--reflink', '--remove-destination', '--sparse', '--strip-trailing-slashes', '--symbolic-link', '--symbolic', '--update',
+    '--verbose', '--one-file-system', '--context', '--exchange', '--relative', '--logical', '--physical', '--directory', '--compare',
+    '--strip', '--strip-program', '--preserve-timestamps', '--help', '--version',
+];
+const SHRED_LONGS = ['--force', '--remove', '--exact', '--verbose', '--zero', '--help', '--version'];
+const TOUCH_LONGS = ['--no-create', '--no-dereference', '--time', '--io-blocks', '--help', '--version'];
+const CHMOD_LONGS = [
+    '--reference', '--recursive', '--changes', '--silent', '--quiet', '--verbose', '--preserve-root', '--no-preserve-root', '--from',
+    '--dereference', '--no-dereference', '--help', '--version',
+];
+const SED_LONGS = [
+    '--quiet', '--silent', '--debug', '--follow-symlinks', '--in-place', '--posix', '--regexp-extended', '--separate', '--sandbox',
+    '--unbuffered', '--null-data', '--zero-terminated', '--help', '--version',
+];
+const SORT_LONGS = [
+    '--ignore-leading-blanks', '--dictionary-order', '--ignore-case', '--general-numeric-sort', '--ignore-nonprinting', '--month-sort',
+    '--human-numeric-sort', '--numeric-sort', '--random-sort', '--reverse', '--sort', '--version-sort', '--check', '--debug', '--merge',
+    '--stable', '--unique', '--zero-terminated', '--help', '--version',
+];
+const WGET_LONGS = [
+    '--spider', '--content-disposition', '--no-clobber', '--continue', '--timestamping', '--save-headers', '--quiet', '--verbose',
+    '--no-verbose', '--recursive', '--page-requisites', '--mirror', '--no-parent', '--no-check-certificate', '--server-response',
+];
+const TAR_LONGS = [
+    '--extract', '--get', '--create', '--append', '--update', '--catenate', '--concatenate', '--delete', '--list', '--diff', '--compare',
+    '--remove-files', '--gzip', '--bzip2', '--xz', '--zstd', '--auto-compress', '--verbose', '--keep-old-files', '--overwrite',
+    '--to-stdout', '--no-recursion', '--preserve-permissions', '--no-same-owner', '--dereference', '--wildcards',
+];
 const NOT_FILES = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
 // Every short option that takes a value, so a group such as -so or -Lo reads right. A
 // missing letter would make the guard misread what follows it in the same group.
@@ -111,7 +146,7 @@ const TAR_LONG_VALUES = [
 ];
 function copyLike(cmd, args, name, out) {
     const values = ['-t', '--target-directory', '-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group'];
-    const { ops, opts, vals } = operands(args, values);
+    const { ops, opts, vals } = operands(args, values, [], COPY_LONGS);
     if (name === 'install' && shortHas(opts, 'd', ['--directory'])) {
         for (const o of ops)
             out.push(target(o, cmd, 'create', 'install -d'));
@@ -177,7 +212,7 @@ export function targetsOf(cmd) {
     const args = cmd.argv.slice(1);
     switch (name) {
         case 'tee': {
-            const { ops, opts } = operands(args, ['--output-error']);
+            const { ops, opts } = operands(args, [], [], [...TEE_LONGS, '--output-error']);
             const kind = shortHas(opts, 'a', ['--append']) ? 'append' : 'overwrite';
             for (const o of ops)
                 if (o.dynamic || !NOT_FILES.test(o.text))
@@ -191,7 +226,7 @@ export function targetsOf(cmd) {
             copyLike(cmd, args, name, out);
             break;
         case 'rm': {
-            const { ops, opts } = operands(args, []);
+            const { ops, opts } = operands(args, [], [], RM_LONGS);
             const rec = shortHas(opts, 'rR', ['--recursive']);
             for (const o of ops)
                 out.push(target(o, cmd, 'delete', 'rm', rec));
@@ -202,19 +237,19 @@ export function targetsOf(cmd) {
                 out.push(target(o, cmd, 'delete', 'unlink'));
             break;
         case 'shred': {
-            const { ops, opts } = operands(args, ['-n', '-s', '--iterations', '--size', '--random-source']);
+            const { ops, opts } = operands(args, ['-n', '-s', '--iterations', '--size', '--random-source'], [], SHRED_LONGS);
             const kind = shortHas(opts, 'u', ['--remove']) ? 'delete' : 'overwrite';
             for (const o of ops)
                 out.push(target(o, cmd, kind, 'shred'));
             break;
         }
         case 'truncate': {
-            for (const o of operands(args, ['-s', '-r', '--size', '--reference']).ops)
+            for (const o of operands(args, ['-s', '-r', '--size', '--reference'], [], TOUCH_LONGS).ops)
                 out.push(target(o, cmd, 'overwrite', 'truncate'));
             break;
         }
         case 'touch':
-            for (const o of operands(args, ['-d', '-r', '-t', '--date', '--reference']).ops)
+            for (const o of operands(args, ['-d', '-r', '-t', '--date', '--reference'], [], TOUCH_LONGS).ops)
                 out.push(target(o, cmd, 'create', 'touch'));
             break;
         case 'mkdir':
@@ -224,14 +259,14 @@ export function targetsOf(cmd) {
         case 'chmod':
         case 'chown':
         case 'chgrp': {
-            const { ops, opts } = operands(args, []);
+            const { ops, opts } = operands(args, [], [], CHMOD_LONGS);
             const files = opts.some((o) => o === '--reference') ? ops : ops.slice(1);
             for (const o of files)
                 out.push(target(o, cmd, 'create', name));
             break;
         }
         case 'sed': {
-            const { ops, opts } = operands(args, ['-e', '-f', '--expression', '--file', '-l', '--line-length'], ['-i']);
+            const { ops, opts } = operands(args, ['-e', '-f', '--expression', '--file', '-l', '--line-length'], ['-i'], SED_LONGS);
             const inPlace = opts.some((o) => o === '--in-place' || (/^-[a-zA-Z]*i/.test(o) && !o.startsWith('--')));
             if (!inPlace)
                 break;
@@ -257,7 +292,8 @@ export function targetsOf(cmd) {
                     out.push(target({ ...a, text: a.text.slice(3) }, cmd, 'overwrite', 'dd'));
             break;
         case 'sort': {
-            const { vals } = operands(args, ['-o', '--output', '-k', '-t', '-S', '-T']);
+            const { vals } = operands(args, ['-o', '--output', '-k', '--key', '-t', '--field-separator', '-S', '--buffer-size', '-T',
+                '--temporary-directory', '--batch-size', '--compress-program', '--files0-from', '--parallel', '--random-source'], [], SORT_LONGS);
             const o = vals.get('-o') ?? vals.get('--output');
             if (o !== undefined)
                 out.push(target(o, cmd, 'overwrite', 'sort -o'));
@@ -290,9 +326,75 @@ export function targetsOf(cmd) {
             out.push({ ...target(dest, cmd, del ? 'bulk-delete' : 'bulk-write', del ? 'rsync --delete' : 'rsync'), recursive: true });
             break;
         }
-        case 'patch':
-            out.push(bulkCwd(cmd, 'patch'));
+        case 'ruby': {
+            const { ops, opts } = operands(args, ['-e', '-I', '-r', '-C', '-E'], ['-i', '-F', '-x', '-W', '-K', '-0', '-T']);
+            if (!opts.includes('-i'))
+                break;
+            for (const o of opts.includes('-e') ? ops : ops.slice(1))
+                out.push(target(o, cmd, 'overwrite', 'ruby -i'));
             break;
+        }
+        case 'yq': {
+            const { opts, positional } = readArgs(args, YQ, 'pflag');
+            if (!opts.some((o) => ['-i', '--inplace', '--in-place'].includes(o.key)))
+                break;
+            const words = positional.filter((w, i) => i > 0 || !['eval', 'e', 'eval-all', 'ea'].includes(w.text));
+            const given = opts.some((o) => ['--expression', '--from-file'].includes(o.key));
+            // The first word is the expression, unless it names a file.
+            const first = words[0] === undefined ? null : pathOf(words[0], cmd.cwd);
+            const files = given || (first !== null && existsSync(first)) ? words : words.slice(1);
+            for (const o of files)
+                out.push(target(o, cmd, 'overwrite', 'yq -i'));
+            break;
+        }
+        case 'sponge': {
+            const { ops, opts } = operands(args, []);
+            for (const o of ops)
+                out.push(target(o, cmd, opts.includes('-a') ? 'append' : 'overwrite', 'sponge'));
+            break;
+        }
+        case 'awk':
+        case 'gawk': {
+            const { opts, positional } = readArgs(args, AWK_SPEC, 'getopt', true);
+            if (!opts.some((o) => ['-i', '--include'].includes(o.key) && o.value?.text === 'inplace'))
+                break;
+            const given = opts.some((o) => ['-f', '--file', '-e', '--source', '-E', '--exec'].includes(o.key));
+            for (const o of given ? positional : positional.slice(1)) {
+                if (!/^[A-Za-z_]\w*=/.test(o.text))
+                    out.push(target(o, cmd, 'overwrite', `${name} -i inplace`));
+            }
+            break;
+        }
+        case 'sd': {
+            const { ops, opts } = operands(args, ['-n', '--max-replacements', '-f', '--flags']);
+            if (!shortHas(opts, 'p', ['--preview']))
+                for (const o of ops.slice(2))
+                    out.push(target(o, cmd, 'overwrite', 'sd'));
+            break;
+        }
+        case 'dos2unix':
+        case 'unix2dos': {
+            const { ops, opts } = operands(args, ['-c', '--convmode']);
+            if (!shortHas(opts, 'iO', ['--info', '--to-stdout']))
+                for (const o of ops)
+                    out.push(target(o, cmd, 'overwrite', name));
+            break;
+        }
+        case 'node': {
+            for (let i = 0; i < args.length; i++) {
+                const t = args[i]?.text ?? '';
+                if (!t.startsWith('-') || t === '--')
+                    break;
+                const eq = t.indexOf('=');
+                const key = eq > 0 ? t.slice(0, eq) : t;
+                const v = eq > 0 ? { ...args[i], text: t.slice(eq + 1) } : args[i + 1];
+                if (NODE_WRITES.includes(key) && v !== undefined && !['stdout', 'stderr'].includes(v.text))
+                    out.push(target(v, cmd, 'overwrite', `node ${key}`));
+                if (eq < 0 && NODE_VALUES.includes(key))
+                    i++;
+            }
+            break;
+        }
         case 'find': {
             const starts = [];
             for (const a of args) {
@@ -368,7 +470,7 @@ function curlTargets(cmd, args, out) {
     }
 }
 function wgetTargets(cmd, args, out) {
-    const { ops, opts, vals, all } = operands(args, [...WGET_VALUES, ...WGET_LONG_VALUES]);
+    const { ops, opts, vals, all } = operands(args, [...WGET_VALUES, ...WGET_LONG_VALUES], [], WGET_LONGS);
     for (const { key, value } of all) {
         if (!WGET_WRITES.includes(key) || value.text === '-')
             continue;
@@ -399,7 +501,7 @@ function tarArgs(args) {
     return [...out, ...rest];
 }
 function tarTargets(cmd, args, out) {
-    const { ops, opts, vals, all } = operands(tarArgs(args), [...TAR_VALUES, ...TAR_LONG_VALUES]);
+    const { ops, opts, vals, all } = operands(tarArgs(args), [...TAR_VALUES, ...TAR_LONG_VALUES], [], TAR_LONGS);
     const dir = vals.get('-C') ?? vals.get('--directory');
     if (shortHas(opts, 'x', ['--extract', '--get'])) {
         out.push(dir === undefined ? bulkCwd(cmd, 'tar -x') : { ...target(dir, cmd, 'bulk-write', 'tar -x'), recursive: true });
@@ -439,12 +541,73 @@ function gitTargets(cmd, out) {
     }
     if (sub === 'worktree' && inv.args[0]?.text === 'remove') {
         const { positional, options } = splitArgs(inv.args.slice(1));
-        if (options.some((o) => o.text === '--force' || o.text === '-f')) {
+        if (hasOption(options, 'f', ['--force'])) {
             for (const p of positional)
                 out.push({ ...target(p, at, 'bulk-delete', 'git worktree remove --force'), recursive: true });
         }
     }
+    if (sub === 'mv') {
+        const { opts, positional } = readArgs(inv.args, GIT_MV, 'git');
+        const dest = positional.at(-1);
+        if (dest === undefined || positional.length < 2 || opts.some((o) => o.key === '-n' || o.key === '--dry-run'))
+            return;
+        const dp = pathOf(dest, at.cwd);
+        const into = dp !== null && exact(dest) && (isDir(dp) || dest.text.endsWith('/'));
+        for (const s of positional.slice(0, -1)) {
+            out.push(target(s, at, 'delete', 'git mv (moves it away)'));
+            if (into)
+                out.push({ path: join(dp, basename(s.text.replaceAll(DYN, '*'))), exact: exact(s), kind: 'overwrite', recursive: false, how: 'git mv' });
+        }
+        if (!into)
+            out.push(target(dest, at, 'overwrite', 'git mv'));
+    }
+    if (sub === 'rm') {
+        const { opts, positional } = readArgs(inv.args, GIT_RM, 'git');
+        if (opts.some((o) => ['--cached', '-n', '--dry-run'].includes(o.key)))
+            return;
+        // git rm only deletes tracked files; what matters here is which ones.
+        for (const p of positional)
+            if (exact(p))
+                out.push(target(p, at, 'delete', 'git rm'));
+    }
+    if (sub !== undefined && DIFF_SUBS.has(sub)) {
+        inv.args.forEach((w, i) => {
+            const v = w.text === '--output' ? inv.args[i + 1] : w.text.startsWith('--output=') ? { ...w, text: w.text.slice(9) } : undefined;
+            if (v !== undefined)
+                out.push(target(v, at, 'overwrite', `git ${sub} --output`));
+        });
+    }
+    if (sub === 'archive') {
+        for (const o of readArgs(inv.args, GIT_ARCHIVE, 'git').opts) {
+            if ((o.key === '-o' || o.key === '--output') && o.value !== null)
+                out.push(target(o.value, at, 'overwrite', 'git archive -o'));
+        }
+    }
+    if (sub === 'bundle' && inv.args[0]?.text === 'create') {
+        const file = splitArgs(inv.args.slice(1)).positional[0];
+        if (file !== undefined && file.text !== '-')
+            out.push(target(file, at, 'overwrite', 'git bundle create'));
+    }
 }
+const GIT_MV = { values: [], flags: ['-v', '--verbose', '-n', '--dry-run', '-f', '--force', '-k', '--sparse'] };
+const GIT_RM = {
+    values: ['--pathspec-from-file'],
+    flags: ['-n', '--dry-run', '-q', '--quiet', '--cached', '-f', '--force', '-r', '--ignore-unmatch', '--sparse', '--pathspec-file-nul'],
+};
+const GIT_ARCHIVE = {
+    values: ['--format', '--prefix', '--add-file', '--add-virtual-file', '-o', '--output', '--mtime', '--remote', '--exec'],
+    flags: ['-v', '--verbose', '-l', '--list', '--worktree-attributes'],
+};
+/** The commands that take git diff's --output. */
+const DIFF_SUBS = new Set([
+    'diff', 'log', 'show', 'whatchanged', 'diff-tree', 'diff-index', 'diff-files', 'diff-pairs', 'stash', 'reflog', 'range-diff', 'format-patch',
+]);
+/** The Go yq and the Python one; both take -i. */
+const YQ = {
+    values: ['-p', '--input-format', '-o', '--output-format', '-I', '--indent', '-f', '--front-matter', '-s', '--split-exp',
+        '--split-exp-file', '--expression', '--from-file', '--arg', '--argjson', '--slurpfile', '--rawfile', '-w', '--width'],
+    flags: ['-i', '--inplace', '--in-place'],
+};
 /** Source operands of copy-like commands (for R4: copying a protected script). */
 export function sourcesOf(cmd) {
     const name = cmd.name;

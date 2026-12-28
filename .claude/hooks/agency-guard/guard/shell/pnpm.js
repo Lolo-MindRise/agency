@@ -64,6 +64,12 @@ const THAWS = [
     '--no-frozen-lockfile', '--fix-lockfile', '--lockfile-only', '--force', '--resolution-only', '--update-checksums',
     '--ignore-manifest-check', '--merge-git-branch-lockfiles', '--merge-git-branch-lockfiles-branch-pattern', '--lockfile-dir',
 ];
+/**
+ * Options that build another node_modules than the project's settings do: packages can then
+ * import what they do not declare, so what passes here fails in CI. Only the plain frozen
+ * install is exempt from asking (ADR-0002).
+ */
+const LAYOUT = ['--node-linker', '--shamefully-hoist', '--modules-dir', '--virtual-store-dir'];
 function install(inv) {
     const name = inv.sub?.text ?? 'install';
     const extra = inv.positional.slice(1);
@@ -72,6 +78,9 @@ function install(inv) {
     const thaw = inv.opts.find((o) => THAWS.includes(o.key));
     if (thaw !== undefined)
         return installs(`pnpm ${name} ${thaw.word.raw} can change the lockfile or install from another one`);
+    const layout = inv.opts.find((o) => LAYOUT.includes(o.key));
+    if (layout !== undefined)
+        return installs(`pnpm ${name} ${layout.word.raw} builds node_modules differently from the project's settings`);
     const isCi = PNPM_COMMANDS.get(name)?.names[0] === 'ci';
     const frozen = isCi || inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value === null);
     const melted = inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value !== null);
@@ -242,7 +251,7 @@ export const PNPM_COMMANDS = new Map(COMMANDS.flatMap((c) => c.names.map((n) => 
 const RECURSIVE = new Set(PNPM_COMMANDS.get('recursive')?.names);
 export function parsePnpm(args) {
     const inv = {
-        pm: 'pnpm', options: [], positional: [], sub: null, subIndex: args.length, filters: [], dir: null, recursive: false,
+        pm: 'pnpm', command: null, positional: [], sub: null, subIndex: args.length, filters: [], dir: null, recursive: false,
         workspaceRoot: false, includeRoot: false, opts: [], before: { dir: null, filters: [], recursive: false, workspaceRoot: false, includeRoot: false },
         beforeCount: 0, forced: false, unknown: null, rest: [], inner: [],
     };
@@ -271,7 +280,6 @@ export function parsePnpm(args) {
         const w = args[i];
         if (w === undefined)
             return i + 1;
-        inv.options.push(w);
         const next = args[i + 1];
         if (w.text.startsWith('--')) {
             const eq = w.text.indexOf('=');
@@ -329,6 +337,7 @@ export function parsePnpm(args) {
     if (sub === undefined)
         return inv;
     inv.sub = sub;
+    inv.command = sub.dynamic ? null : sub.text;
     inv.subIndex = i;
     inv.positional.push(sub);
     inv.rest = args.slice(i + 1);

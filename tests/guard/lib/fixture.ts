@@ -140,6 +140,8 @@ export interface Setup {
   /** Files committed on the checked-out branch, before any worktree is created. */
   tracked?: Record<string, string>;
   files?: Record<string, string>;
+  /** Files whose content comes after 1 MiB of comment lines, more than the guard reads. */
+  padded?: Record<string, string>;
   exec?: string[];
   config?: unknown;
   configRaw?: string;
@@ -181,6 +183,9 @@ export function makeFixture(setup: Setup = {}): Fixture {
     const base = rel.startsWith('worktree/') ? worktree : repo;
     const path = rel.startsWith('worktree/') ? rel.slice('worktree/'.length) : rel;
     writeFiles(base, { [path]: content });
+  }
+  for (const [rel, content] of Object.entries(setup.padded ?? {})) {
+    writeFiles(repo, { [rel]: `${'# padding\n'.repeat(Math.ceil((1024 * 1024) / 10))}${content}` });
   }
   for (const rel of setup.exec ?? []) chmodSync(join(repo, rel), 0o755);
   return {

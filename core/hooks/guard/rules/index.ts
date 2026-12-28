@@ -7,8 +7,10 @@ import { add, type RuleCtx } from './context.ts';
 import { checkEdit } from './edits.ts';
 import { checkTarget, checkToolPath } from './files.ts';
 import { checkGit } from './git.ts';
-import { checkGh, checkHttp, checkMcp, checkSecrets, checkTokenPath, isSecretPath, mentionsTokenPath, toolTokenPath } from './github.ts';
+import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from './github.ts';
 import { checkAlias, checkEnv, checkPackages } from './packages.ts';
+import { checkPatch } from './patch.ts';
+import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from './tokenpath.ts';
 import { checkPackageRuns, checkProtected, protectedSet } from './protected.ts';
 
 export const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
@@ -21,6 +23,14 @@ function toolPath(input: Record<string, unknown>, ctx: RuleCtx): string | null {
 }
 
 export function runRules(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
+  judge(tool, input, ctx);
+  // The rules above may have read a failed git call as "no repository" or "nothing to lose".
+  if (ctx.git.failure !== null) {
+    add(ctx, 'G-R2-opaque', 'ask', `the guard's own git call gave no answer (${ctx.git.failure}), so it cannot tell which branch or files this reaches.`);
+  }
+}
+
+function judge(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
   if (tool !== 'Bash') {
     const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
     if (raw !== null) {
@@ -77,6 +87,8 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
     checkPackages(cmd, ctx);
     checkProtected(cmd, prot, ctx);
     for (const t of targetsOf(cmd)) checkTarget(t, cmd, ctx);
+    checkPatch(cmd, a, ctx);
   }
+  checkTokenListing(a, ctx);
   checkPackageRuns(a, prot, ctx);
 }

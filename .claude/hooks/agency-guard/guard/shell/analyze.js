@@ -2,23 +2,23 @@
 // folder it runs in. It follows wrappers (env, sudo, timeout, xargs, find -exec...),
 // nested shells (bash -c, eval, heredocs, sourced and executed scripts), package
 // scripts and Makefiles. What it cannot follow becomes an ask (G-R2-opaque).
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, extname, relative, sep } from 'node:path';
-import { TOKEN_PATH_TEXT } from "../ghpaths.js";
+import { CONFIG_DIR_TEXT, TOKEN_PATH_TEXT, TOKEN_VAR, TOKEN_VAR_CODE } from "../ghpaths.js";
 import { isUnder } from "../state.js";
+import { AWK_NAMES, AWK_SPEC, awkRuns } from "./awk.js";
 import { GIT_BUILTINS, parseGit, splitArgs } from "./gitargs.js";
+import { NODE_LOADS, RUNNER_VALUES } from "./node.js";
 import { ParseError, parseScript, subsOf } from "./parser.js";
-import { PM_NAMES, parsePm, pmOf, readPkg, selectPackages, nearestPkgDir } from "./pm.js";
+import { PM_NAMES, parsePm, pmOf, readPkg, selectPackages, nearestPkgDir, workspacePackages } from "./pm.js";
 import { PNPM_COMMANDS, parsePnpm, scriptNames } from "./pnpm.js";
 import { targetsOf } from "./effects.js";
-import { DYN, isShortGroup, lit, literalPrefix, pathOf, resolveWord, shortGroup } from "./words.js";
+import { DYN, isShortGroup, lit, literalPrefix, longOption, pathOf, readArgs, resolveWord, shortGroup, } from "./words.js";
 const MAX_DEPTH = 8;
 const MAX_COMMANDS = 2000;
 const MAX_SCRIPT_BYTES = 1024 * 1024;
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'yash', 'posh', 'fish', 'rbash']);
 const JS_RUNNERS = new Set(['node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'esno', 'vite-node']);
-/** Node flags whose value is code loaded before the script: checked like a script file. */
-const JS_LOAD_FLAGS = ['-r', '--require', '--import', '--loader', '--experimental-loader'];
 const SCRIPT_EXT = {
     '.js': 'node', '.mjs': 'node', '.cjs': 'node', '.ts': 'node', '.mts': 'node', '.cts': 'node',
     '.py': 'python3', '.rb': 'ruby', '.pl': 'perl', '.php': 'php',
@@ -112,18 +112,13 @@ const WRAPPERS = {
     },
     busybox: { values: [], flags: ['--list', '--list-full', '--help'] },
     toybox: { values: [], flags: ['--help', '--version', '--long'] },
-    runuser: {
-        values: ['-u', '-g', '-G', '-s', '-w', '--user', '--group', '--supp-group', '--shell', '--whitelist-environment'],
-        flags: ['-l', '--login', '-m', '-p', '--preserve-environment', '-f', '--fast', '-P', '--pty', '-T', '--no-pty', ...HV],
-        dash: true,
-    },
     catchsegv: { values: [], flags: ['--help', '--version'] },
 };
 /** GNU findutils xargs; -I, -i and --replace set the replace string. */
 const XARGS = {
-    values: ['-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '--max-lines', '-n', '--max-args', '-P',
+    values: ['-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '-n', '--max-args', '-P',
         '--max-procs', '-s', '--max-chars', '--process-slot-var'],
-    optional: ['-e', '--eof', '-i', '--replace', '-l'],
+    optional: ['-e', '--eof', '-i', '--replace', '-l', '--max-lines'],
     flags: ['-0', '--null', '-o', '--open-tty', '-p', '--interactive', '-r', '--no-run-if-empty', '--show-limits', '-t',
         '--verbose', '-x', '--exit', '--help', '--version'],
 };
@@ -134,23 +129,101 @@ const WATCH = {
     flags: ['-b', '--beep', '-c', '--color', '-C', '--no-color', '-e', '--errexit', '-g', '--chgexit', '-p', '--precise',
         '-r', '--no-rerun', '-t', '--no-title', '-w', '--no-wrap', '-x', '--exec', '-h', '--help', '-v', '--version'],
 };
-/** util-linux flock FILE COMMAND (-c is read by dashC first). */
+/** util-linux flock [options] FILE, then a command, or -c and a shell command. */
 const FLOCK = {
     values: ['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'],
     flags: ['-s', '--shared', '-x', '-e', '--exclusive', '-u', '--unlock', '-n', '--nb', '--nonblock', '-o', '--close',
         '-F', '--no-fork', '--fcntl', '--verbose', ...HV],
-    skip: 1,
 };
-function readText(path) {
+/** util-linux setarch [ARCH] [options] [command], and the names that are an architecture themselves. */
+const SETARCH = {
+    values: ['-p', '--pid'],
+    optional: ['--show'],
+    flags: ['-B', '--32bit', '-F', '--fdpic-funcptrs', '-I', '--short-inode', '-L', '--addr-compat-layout', '-R',
+        '--addr-no-randomize', '-S', '--whole-seconds', '-T', '--sticky-timeouts', '-X', '--read-implies-exec', '-Z',
+        '--mmap-page-zero', '-3', '--3gb', '--4gb', '--uname-2.6', '-v', '--verbose', '--list', ...HV],
+};
+const SETARCH_NAMES = new Set(['setarch', 'linux32', 'linux64', 'i386', 'i486', 'i586', 'i686', 'x86_64', 'uname26']);
+/** util-linux su and runuser. They take options after the user as well, up to --. */
+const SU = {
+    values: ['-c', '--command', '--session-command', '-u', '--user', '-g', '--group', '-G', '--supp-group', '-s', '--shell',
+        '-w', '--whitelist-environment'],
+    flags: ['-l', '--login', '-m', '-p', '--preserve-environment', '-f', '--fast', '-P', '--pty', '-T', '--no-pty', ...HV],
+};
+/** util-linux script; without -c it starts a shell, and the BSD one takes a command after the file. */
+const SCRIPT = {
+    values: ['-c', '--command', '-E', '--echo', '-I', '--log-in', '-O', '--log-out', '-B', '--log-io', '-T', '--log-timing',
+        '-m', '--logging-format', '-o', '--output-limit'],
+    optional: ['-t', '--timing'],
+    flags: ['-a', '--append', '-e', '--return', '-f', '--flush', '--force', '-q', '--quiet', ...HV],
+};
+/** Programs that run another one in a way the guard does not follow. */
+const LAUNCHERS = new Set([
+    'chroot', 'unshare', 'nsenter', 'setpriv', 'prlimit', 'choom', 'uclampset', 'run0', 'systemd-run', 'systemd-inhibit',
+    'dbus-run-session', 'dbus-launch', 'fakeroot', 'fakechroot', 'runcon', 'bwrap', 'firejail', 'start-stop-daemon', 'run-parts',
+    'screen', 'tmux', 'dtach', 'at', 'batch', 'sg', 'pkexec', 'numactl', 'valgrind', 'xvfb-run', 'entr', 'expect', 'ssh-agent',
+]);
+const FOREACH = {
+    values: ['--from', '--include', '--exclude', '-j', '--jobs'],
+    optional: ['--since'],
+    flags: ['-A', '--all', '-R', '--recursive', '-W', '--worktree', '-p', '--parallel', '-i', '--interlaced', '-t', '--topological',
+        '--topological-dev', '-v', '--verbose', '--no-private', '-n', '--dry-run'],
+};
+/** Options of the git commands that run another program, with the ones that name it. */
+const GIT_RUNS = {
+    rebase: {
+        values: ['-x', '--exec', '--onto', '-s', '--strategy', '-X', '--strategy-option', '-C', '--whitespace', '--empty', '--trailer'],
+        optional: ['-S', '--gpg-sign', '-r', '--rebase-merges'],
+        flags: ['-i', '--interactive', '-q', '-v', '-n', '-f', '-m', '--edit-todo'],
+    },
+    difftool: {
+        values: ['-x', '--extcmd', '-t', '--tool'],
+        flags: ['-y', '--no-prompt', '--prompt', '-g', '--gui', '-d', '--dir-diff', '--tool-help', '--symlinks', '--trust-exit-code'],
+    },
+    grep: {
+        values: ['-A', '-B', '-C', '-m', '-e', '-f', '--max-depth', '--threads', '--context', '--before-context', '--after-context'],
+        optional: ['-O', '--open-files-in-pager'],
+        flags: ['--or', '--only-matching'],
+    },
+};
+/** The options in GIT_RUNS whose value is a shell command. */
+const GIT_RUN_OPTIONS = ['-x', '--exec', '--extcmd', '-O', '--open-files-in-pager'];
+/** Options that make git run a program the guard does not read, per command. */
+const GIT_PROGRAMS = Object.fromEntries([
+    ['clone', ['-u', '--upload-pack', '--template'], ['-b', '-o', '-c', '-j']],
+    ['init', ['--template'], ['-b']],
+    ['fetch', ['--upload-pack'], ['-o', '-j']],
+    ['pull', ['--upload-pack'], ['-o', '-j', '-s', '-X']],
+    ['fetch-pack', ['--upload-pack', '--exec'], []],
+    ['ls-remote', ['--upload-pack', '--exec'], ['-o']],
+    ['archive', ['--exec'], ['-o']],
+].map(([sub, runs, others]) => [sub, { values: [...runs, ...others], flags: ['--update-head-ok', '--exclude'] }]));
+/** The file's text, or null when the guard cannot read all of it: missing, not a file, or too long. */
+export function readText(path) {
     try {
         const st = statSync(path);
-        if (!st.isFile())
+        if (!st.isFile() || st.size > MAX_SCRIPT_BYTES)
             return null;
-        const buf = readFileSync(path);
-        return buf.subarray(0, MAX_SCRIPT_BYTES).toString('utf8');
+        return readFileSync(path, 'utf8');
     }
     catch {
         return null;
+    }
+}
+/** True for a compiled program: a NUL byte near the start, however long the file is. */
+function isBinary(path) {
+    let fd = null;
+    try {
+        fd = openSync(path, 'r');
+        const head = Buffer.alloc(4096);
+        return head.subarray(0, readSync(fd, head, 0, head.length, 0)).includes(0);
+    }
+    catch {
+        return false;
+    }
+    finally {
+        if (fd !== null)
+            closeSync(fd);
     }
 }
 function isDir(path) {
@@ -178,6 +251,8 @@ export class Analyzer {
     changed = new Set();
     /** Package scripts on the current chain, as dir + NUL + script name. */
     following = new Set();
+    /** Commands set with trap, which run later: in the folder and branch of that moment. */
+    traps = [];
     budget = MAX_COMMANDS;
     home;
     projectDir;
@@ -190,6 +265,13 @@ export class Analyzer {
         this.hints = hints;
     }
     result() {
+        // The list grows when a trapped command sets a trap; the nesting limit ends that.
+        for (let i = 0; i < this.traps.length; i++) {
+            const t = this.traps[i];
+            if (t !== undefined && (t.sc.cwd !== t.cwd || this.changed.size !== t.changed)) {
+                this.analyzeText(t.text, this.nested(t.sc, 'trap'), { kind: 'inherit' });
+            }
+        }
         return { cmds: this.cmds, findings: this.findings, pkgRuns: this.pkgRuns };
     }
     opaque(message) {
@@ -229,9 +311,11 @@ export class Analyzer {
             }
             case 'compound': {
                 const input = this.redirsOnly(n.redirs, sc, stdin);
-                for (const w of n.words)
+                for (const w of n.words) {
+                    this.tokenVar(w);
                     for (const s of subsOf(w.parts))
                         this.walk(s, { ...sc }, { kind: 'inherit' });
+                }
                 for (const b of n.bodies)
                     this.walk(b, sc, input);
                 return;
@@ -240,6 +324,12 @@ export class Analyzer {
                 this.walk(n.body, { ...sc }, stdin);
                 return;
         }
+    }
+    /** Asks when a word expands $GH_CONFIG_DIR, whatever the command does with it. */
+    tokenVar(w) {
+        if (!TOKEN_VAR.test(w.raw) || w.parts.every((p) => p.k === 'lit'))
+            return;
+        this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${q(w.raw)} expands GH_CONFIG_DIR, the folder of the agents' gh token; agents never read tokens` });
     }
     /** Redirections on a compound command: recorded as a command with no words. */
     redirsOnly(redirs, sc, stdin) {
@@ -254,6 +344,7 @@ export class Analyzer {
         const list = [];
         let input = stdin;
         for (const r of redirs) {
+            this.tokenVar(r.target);
             for (const s of subsOf(r.target.parts))
                 this.walk(s, { ...sc }, { kind: 'inherit' });
             if (r.heredoc !== null) {
@@ -273,6 +364,8 @@ export class Analyzer {
     }
     simple(assigns, words, redirs, sc, stdin) {
         const env = { home: this.home, cwd: sc.cwd };
+        for (const w of [...assigns.map((a) => a.value), ...words])
+            this.tokenVar(w);
         for (const a of assigns)
             for (const s of subsOf(a.value.parts))
                 this.walk(s, { ...sc }, { kind: 'inherit' });
@@ -324,8 +417,6 @@ export class Analyzer {
             return;
         }
         if (spec !== undefined) {
-            if ((name === 'runuser' || name === 'su') && this.dashC(args, sc, name))
-                return;
             const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
             this.unknownOpt(name, inner);
             if (name === 'env' && inner.seen.some((s) => s.opt === '-f' || s.opt === '--file')) {
@@ -343,6 +434,19 @@ export class Analyzer {
         }
         if (PM_NAMES.has(name))
             return this.pm(name, args, stdin, sc);
+        if (AWK_NAMES.has(name))
+            return this.awk(name, args, stdin, sc);
+        if (SETARCH_NAMES.has(name))
+            return this.setarch(name, args, stdin, sc);
+        if (LAUNCHERS.has(name)) {
+            if (!args.every((a) => HV.includes(a.text)))
+                this.opaque(`${name} runs another program in a way the guard does not follow`);
+            return;
+        }
+        // git's own programs, as in /usr/lib/git-core/git-push.
+        const own = name.startsWith('git-') ? name.slice(4) : '';
+        if (GIT_BUILTINS.has(own))
+            return this.run([lit('git'), lit(own), ...args], assigns, [], stdin, this.nested(sc, name));
         switch (name) {
             case 'cd':
             case 'pushd':
@@ -363,8 +467,11 @@ export class Analyzer {
                 this.source(args, stdin, sc);
                 return;
             case 'su':
-                if (!this.dashC(args, sc, name))
-                    this.opaque('su starts a shell the guard cannot follow');
+            case 'runuser':
+                this.su(name, args, stdin, sc);
+                return;
+            case 'trap':
+                this.trap(args, sc);
                 return;
             case 'xargs':
                 this.xargs(args, sc);
@@ -376,7 +483,7 @@ export class Analyzer {
                 this.watch(args, sc);
                 return;
             case 'script':
-                this.dashC(args, sc, name);
+                this.script(args, stdin, sc);
                 return;
             case 'flock':
                 this.flock(args, sc);
@@ -509,28 +616,124 @@ export class Analyzer {
         const rest = args.slice(restFrom).map((r) => r.raw).join(' ');
         this.analyzeText(`env ${value.text} ${rest}`, this.nested(sc, 'env -S'), { kind: 'inherit' });
     }
-    /**
-     * `-c STRING` style options (su, runuser, script, flock), and su and runuser's
-     * `--session-command`. Returns true if one was found.
-     */
-    dashC(args, sc, name) {
-        for (let i = 0; i < args.length; i++) {
-            const t = args[i]?.text ?? '';
-            let value;
-            const long = ['--command', '--session-command'].find((o) => t.startsWith(`${o}=`));
-            if (t === '-c' || t === '--command' || t === '--session-command' || /^-[a-zA-Z]*c$/.test(t))
-                value = args[i + 1];
-            else if (long !== undefined)
-                value = { ...args[i], text: t.slice(long.length + 1) };
-            else
-                continue;
-            if (value === undefined || value.dynamic)
-                this.opaque(`${name} runs a command that is only known at run time`);
-            else
-                this.analyzeText(value.text, this.nested(sc, `${name} -c`), { kind: 'inherit' });
-            return true;
+    /** A shell command given to a program as one word; `via` is how messages name the program. */
+    shellText(value, sc, via) {
+        if (value === null || value === undefined || value.dynamic)
+            this.opaque(`${via} runs a command that is only known at run time`);
+        else
+            this.analyzeText(value.text, this.nested(sc, via), { kind: 'inherit' });
+    }
+    /** Follows every `-c STRING` among the options a program read. False when there is none. */
+    dashC(opts, sc, name) {
+        const found = opts.filter((o) => ['-c', '--command', '--session-command'].includes(o.key));
+        for (const o of found)
+            this.shellText(o.value, sc, `${name} -c`);
+        return found.length > 0;
+    }
+    unknownArg(name, unknown) {
+        if (unknown !== null)
+            this.opaque(`${name} ${q(unknown.raw)}: the guard does not know this option, so it cannot tell what ${name} runs`);
+    }
+    su(name, args, stdin, sc) {
+        const r = readArgs(args, SU, 'getopt');
+        this.unknownArg(name, r.unknown);
+        if (r.opts.some((o) => HV.includes(o.key)))
+            return;
+        if (this.dashC(r.opts, sc, name))
+            return;
+        const words = r.positional.filter((w) => w.text !== '-');
+        // runuser -u USER runs a command; every other form starts the user's shell with the
+        // words after the user as its arguments.
+        if (name === 'runuser' && r.opts.some((o) => o.key === '-u' || o.key === '--user')) {
+            if (words.length > 0)
+                this.run(words, [], [], stdin, this.nested(sc, name));
+            return;
         }
-        return false;
+        if (words.length > 1)
+            this.shell('sh', words.slice(1), stdin, this.nested(sc, name));
+        else
+            this.opaque(`${name} starts a shell the guard cannot follow`);
+    }
+    script(args, stdin, sc) {
+        const r = readArgs(args, SCRIPT, 'getopt');
+        this.unknownArg('script', r.unknown);
+        if (r.opts.some((o) => HV.includes(o.key)))
+            return;
+        const command = r.positional.slice(1);
+        if (command.length > 0)
+            this.run(command, [], [], stdin, this.nested(sc, 'script'));
+        if (!this.dashC(r.opts, sc, 'script') && command.length === 0)
+            this.opaque('script starts a shell the guard cannot follow');
+    }
+    /** trap COMMAND SIGNAL...: followed here, and again at the end if the folder or branch changed. */
+    trap(args, sc) {
+        if (args.some((a) => /^-[lpP]+$/.test(a.text)))
+            return;
+        const words = args[0]?.text === '--' ? args.slice(1) : args;
+        const body = words[0];
+        // One word alone, - and '' reset or ignore a signal.
+        if (body === undefined || words.length < 2 || body.text === '-' || body.text === '')
+            return;
+        this.shellText(body, sc, 'trap');
+        if (!body.dynamic)
+            this.traps.push({ text: body.text, sc, cwd: sc.cwd, changed: this.changed.size });
+    }
+    setarch(name, args, stdin, sc) {
+        const u = this.unwrap(SETARCH, name === 'setarch' && args[0]?.text.startsWith('-') === false ? args.slice(1) : args, sc.cwd);
+        this.unknownOpt(name, u);
+        if (u.seen.some((s) => ['--list', '--show', ...HV].includes(s.opt)))
+            return;
+        // Without a program it starts a shell.
+        this.run(u.argv.length > 0 ? u.argv : [lit('sh')], [], [], stdin, this.nested(sc, name));
+    }
+    awk(name, args, stdin, sc) {
+        const r = readArgs(args, AWK_SPEC, 'getopt', true);
+        this.unknownArg(name, r.unknown);
+        if (r.opts.some((o) => ['-h', '--help', '-V', '--version'].includes(o.key)))
+            return;
+        const programs = [];
+        let given = false;
+        for (const o of r.opts) {
+            const v = o.value;
+            if (['-e', '--source'].includes(o.key)) {
+                given = true;
+                if (v === null || v.dynamic)
+                    this.opaque(`${name} runs a program that is only known at run time`);
+                else
+                    programs.push(v.text);
+            }
+            else if (['-f', '--file', '-E', '--exec'].includes(o.key)) {
+                given = true;
+                const p = v === null || v.dynamic ? null : pathOf(v, sc.cwd);
+                const text = v?.text === '-' || v?.text === '/dev/stdin' ? (stdin.kind === 'text' && !stdin.text.includes(DYN) ? stdin.text : null) : p === null ? null : readText(p);
+                if (text === null)
+                    this.opaque(`the guard cannot read ${q(v?.raw ?? '')} to see what ${name} runs`);
+                else
+                    programs.push(text);
+            }
+            else if (['-l', '--load'].includes(o.key) || (['-i', '--include'].includes(o.key) && v?.text !== 'inplace')) {
+                this.opaque(`${name} ${o.key} ${v?.raw ?? ''} loads code the guard does not read`);
+            }
+        }
+        const program = r.positional[0];
+        if (!given && program !== undefined) {
+            if (program.dynamic)
+                this.opaque(`${name} runs a program that is only known at run time`);
+            else
+                programs.push(program.text);
+        }
+        for (const text of programs) {
+            if (TOKEN_VAR_CODE.test(text))
+                this.tokenCode(`the ${name} program`);
+            const runs = awkRuns(text);
+            if (runs.unknown !== null)
+                this.opaque(`${name}: ${runs.unknown}`);
+            for (const c of runs.commands)
+                this.analyzeText(c, this.nested(sc, name), { kind: 'pipe' });
+        }
+    }
+    tokenCode(label) {
+        this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} reads GH_CONFIG_DIR, the folder of the agents' gh token; agents never read tokens` });
     }
     /**
      * cwd follows a cd only when the target is confirmed on disk: a cd that fails leaves the
@@ -661,6 +864,11 @@ export class Analyzer {
         if (TOKEN_PATH_TEXT.test(text)) {
             this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens` });
         }
+        if (TOKEN_VAR_CODE.test(text))
+            this.tokenCode(label);
+        if (inline && CONFIG_DIR_TEXT.test(text)) {
+            this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} names ~/.config, the folder above the gh config folders, which hold gh tokens` });
+        }
     }
     interp(name, args, stdin, sc) {
         const lang = JS_RUNNERS.has(name) ? 'js' : name.startsWith('py') ? 'py' : name;
@@ -668,8 +876,7 @@ export class Analyzer {
             js: ['-e', '--eval', '-p', '--print'], py: ['-c'], perl: ['-e', '-E'], ruby: ['-e'], php: ['-r'], deno: [],
         };
         const valueFlags = {
-            js: ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--input-type',
-                '--env-file', '--title', '--tsconfig'],
+            js: RUNNER_VALUES,
             py: ['-m', '-W', '-X', '-Q'], perl: ['-M', '-m', '-I', '-x'], ruby: ['-r', '-I', '-E'], php: ['-d', '-c', '-f'], deno: [],
         };
         const codes = codeFlags[lang] ?? [];
@@ -734,9 +941,18 @@ export class Analyzer {
                     continue;
                 }
                 if (lang === 'js') {
-                    const load = JS_LOAD_FLAGS.find((f) => t === f || (f.startsWith('--') && t.startsWith(`${f}=`)));
+                    if (/^--(config-file|experimental-config-file|experimental-default-config-file)(=|$)/.test(t)) {
+                        this.opaque(`${name} ${a.raw} reads its options from a file, and they can load code the guard does not see`);
+                        continue;
+                    }
+                    const load = [...NODE_LOADS, '--test-global-setup'].find((f) => t === f || (f.startsWith('--') && t.startsWith(`${f}=`)));
                     if (load !== undefined) {
-                        this.preload(t === load ? args[i + 1] : { ...a, text: t.slice(load.length + 1) }, sc, name);
+                        const v = t === load ? args[i + 1] : { ...a, text: t.slice(load.length + 1) };
+                        // The global setup is always a path; the others can name a package or a built-in.
+                        if (NODE_LOADS.includes(load))
+                            this.preload(v, sc, name);
+                        else if (v !== undefined)
+                            this.scriptFile(v, sc, name);
                         if (t === load)
                             i++;
                         continue;
@@ -758,8 +974,13 @@ export class Analyzer {
                 continue;
             }
             if (testMode) {
-                targets.push(a);
-                continue;
+                // From the first target on, every word is a target. One that reads like an option
+                // names no file, so it only counts when there is one.
+                targets.push(...args.slice(i).filter((w) => {
+                    const p = w.text.startsWith('-') && !w.dynamic ? pathOf(w, sc.cwd) : null;
+                    return p === null || existsSync(p);
+                }));
+                break;
             }
             script = a;
             break;
@@ -892,15 +1113,13 @@ export class Analyzer {
         }
         if (/^\/(usr|bin|sbin|opt|snap|nix|lib)\//.test(p) || p.split('/').includes('node_modules'))
             return;
-        if (isDir(p))
+        if (isDir(p) || isBinary(p))
             return;
         const text = readText(p);
         if (text === null) {
             this.opaque(`the guard cannot read ${q(head.raw)} to see what it runs`);
             return;
         }
-        if (text.slice(0, 4096).includes('\0'))
-            return;
         let interp;
         if (text.startsWith('#!')) {
             const line = text.slice(2, text.indexOf('\n') < 0 ? text.length : text.indexOf('\n')).trim();
@@ -972,16 +1191,64 @@ export class Analyzer {
             this.analyzeText(rest.map((w) => w.text).join(' '), this.nested(sc, 'watch'), { kind: 'inherit' });
     }
     flock(args, sc) {
-        if (this.dashC(args, sc, 'flock'))
-            return;
         const inner = this.unwrap(FLOCK, args, sc.cwd);
         this.unknownOpt('flock', inner);
-        if (inner.argv.length > 0)
-            this.run(inner.argv, [], [], { kind: 'inherit' }, this.nested(sc, 'flock'));
+        // The first word is the file. A -c counts only right after it: further on it is the command's.
+        const command = inner.argv.slice(1);
+        const first = command[0]?.text ?? '';
+        if (first === '-c' || (first.length > 2 && longOption(first, { values: ['--command'], flags: [] }, 'getopt') !== null)) {
+            this.shellText(command[1], sc, 'flock -c');
+        }
+        else if (command.length > 0)
+            this.run(command, [], [], { kind: 'inherit' }, this.nested(sc, 'flock'));
+    }
+    /** Programs git runs for a command: they are followed, or the call asks. */
+    gitRuns(sub, inv, root, sc) {
+        const args = inv.args;
+        const spec = GIT_RUNS[sub];
+        if (spec !== undefined) {
+            const at = { ...sc, cwd: root, textCwd: root };
+            for (const o of readArgs(args, spec, 'git').opts) {
+                // grep -O alone opens the pager from the git config.
+                if (GIT_RUN_OPTIONS.includes(o.key) && !(sub === 'grep' && o.value === null))
+                    this.shellText(o.value, at, `git ${sub} ${o.key}`);
+            }
+        }
+        const programs = GIT_PROGRAMS[sub];
+        if (programs !== undefined) {
+            const named = readArgs(args, programs, 'git').opts.find((o) => ['-u', '--upload-pack', '--exec', '--template'].includes(o.key));
+            if (named !== undefined && (named.key !== '-u' || sub === 'clone')) {
+                this.opaque(`git ${sub} ${named.word.raw} names a program or a folder of hooks that git runs, which the guard does not read`);
+            }
+        }
+        if (sub === 'filter-branch')
+            this.opaque('git filter-branch runs commands on every commit, which the guard does not follow');
+        if (sub === 'submodule' || sub === 'bisect') {
+            const k = args.findIndex((a) => !a.text.startsWith('-') || a.dynamic);
+            if (args[k]?.text !== (sub === 'submodule' ? 'foreach' : 'run'))
+                return;
+            const r = readArgs(args.slice(k + 1), { values: [], flags: sub === 'submodule' ? ['-q', '--quiet', '--recursive'] : [] }, 'git', true);
+            const via = `git ${sub} ${args[k]?.text ?? ''}`;
+            this.unknownArg(via, r.unknown);
+            const at = sub === 'bisect' ? { ...sc, cwd: root, textCwd: root } : { ...sc, cwd: null, textCwd: null };
+            if (r.positional.length === 1)
+                this.shellText(r.positional[0], at, via);
+            else if (r.positional.length > 1)
+                this.run(r.positional, [], [], { kind: 'inherit' }, this.nested(at, via));
+        }
+        if (sub === 'for-each-repo') {
+            const r = readArgs(args, { values: ['--config'], flags: ['--keep-going'] }, 'git', true);
+            this.unknownArg('git for-each-repo', r.unknown);
+            if (r.positional.length > 0)
+                this.run([lit('git'), ...r.positional], [], [], { kind: 'inherit' }, { ...this.nested(sc, 'git for-each-repo'), cwd: null, textCwd: null });
+        }
     }
     gitCmd(args, stdin, sc) {
         const inv = parseGit(args, sc.cwd);
         const sub = inv.sub;
+        if (inv.unknown !== null) {
+            this.opaque(`git ${q(inv.unknown.raw)}: the guard does not know this option, so it cannot tell which command git runs`);
+        }
         if (sub === null)
             return;
         if (sub.dynamic) {
@@ -992,16 +1259,19 @@ export class Analyzer {
         const key = root ?? '?';
         if (!GIT_BUILTINS.has(sub.text)) {
             const alias = root === null ? undefined : this.git.config(root).get(`alias.${sub.text.toLowerCase()}`)?.at(-1);
-            if (alias === undefined)
+            if (alias === undefined) {
+                this.opaque(`git ${sub.raw} is not a git command the guard knows, so it cannot tell what it does`);
                 return;
+            }
             const before = args.slice(0, inv.subIndex).map((a) => a.raw).join(' ');
             const after = inv.args.map((a) => a.raw).join(' ');
             const text = alias.startsWith('!') ? `${alias.slice(1)} ${after}` : `git ${before} ${alias} ${after}`;
             this.analyzeText(text, this.nested(sc, `git alias ${sub.text}`), stdin);
             return;
         }
+        this.gitRuns(sub.text, inv, root, sc);
         const { options, positional, afterDashDash } = splitArgs(inv.args, ['-b', '-B', '-c', '-C', '--orphan']);
-        const opt = (o) => options.some((w) => w.text === o);
+        const opt = (o) => options.some((w) => w.text === o || (o.length > 2 && w.text.length > 3 && o.startsWith(w.text)));
         if (sub.text === 'switch') {
             if (positional.length > 0 || options.length > 0)
                 this.changed.add(key);
@@ -1023,7 +1293,7 @@ export class Analyzer {
                 this.changed.add(key);
         }
         else if (sub.text === 'branch') {
-            if (options.some((w) => /^-(m|M|-move)/.test(w.text)))
+            if (options.some((w) => /^-(m|M|-mo)/.test(w.text)))
                 this.changed.add(key);
         }
         else if (sub.text === 'symbolic-ref') {
@@ -1183,10 +1453,25 @@ export class Analyzer {
     pm(name, args, stdin, sc) {
         if (pmOf(name) === 'pnpm')
             return this.pnpm(args, stdin, sc);
+        if (pmOf(name) === 'pnpx')
+            return this.pnpm([lit('dlx'), ...args], stdin, sc);
         const inv = parsePm(name, args);
         const sub = inv.sub;
         const nested = this.nested(sc, name);
-        if (['npx', 'pnpx', 'bunx'].includes(inv.pm)) {
+        if (inv.unknown !== null) {
+            this.opaque(`${name} ${q(inv.unknown.raw)}: the guard cannot tell whether this option takes the next word, so it cannot tell which command ${name} runs`);
+        }
+        for (const o of inv.opts) {
+            if (o.key === '--call')
+                this.shellText(o.value, sc, `${name} --call`);
+            if (inv.pm !== 'bun' || !['-e', '--eval', '-p', '--print'].includes(o.key))
+                continue;
+            if (o.value === null || o.value.dynamic)
+                this.opaque('bun runs code that is only known at run time');
+            else
+                this.textCheck(o.value.text, true, 'bun inline code');
+        }
+        if (['npx', 'bunx'].includes(inv.pm)) {
             if (inv.positional.length > 0)
                 this.run(inv.positional, [], [], stdin, nested);
             return;
@@ -1198,31 +1483,27 @@ export class Analyzer {
             return;
         }
         if (name === 'corepack') {
-            if (PM_NAMES.has(sub.text))
-                this.run(args.slice(inv.subIndex), [], [], stdin, nested);
+            // corepack yarn@4 runs that version of yarn.
+            const word = sub.text.replace(/@.*$/, '');
+            if (PM_NAMES.has(word))
+                this.run([lit(word), ...args.slice(inv.subIndex + 1)], [], [], stdin, nested);
             return;
         }
-        const after = args.slice(inv.subIndex + 1);
-        const firstPositional = (list) => list.findIndex((w) => !w.text.startsWith('-') || w.dynamic);
-        const command = (list) => {
-            const dd = list.findIndex((w) => w.text === '--');
-            if (dd >= 0)
-                return list.slice(dd + 1);
-            const k = firstPositional(list);
-            return k < 0 ? [] : list.slice(k);
-        };
         const pkgs = () => selectPackages(inv, sc.cwd);
-        const s = sub.text;
+        const s = inv.command ?? '';
         const pm = inv.pm;
         if (['exec', 'x', 'dlx'].includes(s) || (pm === 'yarn' && s === 'node')) {
-            const argv = s === 'node' ? [lit('node'), ...after] : command(after);
+            const argv = s === 'node' ? [lit('node'), ...inv.inner] : inv.inner;
             if (argv.length > 0)
                 this.run(argv, [], [], stdin, nested);
             return;
         }
-        if (['run', 'run-script', 'rum', 'urn'].includes(s)) {
-            const k = firstPositional(after);
-            const scriptWord = after[k];
+        if (pm === 'yarn' && (s === 'workspace' || s === 'workspaces')) {
+            this.yarnWorkspaces(s, inv, stdin, nested);
+            return;
+        }
+        if (['run', 'run-script'].includes(s)) {
+            const scriptWord = inv.inner[0];
             if (scriptWord === undefined)
                 return;
             if (scriptWord.dynamic) {
@@ -1234,10 +1515,13 @@ export class Analyzer {
                 this.scriptFile(scriptWord, sc, name);
             return;
         }
-        const lifecycle = { test: 'test', t: 'test', tst: 'test', start: 'start', stop: 'stop', restart: 'restart' };
+        const lifecycle = {
+            test: ['test'], start: ['start'], stop: ['stop'], restart: ['stop', 'restart', 'start'], 'install-test': ['test'], 'install-ci-test': ['test'],
+        };
         const life = lifecycle[s];
         if (life !== undefined && pm !== 'bun') {
-            this.runScripts(pkgs(), life, sc);
+            for (const n of life)
+                this.runScripts(pkgs(), n, sc);
             return;
         }
         if (BUILTINS[pm]?.has(s) === true)
@@ -1251,6 +1535,28 @@ export class Analyzer {
             return;
         }
         this.run(args.slice(inv.subIndex), [], [], stdin, nested);
+    }
+    /** yarn workspace NAME COMMAND, and yarn workspaces foreach|run COMMAND: a yarn command in those packages. */
+    yarnWorkspaces(s, inv, stdin, sc) {
+        const first = inv.inner[0];
+        let command = inv.inner.slice(1);
+        if (first === undefined)
+            return;
+        let pkgs = sc.cwd === null ? [] : workspacePackages(sc.cwd);
+        if (s === 'workspace')
+            pkgs = pkgs.filter((p) => !first.dynamic && p.name === first.text);
+        else if (first.text === 'foreach') {
+            const r = readArgs(command, FOREACH, 'pflag', true);
+            this.unknownArg('yarn workspaces foreach', r.unknown);
+            command = r.positional;
+        }
+        else if (first.text !== 'run')
+            return;
+        if (command.length === 0)
+            return;
+        const dirs = pkgs.length > 0 ? pkgs.map((p) => p.dir) : [null];
+        for (const dir of dirs)
+            this.run([lit('yarn'), ...command], [], [], stdin, { ...sc, cwd: dir, textCwd: dir });
     }
     make(args, sc) {
         let dir = sc.cwd;
@@ -1296,6 +1602,10 @@ export class Analyzer {
             text = p === null ? null : readText(p);
             if (text !== null)
                 break;
+            if (p !== null && file === null && existsSync(p)) {
+                this.opaque(`the guard cannot read ${q(c)} to see what make runs`);
+                return;
+            }
         }
         if (text === null) {
             if (file !== null)

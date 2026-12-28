@@ -10,7 +10,8 @@ export function resolveWord(w, env) {
     let glob = false;
     for (const p of w.parts) {
         if (p.k === 'lit') {
-            text += p.text;
+            // bash also expands a ~ after the = of an argument that reads as an assignment (export D=~/x).
+            text += p === w.parts[0] && !p.quoted ? p.text.replace(/^([A-Za-z_]\w*=)~(?=\/|$)/, (_, name) => name + env.home) : p.text;
             if (!p.quoted && GLOB.test(p.text))
                 glob = true;
         }
@@ -73,6 +74,96 @@ export function shortGroup(text, values, optional = []) {
         flags.push(o);
     }
     return { flags, opt: null, attached: null, takesNext: false };
+}
+/** The option a long option word stands for, or null when it is unknown or ambiguous. */
+export function longOption(key, spec, style) {
+    const known = [...spec.values, ...spec.flags, ...(spec.optional ?? [])].filter((o) => o.startsWith('--'));
+    if (known.includes(key))
+        return key;
+    if (style === 'pflag')
+        return null;
+    const hits = known.filter((o) => o.startsWith(key));
+    if (hits.length === 1)
+        return hits[0] ?? null;
+    if (style !== 'git' || hits.length > 1 || !key.startsWith('--no-'))
+        return null;
+    const positive = longOption(`--${key.slice(5)}`, spec, style);
+    return positive === null ? null : `--no-${positive.slice(2)}`;
+}
+/** A word cut out of another one: its text may be known when the whole word is not. */
+export function part(w, text) {
+    return { ...w, text, dynamic: text.includes(DYN) };
+}
+/**
+ * Reads a program's arguments the way the program does. With `stop`, options end at the
+ * first operand, as in programs that run the rest of the line as a command.
+ */
+export function readArgs(args, spec, style, stop = false) {
+    const out = { opts: [], positional: [], at: [], unknown: null };
+    const operand = (w, i) => {
+        out.positional.push(w);
+        out.at.push(i);
+    };
+    const optional = spec.optional ?? [];
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === undefined)
+            break;
+        const t = a.text;
+        const rest = (from) => args.slice(from).forEach((w, k) => operand(w, from + k));
+        if (t === '--') {
+            rest(i + 1);
+            break;
+        }
+        if (!t.startsWith('-') || t === '-') {
+            if (stop) {
+                rest(i);
+                break;
+            }
+            operand(a, i);
+            continue;
+        }
+        if (t.startsWith('--')) {
+            const eq = t.indexOf('=');
+            const typed = eq > 0 ? t.slice(0, eq) : t;
+            const key = typed.includes(DYN) ? null : longOption(typed, spec, style);
+            const attached = eq > 0 ? part(a, t.slice(eq + 1)) : null;
+            if (key === null)
+                out.unknown ??= a;
+            if (key !== null && attached === null && spec.values.includes(key)) {
+                out.opts.push({ key, value: args[i + 1] ?? null, word: a });
+                i++;
+            }
+            else
+                out.opts.push({ key: key ?? typed, value: attached, word: a });
+            continue;
+        }
+        for (let j = 1; j < t.length; j++) {
+            const key = `-${t[j] ?? ''}`;
+            const after = t.slice(j + 1);
+            const value = after === '' ? null : part(a, style === 'pflag' ? after.replace(/^=/, '') : after);
+            if (key.includes(DYN)) {
+                out.unknown ??= a;
+                break;
+            }
+            if (spec.values.includes(key)) {
+                out.opts.push({ key, value: value ?? args[i + 1] ?? null, word: a });
+                if (value === null)
+                    i++;
+                break;
+            }
+            if (optional.includes(key) || (style === 'pflag' && after.startsWith('='))) {
+                if (!optional.includes(key) && !spec.flags.includes(key))
+                    out.unknown ??= a;
+                out.opts.push({ key, value, word: a });
+                break;
+            }
+            if (!spec.flags.includes(key))
+                out.unknown ??= a;
+            out.opts.push({ key, value: null, word: a });
+        }
+    }
+    return out;
 }
 /** The folder part of a path pattern before its first wildcard. */
 export function literalPrefix(path) {

@@ -24,7 +24,7 @@ export function verdict(c: LoadedCase, r: Result): string | null {
   const where = `${c.id} [${c.kind} ${c.rule}] ${describeCall(c)}\n  got ${r.decision}: ${r.reason.slice(0, 300)}`;
   if (r.decision === 'invalid') return `guard answered with an invalid result\n${where}`;
   if (!decisionOk(c, r)) return `expected ${c.expected === 'block' ? 'a block' : c.expected}\n${where}`;
-  if (c.expected !== 'pass' && c.expected !== 'block' && !r.reason.includes(`[guard ${c.rule} `)) {
+  if (c.expected !== 'pass' && !r.reason.includes(`[guard ${c.rule} `)) {
     return `reason must name ${c.rule}\n${where}`;
   }
   return null;

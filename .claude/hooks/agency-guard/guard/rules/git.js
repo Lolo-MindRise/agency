@@ -1,8 +1,8 @@
 // git: pushes and commits that reach main (R1), aliases and -c (R2), worktree bases (R8),
 // and commands that drop untracked files or stage everything (N3).
 import { basename } from 'node:path';
-import { hasOption, parseGit, splitArgs } from "../shell/gitargs.js";
-import { DYN, pathOf } from "../shell/words.js";
+import { hasOption, parseGit, PUSH_SPEC, splitArgs } from "../shell/gitargs.js";
+import { DYN, pathOf, readArgs } from "../shell/words.js";
 import { isUnder } from "../state.js";
 import { add, branchAt, isProtectedBranch, where } from "./context.js";
 import { githubReposIn } from "./github.js";
@@ -33,6 +33,16 @@ export function checkGit(cmd, a, ctx) {
         case 'push':
             push(cmd, inv, ctx);
             return;
+        case 'send-pack':
+        case 'http-push':
+            add(ctx, 'G-R1-push-unresolved', 'ask', `git ${s} pushes without git push, which the guard does not check${at}.`);
+            return;
+        case 'clone': {
+            const { options } = splitArgs(inv.args, CLONE_VALUES);
+            if (hasOption(options, 'c', ['--config']))
+                add(ctx, 'G-R2-git-c', 'ask', `git clone --config changes git settings in the new repository${at}.`);
+            return;
+        }
         case 'commit':
         case 'merge':
         case 'cherry-pick':
@@ -52,6 +62,7 @@ export function checkGit(cmd, a, ctx) {
             clean(inv, ctx, at);
             return;
         case 'add':
+        case 'stage':
             addAll(inv, ctx, at);
             return;
         case 'stash': {
@@ -73,6 +84,25 @@ export function checkGit(cmd, a, ctx) {
 }
 /** git subcommands that reach a remote; the first positionals they take as a URL. */
 const NETWORK_SUBS = { clone: 1, fetch: 1, pull: 1, push: 1, 'ls-remote': 1, remote: 3, submodule: 2 };
+const CLONE_VALUES = [
+    '-b', '--branch', '-o', '--origin', '-c', '--config', '-u', '--upload-pack', '-j', '--jobs', '--depth', '--reference',
+    '--reference-if-able', '--separate-git-dir', '--template', '--filter', '--server-option', '--shallow-since',
+    '--shallow-exclude', '--revision', '--ref-format', '--bundle-uri',
+];
+const FETCH_VALUES = [
+    '-o', '--server-option', '-j', '--jobs', '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '--upload-pack',
+    '--refmap', '--negotiation-tip', '--filter', '--submodule-prefix',
+];
+/** The options of each of them that take the next word. The same letter can be a flag in another one. */
+const NETWORK_VALUES = {
+    clone: CLONE_VALUES,
+    fetch: FETCH_VALUES,
+    pull: [...FETCH_VALUES, '-s', '--strategy', '-X', '--strategy-option', '--cleanup'],
+    push: PUSH_SPEC.values,
+    'ls-remote': ['--upload-pack', '--exec', '-o', '--server-option', '--sort'],
+    remote: ['-t', '--track', '-m', '--master'],
+    submodule: ['-b', '--branch', '--name', '--reference', '--depth', '--ref-format'],
+};
 /**
  * git clone, fetch, pull, ls-remote, push, remote add/set-url and submodule add with the
  * URL of another GitHub repository: git uses the same broad gh token as gh.
@@ -82,7 +112,7 @@ function gitScope(inv, s, ctx, at) {
     if (reach === undefined)
         return;
     const own = ctx.config.githubRepo.toLowerCase();
-    const { positional } = splitArgs(inv.args, ['-b', '--branch', '-o', '--origin', '-c', '--config', '--depth', '--reference', '--separate-git-dir', '--template', '-u', '--upload-pack', '--receive-pack', '--exec', '--name', '-j', '--jobs', '--filter', '--server-option', '--shallow-since', '--shallow-exclude', '--recurse-submodules', '--push-option', '-t', '--track', '-m', '--master']);
+    const { positional } = splitArgs(inv.args, NETWORK_VALUES[s]);
     const action = positional[0]?.text;
     if (s === 'remote' && action !== 'add' && action !== 'set-url')
         return;
@@ -106,62 +136,21 @@ function push(cmd, inv, ctx) {
     const at = where(cmd);
     const deny = (rule, msg) => add(ctx, rule, 'deny', msg + at + '.');
     const ask = (rule, msg) => add(ctx, rule, 'ask', msg + at + '.');
-    let all = false;
-    let mirror = false;
-    let tags = false;
-    let del = false;
-    let prune = false;
-    let force = false;
-    const positional = [];
-    const args = inv.args;
-    for (let i = 0; i < args.length; i++) {
-        const a = args[i];
-        if (a === undefined)
-            break;
-        const t = a.text;
-        if (t === '--') {
-            positional.push(...args.slice(i + 1));
-            break;
+    const { opts, positional, unknown } = readArgs(inv.args, PUSH_SPEC, 'git');
+    const given = (...keys) => opts.some((o) => keys.includes(o.key));
+    const all = given('--all', '--branches');
+    const mirror = given('--mirror');
+    const tags = given('--tags', '--follow-tags');
+    const del = given('--delete', '-d');
+    const prune = given('--prune');
+    const force = given('--force', '-f', '--force-with-lease', '--force-if-includes');
+    for (const o of opts) {
+        if (['--repo', '--receive-pack', '--exec'].includes(o.key)) {
+            ask('G-R1-push-unresolved', `git push ${o.word.raw} changes where or how the push goes, which the guard cannot check`);
         }
-        if (a.dynamic && t.startsWith(DYN)) {
-            positional.push(a);
-            continue;
-        }
-        if (t.startsWith('--')) {
-            const name = t.includes('=') ? t.slice(0, t.indexOf('=')) : t;
-            if (name === '--all' || name === '--branches')
-                all = true;
-            else if (name === '--mirror')
-                mirror = true;
-            else if (name === '--tags' || name === '--follow-tags')
-                tags = true;
-            else if (name === '--delete')
-                del = true;
-            else if (name === '--prune')
-                prune = true;
-            else if (name === '--force' || name === '--force-with-lease' || name === '--force-if-includes')
-                force = true;
-            else if (['--repo', '--receive-pack', '--exec'].includes(name)) {
-                ask('G-R1-push-unresolved', `git push ${t} changes where or how the push goes, which the guard cannot check`);
-                if (!t.includes('='))
-                    i++;
-            }
-            else if (['--push-option', '--signed', '--recurse-submodules'].includes(name) && !t.includes('=') && name === '--push-option')
-                i++;
-            continue;
-        }
-        if (t.startsWith('-') && t.length > 1) {
-            for (const c of t.slice(1)) {
-                if (c === 'f')
-                    force = true;
-                else if (c === 'd')
-                    del = true;
-                else if (c === 'o')
-                    i++;
-            }
-            continue;
-        }
-        positional.push(a);
+    }
+    if (unknown !== null) {
+        ask('G-R1-push-unresolved', `git push ${unknown.raw}: the guard does not know this option, so it cannot tell where the push goes`);
     }
     const cur = branchAt(cmd, inv.cwd, ctx);
     const root = cur.root;
@@ -228,6 +217,14 @@ function push(cmd, inv, ctx) {
             ask('G-R1-force-push', `the refspec ${spec.raw} force-pushes`);
             t = t.slice(1);
         }
+        if (t === ':') {
+            const hit = [...refs.heads].filter((b) => isProtectedBranch(ctx, b));
+            if (hit.length > 0 || refs.heads.size === 0)
+                deny('G-R1-push-main', `the refspec ${spec.raw} pushes every branch the remote also has, ${hit.join(', ') || 'main'} included; only Manuel updates main`);
+            else
+                ask('G-R1-push-unresolved', `the refspec ${spec.raw} pushes every branch the remote also has`);
+            continue;
+        }
         const colon = t.indexOf(':');
         const src = colon < 0 ? t : t.slice(0, colon);
         const dst = colon < 0 ? null : t.slice(colon + 1);
@@ -242,7 +239,9 @@ function push(cmd, inv, ctx) {
         const isDelete = del || (colon >= 0 && src === '');
         classify(dst !== null && dst !== '' ? dst : src, src, dst !== null && dst !== '', isDelete, spec.raw);
     }
-    function classify(name, src, explicitDst, isDelete, raw) {
+    function classify(given, src, explicitDst, isDelete, raw) {
+        // git finds heads/main and tags/v1 under refs/.
+        const name = /^(heads|tags)\//.test(given) ? `refs/${given}` : given;
         if (name.includes('*')) {
             if (name.startsWith('refs/tags/'))
                 deny('G-R1-tags', `the refspec ${raw} pushes every tag`);
@@ -263,7 +262,8 @@ function push(cmd, inv, ctx) {
         else if (name.startsWith('refs/'))
             kind = 'other';
         else if (name === 'HEAD' || name === '@') {
-            if (!cur.known || cur.branch === null) {
+            // As a destination it is the remote's HEAD, not the branch checked out here.
+            if (explicitDst || !cur.known || cur.branch === null) {
                 ask('G-R1-push-unresolved', `the guard cannot tell which branch ${raw} pushes`);
                 return;
             }
@@ -358,7 +358,7 @@ function worktree(cmd, inv, ctx) {
     const current = cur.known ? cur.branch : null;
     const deny = (msg) => add(ctx, 'G-R8-worktree-base', 'deny', `${msg}; worktrees must branch from the current branch (${current ?? 'unknown'}) or HEAD${at}.`);
     if (base === undefined) {
-        const newBranch = options.some((o) => ['-b', '-B', '--detach', '-d'].includes(o.text));
+        const newBranch = hasOption(options, 'bBd', ['--detach']);
         if (newBranch || path === undefined || path.dynamic || cur.root === null)
             return;
         const name = basename(path.text);

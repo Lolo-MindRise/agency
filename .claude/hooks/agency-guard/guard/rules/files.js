@@ -120,6 +120,7 @@ function untracked(t, cmd, ctx, at) {
         isDirectory = statSync(t.path).isDirectory();
     }
     catch {
+        ask(`${t.how}: the guard cannot look at ${relative(proj, t.path)}, so it cannot check for untracked files`);
         return;
     }
     if (isDirectory && !bulk)

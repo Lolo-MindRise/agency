@@ -1,11 +1,23 @@
 # ADR 0002: Agent autonomy on their own branches
 
-- Status: Accepted (2026-12-24). In effect once both PR 2b-2 and the repo-scoped GitHub credential (plan 0003 §6) are in place, while the conditions below hold.
+- Status: Accepted (2026-12-24), amended 2026-12-28. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
 - Date: 2026-12-21
 - Decider: Manuel Cardoso
 - Plan: `docs/plans/0002-phase-2.md` (revision 3)
 - Replaces, once in effect: the CLAUDE.md rule "Ask before committing or pushing until the
   guard (phase 2) is in place". ADR-0001 is unchanged.
+
+**Amended on 2026-12-28 (Manuel), after an independent review of PR #3:**
+
+1. **When it takes effect.** It used to wait for PR 2b-2 and the repo-scoped token. That
+   token can still merge a green PR into `main` through the API, because `main` requires no
+   approval. So it now also waits for the GitHub App with a required review, which moves
+   before PR 2b-2.
+2. **Edits to `core/hooks/**`, `tests/guard/**` and `.github/workflows/**` do not ask.** The
+   list below said they did, but the guard never had those asks, and they are not needed.
+   Such an edit changes nothing until Manuel acts: the guard that runs is the installed
+   copy, which only his `guard-sync` updates, and the workflows and tests that protect
+   `main` are the ones he merges. The review of those files happens in the PR.
 
 ## Context
 
@@ -30,7 +42,8 @@ merge from Manuel's. The guard is the control on merges until ADR-0003.
 
 Only while all of these hold:
 
-- PR 2a is merged into `main` by Manuel.
+- PR 2a and PR 2b-2 are merged into `main` by Manuel.
+- Agents push and open PRs as the GitHub App, and `main` requires one approving review (plan 0003 §6 (2), ADR-0003).
 - The guard is enabled in `.claude/settings.json`, and the installed copy matches `core/hooks`.
 - `/status` shows the sandbox running. `sandbox.failIfUnavailable` makes Claude Code refuse to start otherwise.
 - No guard tripwire is set (PR 2b).
@@ -57,9 +70,12 @@ If any of them fails, the earlier rule applies again: ask before every commit an
 - Force pushes and deleting remote branches.
 - Deleting or overwriting untracked or ignored files in the repo or its worktrees. The exceptions are files the agent created in this session, and regenerable paths.
 - `git add -A`, `git add .` and `git add --all`. Agents stage named paths.
-- Edits to `core/hooks/**`, `tests/guard/**` and `.github/workflows/**`.
 - Shell commands that touch a `.claude/` path inside a worktree. The Write, Edit, MultiEdit and NotebookEdit tools are denied there, and on Claude Code's other protected paths: see Known limits.
 - Any command the guard cannot analyse.
+
+Edits to `core/hooks/**`, `tests/guard/**` and `.github/workflows/**` do not ask: they take
+effect only after Manuel's `guard-sync` and merge, so their review happens in the PR
+(amended 2026-12-28).
 
 ### Always Manuel (denied to agents; Manuel does it himself)
 
@@ -122,7 +138,7 @@ The full list is in plan 0002, sections 7 and 10. The largest:
   obfuscation (building the path or URL at run time, encoding it, reading it from a
   file) gets through, and a launched program can read the token. ADR-0003 (a bot account
   with a fine-grained token limited to agency) closes this, and the roadmap puts it
-  before the first pilot on a real repository.
+  before PR 2b-2 (amended 2026-12-28).
 - **The sandbox is the boundary for code execution on the filesystem, not for GitHub.**
   The guard lets test runners and package scripts in the repo run without asking, because
   their code runs sandboxed: `node --test` on repo paths, vitest, `pnpm -r` into the
@@ -131,7 +147,7 @@ The full list is in plan 0002, sections 7 and 10. The largest:
   the guard seeing it. This already applied to vitest and the sandbox app tests; letting
   `node --test` through widens it. Edits to `"scripts"` in any `package.json` ask
   (`G-R2-script-edit`), but test files themselves are ordinary code. ADR-0003 (a bot
-  account whose token reaches only agency) closes this and stays before the first pilot.
+  account whose token reaches only agency) closes this, before PR 2b-2 (amended 2026-12-28).
 - **A `.env` file created during a session may be readable at the OS level.** The sandbox's `**/.env` read-deny hides `.env` files that exist when the session starts: in the step 8 smoke test (2026-12-21) a recursive `grep` under `sandbox/` got "Permission denied" on `sandbox/.env`, and the `Read(**/.env)` rule also blocked `cat` and the Read tool with no prompt. A `.env` created later is untested and probably not covered, since the sandbox likely resolves its globs when the session starts.
 - **A guard ask on an edit tool loses its reason on Claude Code's protected paths.** Claude Code shows its own prompt for writes to `.claude/`, `.git/`, `.vscode/`, shell rc files and the other paths its permission-modes page lists. In the step 8 smoke test (2026-12-21, auto mode) that prompt took the place of the guard's ask: no `[settings]` label, no guard reason, and an option to allow every `.claude/` edit for the session. So the guard denies edit-tool writes to those paths (`G-R3-protected-edit`), and Manuel makes such changes himself. Shell commands keep the guard's ask, which reaches Manuel with its reason.
 

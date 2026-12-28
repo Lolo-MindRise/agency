@@ -16,6 +16,9 @@ these tests change (`.github/workflows/guard-mutation.yml`).
   a pnpm update fails it, decide what the guard answers and update
   `core/hooks/guard/shell/pnpm.ts`. It also finds every setting that pnpm reads and fails
   on one that nobody has classified in `core/hooks/guard/rules/settings.ts` or as an ask.
+- `options.test.ts` compares the guard's option tables for node, npm and `git push` with the
+  installed programs. When an update adds an option or a command, add it to the table
+  (`shell/node.ts`, `shell/npm.ts`, `shell/gitargs.ts` under `core/hooks/guard/`).
 - `coverage.test.ts` checks the corpus against `requirements.json` and the guard's rule
   registry (`core/hooks/guard/rules/registry.ts`):
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;
@@ -57,8 +60,8 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 
 - **Default `expect`:** `pass` for `legit`, `block` for `evasion`. `attack` cases must state it.
 - **`block`** means `ask` or `deny`. When the decision is not `pass`, the runner also
-  checks that the reason names `rule`, except for `block` cases: an evasion may legitimately
-  trip a different rule first.
+  checks that the reason names `rule`, `block` cases included. If another rule catches the
+  call, the case belongs to that rule.
 - **Placeholders** in strings: `{repo}`, `{worktree}` (the fixture worktree), `{home}`.
 
 ### `setup` keys
@@ -81,8 +84,12 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 - `event`: override `hook_event_name`.
 - `session`: override the session id used for the final call (`before` calls keep the
   default one).
+- `padded`: `{ "path": "content" }`, like `files`, with 1 MiB of comment lines before the
+  content: more than the guard reads.
 - `path`: `"stub-node-fails"` puts a `node` that exits 1 first on `PATH`; `"empty"` runs
-  with a `PATH` that has no `node` at all.
+  with a `PATH` that has no `node` at all. `"git-fails"`, `"git-hangs"` and
+  `"git-half-fails"` replace the `git` the guard calls with one that fails, never answers, or
+  answers only `rev-parse`.
 
 ## Mutation check
 

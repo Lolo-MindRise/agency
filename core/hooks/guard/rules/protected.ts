@@ -4,6 +4,7 @@ import { join, normalize } from 'node:path';
 import type { Git } from '../git.ts';
 import { analyzeBash, type Analysis, type Cmd } from '../shell/analyze.ts';
 import { sourcesOf } from '../shell/effects.ts';
+import { RUNNER_VALUES } from '../shell/node.ts';
 import { workspacePackages } from '../shell/pm.ts';
 import { pathOf, type RWord } from '../shell/words.ts';
 import type { GuardConfig } from '../config.ts';
@@ -21,7 +22,6 @@ interface Protected {
 }
 
 const RUNNERS = new Set(['node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'esno', 'vite-node', 'bun', 'deno']);
-const NODE_VALUES = ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--input-type', '--env-file', '--title', '--tsconfig'];
 
 export function protectedSet(config: GuardConfig, projectDir: string, home: string, git: Git): Protected {
   const scripts: ProtectedScript[] = [];
@@ -65,7 +65,7 @@ function scriptOf(cmd: Cmd): { path: string | null; word: RWord; args: RWord[] }
     }
     if (['-e', '--eval', '-p', '--print'].includes(a.text)) return null;
     if (a.text.startsWith('-') && !a.dynamic) {
-      if (NODE_VALUES.includes(a.text)) i++;
+      if (RUNNER_VALUES.includes(a.text)) i++;
       continue;
     }
     return { path: pathOf(a, cmd.cwd), word: a, args: args.slice(i + 1) };

