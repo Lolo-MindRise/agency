@@ -30,6 +30,7 @@ const ROOT_PACKAGE = {
   private: true,
   scripts: {
     lint: 'eslint .',
+    typecheck: 'tsc --noEmit',
     ship: 'git push origin main',
     sync: 'node scripts/guard-sync.ts',
     safe: 'node scripts/migrate.ts',
@@ -41,7 +42,7 @@ const ROOT_PACKAGE = {
 const SANDBOX_PACKAGE = {
   name: 'sandbox',
   private: true,
-  scripts: { test: 'vitest run', 'db:rehearse': 'node scripts/rehearse.ts' },
+  scripts: { test: 'vitest run', build: 'next build', 'db:rehearse': 'node scripts/rehearse.ts' },
   dependencies: { pg: '8.23.1' },
 };
 

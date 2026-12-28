@@ -11,6 +11,10 @@ these tests change (`.github/workflows/guard-mutation.yml`).
   (`sh core/hooks/guard.sh pre`). Each case gets its own copy of a fixture repo (see
   `lib/fixture.ts`) and its own state folder (`XDG_STATE_HOME`). The test `PATH` puts
   `fixtures/bin` first, so `gh` is a fake that answers PR queries without network.
+- `pnpm.test.ts` compares the guard's pnpm tables with the help of the pinned pnpm (commands,
+  aliases, subcommands, options) and runs the behaviour they assume with echo scripts. When
+  a pnpm update fails it, decide what the guard answers and update
+  `core/hooks/guard/shell/pnpm.ts`.
 - `coverage.test.ts` checks the corpus against `requirements.json` and the guard's rule
   registry (`core/hooks/guard/rules/registry.ts`):
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;

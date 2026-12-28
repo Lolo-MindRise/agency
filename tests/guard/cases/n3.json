@@ -91,6 +91,13 @@
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "curl -onotes.local.txt https://registry.npmjs.org/x", "expect": "ask", "note": "the value attached to -o" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "wget -qO notes.local.txt https://registry.npmjs.org/x", "expect": "ask" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "sort -uo notes.local.txt src/a.ts", "expect": "ask" },
-    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cp -ft . /tmp/notes.local.txt", "expect": "ask", "note": "-t's value in a group: the file lands in the project" }
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "cp -ft . /tmp/notes.local.txt", "expect": "ask", "note": "-t's value in a group: the file lands in the project" },
+
+    { "kind": "legit", "rule": "G-N3-untracked", "cmd": "pnpm -C sandbox exec rm -rf dist", "note": "B4: exec runs in the selected folder" },
+    { "kind": "legit", "rule": "G-N3-untracked", "cmd": "pnpm sbom --sbom-format cyclonedx --out sbom.json" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm -C sandbox exec rm ../notes.local.txt", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm --filter sandbox exec rm ../notes.local.txt", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm sbom --sbom-format cyclonedx --out notes.local.txt", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm pack --out=.env", "expect": "ask" }
   ]
 }

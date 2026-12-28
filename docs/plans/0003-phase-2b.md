@@ -102,6 +102,26 @@ HOME) and both mutation modes.
 - **Catches:** every pass listed in section 1.
 - **Limits:** npm and yarn get no help-comparison test (not used here).
 - **Cost per call:** none.
+- **As built (2026-12-28), checked against pnpm 12.30.1 with echo scripts in a throwaway
+  workspace:**
+  - **D9:** an unknown word runs the script of that name, or every script matching
+    `/pattern/`. With no such script pnpm falls back to `exec` and runs any program of that
+    name. The guard follows the script; anything else asks (`G-R2-opaque`), and the program
+    is still checked, so a deny inside it holds. `pnpm exec <tool>` keeps passing.
+  - **Registry (Manuel, 2026-12-28):** commands that write to a registry or use its
+    credentials are denied (`G-N1-registry-write`), for npm, yarn and bun as well.
+  - **Other names and prefixes:** `pn` and `pnx` are the same binary; `recursive`, `multi`
+    and `m` are `-r`; `pnpm pm` forces pnpm's own command. All skipped the rules before.
+  - **Scripts that replace a command:** `clean`, `purge`, `tasks`, `deploy`, `rebuild`,
+    `rb` and `setup`. `restart` runs `stop`, `restart` and `start`.
+  - **Options after a script name go to the script,** so `pnpm ship -C sandbox` runs the
+    root's `ship`. Attached short options (`-Csandbox`) are read. An unknown option before
+    the command word asks.
+  - **`exec` runs in the selected folder** (`-C`, `--filter`, `-r`), so its paths resolve there.
+  - **Also denied (N1):** `audit --fix`, `--ignore` and `--ignore-unfixable`,
+    `--trust-lockfile`, `--npmrc-auth-file`, `--pnpr-server` and the proxy options.
+  - The tables live in `core/hooks/guard/shell/pnpm.ts`; `tests/guard/pnpm.test.ts` compares
+    them with the help pages and runs the behaviour above.
 
 ### B2. `node --test` on a file created in the same command
 

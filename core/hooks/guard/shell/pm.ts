@@ -1,20 +1,23 @@
 // Package managers: their command lines and the workspace packages a command reaches.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { parsePnpm, type Selection } from './pnpm.ts';
 import type { RWord } from './words.ts';
 
-export type PmName = 'pnpm' | 'npm' | 'yarn' | 'bun' | 'npx' | 'pnpx' | 'bunx' | 'corepack';
+/** Other names of the same program: pnpm installs pn and pnx next to pnpm and pnpx. */
+const ALIASES: Readonly<Record<string, string>> = { yarnpkg: 'yarn', pn: 'pnpm', pnx: 'pnpx' };
 
-export const PM_NAMES: ReadonlySet<string> = new Set(['pnpm', 'npm', 'yarn', 'yarnpkg', 'bun', 'npx', 'pnpx', 'bunx', 'corepack']);
+export const PM_NAMES: ReadonlySet<string> = new Set([
+  'pnpm', 'npm', 'yarn', 'bun', 'npx', 'pnpx', 'bunx', 'corepack', ...Object.keys(ALIASES),
+]);
 
+/** The package manager a command name runs (pn → pnpm). */
+export function pmOf(name: string): string {
+  return Object.hasOwn(ALIASES, name) ? (ALIASES[name] ?? name) : name;
+}
+
+/** npm, yarn, bun and the runners; pnpm has its own parser (pnpm.ts). */
 const VALUE_OPTIONS: Record<string, readonly string[]> = {
-  pnpm: [
-    '--filter', '-F', '--filter-prod', '--dir', '-C', '--reporter', '--loglevel', '--workspace-concurrency',
-    '--resume-from', '--changed-files-ignore-pattern', '--test-pattern', '--store-dir', '--virtual-store-dir',
-    '--modules-dir', '--registry', '--use-node-version', '--node-version', '--global-dir', '--cache-dir',
-    '--state-dir', '--network-concurrency', '--child-concurrency', '--tag', '--lockfile-dir', '--package',
-    '--location',
-  ],
   npm: [
     '--prefix', '-w', '--workspace', '--registry', '--userconfig', '--globalconfig', '--cache', '--loglevel',
     '--tag', '--otp', '--access', '--before', '--omit', '--include', '--install-strategy', '--script-shell',
@@ -40,14 +43,17 @@ export interface PmInv {
   dir: RWord | null;
   recursive: boolean;
   workspaceRoot: boolean;
+  /** --include-workspace-root: a recursive run also covers the root. */
+  includeRoot: boolean;
 }
 
 export function parsePm(name: string, args: readonly RWord[]): PmInv {
-  const pm = name === 'yarnpkg' ? 'yarn' : name;
+  const pm = pmOf(name);
+  if (pm === 'pnpm') return parsePnpm(args);
   const values = VALUE_OPTIONS[pm] ?? [];
   const inv: PmInv = {
     pm, options: [], positional: [], sub: null, subIndex: args.length, filters: [], dir: null,
-    recursive: false, workspaceRoot: false,
+    recursive: false, workspaceRoot: false, includeRoot: false,
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -74,7 +80,6 @@ export function parsePm(name: string, args: readonly RWord[]): PmInv {
       if ((flag === '--dir' || flag === '-C' || flag === '--prefix' || flag === '--cwd') && value !== null) inv.dir = value;
       if (pm === 'npm' && (flag === '-w' || flag === '--workspace') && value !== null) inv.filters.push(value);
       if (flag === '-r' || flag === '--recursive' || flag === '--workspaces' || flag === '-ws') inv.recursive = true;
-      if (pm === 'pnpm' && (flag === '-w' || flag === '--workspace-root')) inv.workspaceRoot = true;
       continue;
     }
     if (inv.sub === null) {
@@ -224,19 +229,19 @@ export function workspacePackages(start: string, withRoot = true): Pkg[] {
 }
 
 /** The packages a command runs in: its filters, -C/--dir, -r, or the nearest package. */
-export function selectPackages(inv: PmInv, cwd: string | null): Pkg[] | null {
+export function selectPackages(inv: Selection, cwd: string | null): Pkg[] | null {
   if (cwd === null && (inv.dir === null || !isAbsolute(inv.dir.text))) return null;
   if (inv.dir?.dynamic === true) return null;
   const base = inv.dir === null ? (cwd ?? '/') : resolve(cwd ?? '/', inv.dir.text);
   if (inv.filters.length > 0 || inv.recursive) {
     // A filter can still name the root (its name or "."); a bare -r follows pnpm's default.
-    if (inv.filters.length === 0) return workspacePackages(base, false);
+    if (inv.filters.length === 0) return workspacePackages(base, inv.includeRoot);
     const all = workspacePackages(base);
     const picked = new Set<Pkg>();
     for (const f of inv.filters) {
-      if (f.dynamic) return all;
-      let t = f.text.replace(/^!/, '').replace(/^\.\.\./, '').replace(/\.\.\.$/, '').replace(/^\^/, '');
-      t = t.replace(/^\{(.*)\}$/, '$1');
+      // foo... and ...foo also select dependencies and dependents, which are not worked out here.
+      if (f.dynamic || f.text.includes('...')) return all;
+      const t = f.text.replace(/^!/, '').replace(/^\{(.*)\}$/, '$1');
       const byPath = t.startsWith('.') || t.startsWith('/');
       const re = new RegExp(`^${t.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
       const matches = all.filter((p) => (byPath ? p.dir === resolve(base, t) : p.name !== null && re.test(p.name)));

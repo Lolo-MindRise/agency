@@ -4,6 +4,7 @@ import { statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Cmd } from './analyze.ts';
 import { parseGit, splitArgs } from './gitargs.ts';
+import { parsePnpm } from './pnpm.ts';
 import { DYN, exact, isShortGroup, pathOf, shortGroup, type RWord } from './words.ts';
 
 export type TargetKind = 'overwrite' | 'append' | 'create' | 'delete' | 'bulk-write' | 'bulk-delete';
@@ -288,6 +289,15 @@ export function targetsOf(cmd: Cmd): Target[] {
     case 'git':
       gitTargets(cmd, out);
       break;
+    case 'pnpm':
+    case 'pn': {
+      const inv = parsePnpm(args);
+      const sub = inv.sub?.text ?? '';
+      if (sub !== 'sbom' && sub !== 'pack') break;
+      const at = inv.dir === null ? cmd : { ...cmd, cwd: inv.dir.dynamic ? null : pathOf(inv.dir, cmd.cwd) };
+      for (const o of inv.opts) if (o.key === '--out' && o.value !== null) out.push(target(o.value, at, 'overwrite', `pnpm ${sub} --out`));
+      break;
+    }
   }
   return out;
 }

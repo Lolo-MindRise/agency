@@ -10,7 +10,8 @@ import { isUnder } from '../state.ts';
 import type { Finding } from '../types.ts';
 import { GIT_BUILTINS, parseGit, splitArgs } from './gitargs.ts';
 import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } from './parser.ts';
-import { PM_NAMES, parsePm, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
+import { PM_NAMES, parsePm, pmOf, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
+import { PNPM_COMMANDS, parsePnpm, scriptNames, type Selection } from './pnpm.ts';
 import { targetsOf } from './effects.ts';
 import { DYN, isShortGroup, lit, literalPrefix, pathOf, resolveWord, shortGroup, type RWord } from './words.ts';
 
@@ -96,7 +97,7 @@ const SPAWN = new RegExp(
   ].join('|'),
 );
 /** Commands the guard watches, as words in such code. */
-const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
+const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|pn|pnx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
 /** File deletes and overwrites in inline code. */
 /** Script text that names GitHub and makes a network call (checked together). */
 const GITHUB_TEXT = /github\.com/i;
@@ -1093,11 +1094,103 @@ export class Analyzer {
     return found;
   }
 
+  /**
+   * Follows a pnpm command line the way pnpm 12 reads it (see pnpm.ts): the scripts and
+   * programs it runs, in the packages it selects. Whether pnpm's own command is allowed is
+   * decided by checkPackages.
+   */
+  private pnpm(args: RWord[], stdin: Stdin, sc: Scope): void {
+    const inv = parsePnpm(args);
+    const nested = this.nested(sc, 'pnpm');
+    if (inv.unknown !== null) {
+      this.opaque(`pnpm ${q(inv.unknown.raw)}: the guard does not know this option, so it cannot tell which command pnpm runs`);
+    }
+    const sub = inv.sub;
+    if (sub === null) return;
+    if (sub.dynamic) {
+      this.opaque(`pnpm ${sub.raw}: the subcommand is only known at run time`);
+      return;
+    }
+    const s = sub.text;
+    const cmd = PNPM_COMMANDS.get(s);
+    const selects = inv.recursive || inv.filters.length > 0 || inv.workspaceRoot;
+    const reshaped = inv.opts.find((o) => o.key === '--workspace-packages' || (o.key === '--ignore-workspace' && selects));
+    if (reshaped !== undefined) {
+      this.opaque(`pnpm ${reshaped.word.raw} changes which packages the workspace has, so the guard cannot tell where this runs`);
+    }
+    const scripts = (sel: Selection, word: string): boolean => this.pnpmScripts(selectPackages(sel, sc.cwd), word, sc);
+    const program = (argv: RWord[]): void => {
+      if (argv.length > 0) for (const scope of this.pnpmScopes(inv, nested)) this.run(argv, [], [], stdin, scope);
+    };
+
+    if (cmd === undefined) {
+      if (scripts(inv, s)) return;
+      this.opaque(`pnpm ${q(s)} is neither a pnpm command nor a script of the selected package, so pnpm runs any program of that name. To run an installed tool, use pnpm exec ${s}`);
+      program([sub, ...inv.rest]);
+      return;
+    }
+    switch (cmd.kind) {
+      case 'run': {
+        const word = inv.inner[0];
+        if (word === undefined) return;
+        if (word.dynamic) this.opaque('pnpm runs a package script whose name is only known at run time');
+        else scripts(inv, word.text);
+        return;
+      }
+      case 'script':
+        scripts(inv, cmd.names[0] ?? s);
+        return;
+      case 'exec': {
+        if (!inv.opts.some((o) => o.key === '-c' || o.key === '--shell-mode')) return program(inv.inner);
+        if (inv.inner.some((w) => w.dynamic)) this.opaque(`pnpm ${s} -c runs a command that is only known at run time`);
+        else for (const scope of this.pnpmScopes(inv, nested)) this.analyzeText(inv.inner.map((w) => w.text).join(' '), scope, stdin);
+        return;
+      }
+      case 'with':
+        // The options before `with` apply to the command after the version as well.
+        if (inv.inner.length > 1) this.run([lit('pnpm'), ...args.slice(0, inv.subIndex), ...inv.inner.slice(1)], [], [], stdin, nested);
+        return;
+    }
+    // pnpm's own commands that run scripts. Options after the word may be pnpm's or the
+    // script's, so both readings are followed.
+    const names = s === 'restart' ? ['stop', 'restart', 'start'] : cmd.names[0] === 'install-test' ? ['test'] : cmd.scriptWins === true && !inv.forced ? [s] : [];
+    for (const n of names) for (const sel of [inv.before, inv]) scripts(sel, n);
+  }
+
+  /** Runs the scripts a script name or /pattern/ stands for. False when there is none. */
+  private pnpmScripts(pkgs: Pkg[] | null, word: string, sc: Scope): boolean {
+    if (pkgs === null) return this.runScripts(null, word, sc);
+    const names = new Set<string>();
+    for (const p of pkgs) {
+      const found = scriptNames(word, p.scripts);
+      if (found === null) {
+        this.opaque(`the guard cannot read the script pattern ${q(word)}`);
+        return true;
+      }
+      for (const n of found) names.add(n);
+    }
+    for (const n of names) this.runScripts(pkgs, n, sc);
+    return names.size > 0;
+  }
+
+  /** The folders pnpm exec runs in: the current one, -C, or each selected package. */
+  private pnpmScopes(sel: Selection, sc: Scope): Scope[] {
+    if (sel.recursive || sel.filters.length > 0 || sel.workspaceRoot) {
+      const pkgs = selectPackages(sel, sc.cwd);
+      if (pkgs === null) return [{ ...sc, cwd: null, textCwd: null }];
+      return pkgs.length === 0 ? [sc] : pkgs.map((p) => ({ ...sc, cwd: p.dir, textCwd: p.dir }));
+    }
+    if (sel.dir === null) return [sc];
+    const dir = sel.dir.dynamic ? null : pathOf(sel.dir, sc.cwd);
+    return [{ ...sc, cwd: dir !== null && isDir(dir) ? dir : null, textCwd: sel.dir.dynamic ? null : pathOf(sel.dir, textCwdOf(sc)) }];
+  }
+
   private pm(name: string, args: RWord[], stdin: Stdin, sc: Scope): void {
+    if (pmOf(name) === 'pnpm') return this.pnpm(args, stdin, sc);
     const inv = parsePm(name, args);
     const sub = inv.sub;
     const nested = this.nested(sc, name);
-    if (name === 'npx' || name === 'pnpx' || name === 'bunx') {
+    if (['npx', 'pnpx', 'bunx'].includes(inv.pm)) {
       if (inv.positional.length > 0) this.run(inv.positional, [], [], stdin, nested);
       return;
     }
@@ -1121,13 +1214,7 @@ export class Analyzer {
     const pkgs = (): Pkg[] | null => selectPackages(inv, sc.cwd);
     const s = sub.text;
     const pm = inv.pm;
-    if (['exec', 'x', 'dlx'].includes(s) || (pm === 'yarn' && s === 'node') || (pm === 'bun' && s === 'x')) {
-      if (pm === 'pnpm' && s === 'exec' && after.some((w) => w.text === '-c' || w.text === '--shell-mode')) {
-        const rest = command(after.filter((w) => w.text !== '-c' && w.text !== '--shell-mode'));
-        if (rest.some((w) => w.dynamic)) this.opaque('pnpm exec -c runs a command that is only known at run time');
-        else this.analyzeText(rest.map((w) => w.text).join(' '), nested, stdin);
-        return;
-      }
+    if (['exec', 'x', 'dlx'].includes(s) || (pm === 'yarn' && s === 'node')) {
       const argv = s === 'node' ? [lit('node'), ...after] : command(after);
       if (argv.length > 0) this.run(argv, [], [], stdin, nested);
       return;
@@ -1224,14 +1311,8 @@ function statOk(p: string): boolean {
   }
 }
 
+/** Commands of the other package managers, which are not script names (pnpm: see pnpm.ts). */
 const BUILTINS: Record<string, ReadonlySet<string>> = {
-  pnpm: new Set(
-    ('add i install up update upgrade remove rm un uninstall link ln unlink import rebuild rb prune fetch patch ' +
-      'patch-commit patch-remove audit list ls ll la outdated why licenses create init publish pack recursive ' +
-      'server store root bin setup config c get set env doctor deploy self-update approve-builds ignored-builds ' +
-      'cat-file cat-index find-hash dedupe help install-test it add-test runtime sbom version login logout ' +
-      'catalog cache owner dist-tag view info whoami search').split(' '),
-  ),
   yarn: new Set(
     ('add install remove up upgrade why info list config set plugin link unlink pack publish init create global ' +
       'version workspaces workspace cache constraints explain npm patch patch-commit rebuild stage import outdated ' +
