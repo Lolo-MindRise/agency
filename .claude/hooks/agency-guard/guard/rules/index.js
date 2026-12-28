@@ -2,6 +2,7 @@
 import { isAbsolute, normalize, resolve } from 'node:path';
 import { analyzeBash } from "../shell/analyze.js";
 import { targetsOf } from "../shell/effects.js";
+import { PM_NAMES } from "../shell/pm.js";
 import { add } from "./context.js";
 import { checkEdit } from "./edits.js";
 import { checkTarget, checkToolPath } from "./files.js";
@@ -64,8 +65,9 @@ function bash(input, ctx) {
     }
     const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
     ctx.out.push(...a.findings);
+    const runsPm = a.cmds.some((c) => c.name !== null && PM_NAMES.has(c.name));
     for (const cmd of a.cmds) {
-        checkEnv(cmd, ctx);
+        checkEnv(cmd, runsPm, ctx);
         checkAlias(cmd, ctx);
         checkSecrets(cmd, ctx);
         checkTokenPath(cmd, ctx);
