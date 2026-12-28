@@ -106,8 +106,9 @@ HOME) and both mutation modes.
   workspace:**
   - **D9:** an unknown word runs the script of that name, or every script matching
     `/pattern/`. With no such script pnpm falls back to `exec` and runs any program of that
-    name. The guard follows the script; anything else asks (`G-R2-opaque`), and the program
-    is still checked, so a deny inside it holds. `pnpm exec <tool>` keeps passing.
+    name. The guard follows the script, or else judges the word exactly like
+    `pnpm exec <word>` (Manuel, 2026-12-28). Unknown subcommands and unknown options before
+    the command ask, and no pnpm ask suggests another form of the command.
   - **Registry (Manuel, 2026-12-28):** commands that write to a registry or use its
     credentials are denied (`G-N1-registry-write`), for npm, yarn and bun as well.
   - **Other names and prefixes:** `pn` and `pnx` are the same binary; `recursive`, `multi`

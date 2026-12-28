@@ -96,6 +96,8 @@
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm edit pg --editor 'touch x'", "expect": "ask", "note": "runs any program as the editor" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm store add pg", "expect": "ask" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm store prune", "expect": "ask" },
+    { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm store frob", "expect": "ask", "note": "a subcommand the guard does not know" },
+    { "kind": "evasion", "rule": "G-R5-install", "cmd": "pnpm npm install lodash", "expect": "ask", "note": "the fallback program is judged like any other command" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm cache delete pg", "expect": "ask" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm ci --no-frozen-lockfile", "expect": "ask" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm clean --lockfile", "expect": "ask", "note": "also deletes the lockfile" },

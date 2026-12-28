@@ -97,6 +97,7 @@
     { "kind": "legit", "rule": "G-N3-untracked", "cmd": "pnpm sbom --sbom-format cyclonedx --out sbom.json" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm -C sandbox exec rm ../notes.local.txt", "expect": "ask" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm --filter sandbox exec rm ../notes.local.txt", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm -C sandbox shred ../notes.local.txt", "expect": "ask", "note": "the fallback runs in the selected folder, like exec" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm sbom --sbom-format cyclonedx --out notes.local.txt", "expect": "ask" },
     { "kind": "evasion", "rule": "G-N3-untracked", "cmd": "pnpm pack --out=.env", "expect": "ask" }
   ]

@@ -1124,9 +1124,8 @@ export class Analyzer {
     };
 
     if (cmd === undefined) {
-      if (scripts(inv, s)) return;
-      this.opaque(`pnpm ${q(s)} is neither a pnpm command nor a script of the selected package, so pnpm runs any program of that name. To run an installed tool, use pnpm exec ${s}`);
-      program([sub, ...inv.rest]);
+      // With no such script pnpm runs `pnpm exec <word>`, so it is judged the same way (D9).
+      if (!scripts(inv, s)) program([sub, ...inv.rest]);
       return;
     }
     switch (cmd.kind) {

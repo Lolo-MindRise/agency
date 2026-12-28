@@ -79,7 +79,7 @@ before(async () => {
     }),
     'pnpm-workspace.yaml': 'packages:\n  - sub\n',
     'sub/package.json': JSON.stringify({ name: 'sub', private: true, scripts: { hello: 'echo SUB-hello' } }),
-    'node_modules/.bin/guard-probe-tool': '#!/bin/sh\necho TOOL-ran\n',
+    'node_modules/.bin/guard-probe-tool': '#!/bin/sh\necho "TOOL-ran in ${PWD##*/} with $*"\n',
   });
   chmodSync(join(project, 'node_modules/.bin/guard-probe-tool'), 0o755);
   top = (await pnpm(['--help'])).out;
@@ -141,6 +141,13 @@ describe('pnpm behaviour the guard relies on', { concurrency: 8 }, () => {
   runs(['hello'], ['ROOT-hello']);
   runs(['guard-probe-tool'], ['TOOL-ran']);
   runs(['pm', 'guard-probe-tool'], ['TOOL-ran']);
+  // The fallback is exec: the same folder, and the arguments untouched.
+  const bin = join(project, 'node_modules/.bin/guard-probe-tool');
+  for (const exec of [[], ['exec']]) {
+    runs([...exec, 'guard-probe-tool', '-C', 'sub', '--filter', 'x'], ['TOOL-ran in project with -C sub --filter x']);
+    runs(['-C', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
+    runs(['--filter', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
+  }
   test('pnpm run never falls back to a program', async () => {
     const r = await pnpm(['run', 'guard-probe-tool'], project);
     assert.equal(r.ok, false);
