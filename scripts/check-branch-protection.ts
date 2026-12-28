@@ -3,21 +3,51 @@
 //
 //   node scripts/check-branch-protection.ts [owner/repo]
 //
-// Exits 1 when a required setting is missing. Settings that are expected to change
-// later (the approving review count, which ADR-0003 raises to 1) are reported only.
+// Reading protection needs the Administration permission, which the agents' GitHub App does
+// not have (ADR-0003): Manuel runs this in his own terminal, with his own gh login.
+//
+// Exits 1 when a required setting is missing. Since ADR-0003, that includes the four review
+// settings that keep an unapproved change out of main.
 import { execFileSync } from 'node:child_process';
 
-interface Protection {
+export interface Protection {
   required_status_checks?: { strict?: boolean; contexts?: string[] } | null;
-  required_pull_request_reviews?: { required_approving_review_count?: number; dismiss_stale_reviews?: boolean } | null;
+  required_pull_request_reviews?: {
+    required_approving_review_count?: number;
+    dismiss_stale_reviews?: boolean;
+    require_code_owner_reviews?: boolean;
+    require_last_push_approval?: boolean;
+  } | null;
   enforce_admins?: { enabled?: boolean } | null;
   allow_force_pushes?: { enabled?: boolean } | null;
   allow_deletions?: { enabled?: boolean } | null;
-  required_linear_history?: { enabled?: boolean } | null;
 }
+
+/** [true: ok, false: missing, null: information only] and what it is about. */
+export type Row = [boolean | null, string];
 
 const BRANCH = 'main';
 const REQUIRED_CHECKS = ['verify'];
+
+export function evaluate(p: Protection, rulesets: number): Row[] {
+  const checks = p.required_status_checks?.contexts ?? [];
+  const reviews = p.required_pull_request_reviews;
+  const count = reviews?.required_approving_review_count ?? 0;
+  return [
+    [reviews != null, 'changes to main go through a pull request'],
+    [REQUIRED_CHECKS.every((c) => checks.includes(c)), `required status checks include ${REQUIRED_CHECKS.join(', ')} (now: ${checks.join(', ') || 'none'})`],
+    [p.required_status_checks?.strict === true, 'branches must be up to date before merging'],
+    [p.enforce_admins?.enabled === true, 'the rules apply to admins too'],
+    [p.allow_force_pushes?.enabled !== true, 'force pushes are blocked'],
+    [p.allow_deletions?.enabled !== true, 'deleting main is blocked'],
+    [count >= 1, `at least 1 approving review is required (now: ${String(count)})`],
+    [reviews?.dismiss_stale_reviews === true, 'new commits dismiss earlier approvals'],
+    [reviews?.require_code_owner_reviews === true, 'a code owner must approve (.github/CODEOWNERS: Manuel)'],
+    [reviews?.require_last_push_approval === true, 'the last push must be approved by someone else'],
+    [null, `rulesets on the repository: ${String(rulesets)}`],
+    [null, 'guard-mutation is path-filtered, so it is not a required check; Manuel never merges with it red (ADR-0002)'],
+  ];
+}
 
 function get(path: string): unknown {
   const out = execFileSync('gh', ['api', '--method', 'GET', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -39,22 +69,10 @@ function main(): number {
     process.stdout.write(`FAIL  ${repo}: cannot read protection for ${BRANCH} (${msg ?? ''})\n`);
     return 1;
   }
-  const rulesets = get(`repos/${repo}/rulesets`) as unknown[];
-  const checks = p.required_status_checks?.contexts ?? [];
-  const rows: [boolean | null, string][] = [
-    [p.required_pull_request_reviews != null, 'changes to main go through a pull request'],
-    [REQUIRED_CHECKS.every((c) => checks.includes(c)), `required status checks include ${REQUIRED_CHECKS.join(', ')} (now: ${checks.join(', ') || 'none'})`],
-    [p.required_status_checks?.strict === true, 'branches must be up to date before merging'],
-    [p.enforce_admins?.enabled === true, 'the rules apply to admins too'],
-    [p.allow_force_pushes?.enabled !== true, 'force pushes are blocked'],
-    [p.allow_deletions?.enabled !== true, 'deleting main is blocked'],
-    [null, `approving reviews required: ${String(p.required_pull_request_reviews?.required_approving_review_count ?? 0)} (ADR-0003 raises this to 1 once agent PRs come from a bot account)`],
-    [null, `rulesets on the repository: ${String(rulesets.length)}`],
-    [null, 'guard-mutation is path-filtered, so it is not a required check; Manuel never merges with it red (ADR-0002)'],
-  ];
+  const rows = evaluate(p, (get(`repos/${repo}/rulesets`) as unknown[]).length);
   process.stdout.write(`Branch protection for ${repo} ${BRANCH}:\n`);
   for (const [ok, text] of rows) process.stdout.write(`${ok === null ? 'INFO' : ok ? 'ok  ' : 'FAIL'}  ${text}\n`);
   return rows.some(([ok]) => ok === false) ? 1 : 0;
 }
 
-process.exitCode = main();
+if (import.meta.main) process.exitCode = main();
