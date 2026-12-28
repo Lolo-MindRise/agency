@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { evaluate, type Protection } from '../../scripts/check-branch-protection.ts';
+import { evaluate, type Protection, type Ruleset } from '../../scripts/check-branch-protection.ts';
 
 const reviews = { required_approving_review_count: 1, dismiss_stale_reviews: true, require_code_owner_reviews: true, require_last_push_approval: true };
 const good: Protection = {
@@ -14,7 +14,19 @@ const good: Protection = {
   allow_force_pushes: { enabled: false },
   allow_deletions: { enabled: false },
 };
-const failing = (p: Protection): string[] => evaluate(p, 0).filter(([ok]) => ok === false).map(([, text]) => text);
+// What GitHub returned for main-only-manuel on 2026-12-28, plus the bypass list that only an
+// administrator's token sees. Role 5 is Repository admin.
+const admin = { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request' };
+const goodRuleset: Ruleset = {
+  name: 'main-only-manuel',
+  target: 'branch',
+  enforcement: 'active',
+  conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+  rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'update' }],
+  bypass_actors: [admin],
+};
+const failing = (p: Protection, rulesets: Ruleset[] = [goodRuleset]): string[] =>
+  evaluate(p, rulesets).filter(([ok]) => ok === false).map(([, text]) => text);
 
 describe('branch protection check', () => {
   it('passes with every setting on', () => assert.deepEqual(failing(good), []));
@@ -39,6 +51,42 @@ describe('branch protection check', () => {
   }
 
   it('fails everything it needs when protection is empty', () => assert.ok(failing({}).length >= 8));
+});
+
+// Test T6: with the four review settings on, the App still merged a PR that Manuel had opened.
+describe('ruleset that keeps the App from updating main', () => {
+  const withoutBypass: Ruleset = { ...goodRuleset };
+  delete withoutBypass.bypass_actors;
+  const none = /no active ruleset restricts updates/;
+  const bypass = /only bypass must be Repository admin, for pull requests only/;
+  const broken: [string, Ruleset[], RegExp][] = [
+    ['no ruleset', [], none],
+    ['disabled', [{ ...goodRuleset, enforcement: 'disabled' }], none],
+    ['evaluate mode only', [{ ...goodRuleset, enforcement: 'evaluate' }], none],
+    ['for tags', [{ ...goodRuleset, target: 'tag' }], none],
+    ['updates not restricted', [{ ...goodRuleset, rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }] }], none],
+    ['another branch', [{ ...goodRuleset, conditions: { ref_name: { include: ['refs/heads/develop'], exclude: [] } } }], none],
+    ['a branch excluded', [{ ...goodRuleset, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/main'] } } }], none],
+    ['no conditions', [{ ...goodRuleset, conditions: null }], none],
+    ['nobody can bypass, so nobody can merge', [{ ...goodRuleset, bypass_actors: [] }], bypass],
+    ['the App can bypass too', [{ ...goodRuleset, bypass_actors: [admin, { actor_id: 1, actor_type: 'Integration', bypass_mode: 'pull_request' }] }], bypass],
+    ['an app instead of the role, with the same id', [{ ...goodRuleset, bypass_actors: [{ ...admin, actor_type: 'Integration' }] }], bypass],
+    ['the write role can bypass', [{ ...goodRuleset, bypass_actors: [{ ...admin, actor_id: 4 }] }], bypass],
+    ['admins can bypass always, so they can push', [{ ...goodRuleset, bypass_actors: [{ ...admin, bypass_mode: 'always' }] }], bypass],
+    ['the bypass list is hidden from the token', [withoutBypass], /GitHub hides bypass_actors from this token.*administrator/],
+    ['the bypass list is null', [{ ...goodRuleset, bypass_actors: null }], /GitHub hides bypass_actors from this token.*administrator/],
+  ];
+  for (const [name, rulesets, message] of broken) {
+    it(`fails: ${name}`, () => {
+      const f = failing(good, rulesets);
+      assert.equal(f.length, 1);
+      assert.match(f[0] ?? '', message);
+    });
+  }
+
+  it('passes when the right ruleset is next to others: rulesets only add restrictions', () => {
+    assert.deepEqual(failing(good, [{ ...goodRuleset, name: 'other', bypass_actors: [] }, goodRuleset]), []);
+  });
 });
 
 describe('CODEOWNERS', () => {

@@ -25,19 +25,37 @@ Manuel's approval.**
 3. **Private key:** one per machine, in `/etc/agency-app`, readable only by root. The minter runs as
    its own user, from a root-owned copy that Manuel installs. Agents can propose a change to the
    script; it does nothing until he installs it.
-4. **Protection on `main`:** one approving review, stale approvals dismissed, the last push
-   approved by someone else, **a code owner's review** (`.github/CODEOWNERS`: Manuel), and the
-   existing rules, administrators included.
-5. **Working rule:** the App opens every PR and makes the last push. Manuel commits, approves and
+4. **Only Manuel updates `main`:** the repository ruleset `main-only-manuel` restricts updates,
+   deletions and force pushes on the default branch. Its only bypass is the Repository admin role,
+   for pull requests only. The App is not an administrator, so it cannot merge, approved or not.
+5. **Protection on `main`:** one approving review, stale approvals dismissed, the last push
+   approved by someone else, a code owner's review (`.github/CODEOWNERS`: Manuel), and the
+   existing rules, administrators included. These make every merge wait for a review of its last
+   version; they do not stop the App on their own (T6).
+6. **Working rule:** the App opens every PR and makes the last push. Manuel commits, approves and
    merges. The runbook lists the deadlocks and the way out of each.
-6. **Identity:** the PR's author and pusher come from the token; the commits' author is set through
+7. **Identity:** the PR's author and pusher come from the token; the commits' author is set through
    `GIT_AUTHOR_*` and `GIT_COMMITTER_*` in the settings `env`.
 
-### Why a code owner's review
+### Why a ruleset: test T6
 
-The App can write reviews. Plan 0003's three settings let any account with write access approve, and
-GitHub's docs do not say whether an App counts. If it does, the App could approve a PR that Manuel
-opened and merge it. Only Manuel is a code owner, so its approval is never enough.
+The first version of this ADR relied on the code owner's review: the App can write reviews, but only
+Manuel is a code owner, so its approval would never be enough. **That was wrong.** On 2026-12-28, with
+the four review settings on, the App approved PR #7 and merged it two seconds later.
+
+Manuel was both the author of that PR and the only code owner. An author cannot approve their own PR,
+so nobody was left who could give the code owner's review, and GitHub did not hold the PR for it: the
+App's approval was enough.
+
+The ruleset does not depend on who approves:
+
+| Test | Situation | Merge by the App |
+| --- | --- | --- |
+| T6 | Manuel's PR, approved by the App, no ruleset | **Merged** |
+| T6b | The same, with the ruleset (PR #8) | HTTP 405, "Cannot update this protected ref" |
+| T5b | The App's PR, approved by Manuel, with the ruleset (PR #6) | Refused by the ruleset |
+
+`scripts/check-branch-protection.ts` fails if the ruleset is missing, inactive or has another bypass.
 
 ### Why a systemd timer
 
@@ -56,7 +74,7 @@ opened and merge it. Only Manuel is a code owner, so its approval is never enoug
 
 ## Consequences
 
-- **Positive:** GitHub itself refuses an unapproved merge. The token reaches one repository and
+- **Positive:** GitHub itself refuses any merge into `main` by the App. The token reaches one repository and
   dies within the hour. A machine can be revoked alone.
 - **Negative:** each machine needs a one-off setup with sudo. Manuel cannot approve PRs he opens or
   pushes to last. Agents cannot change workflows or re-run CI.
@@ -65,7 +83,11 @@ opened and merge it. Only Manuel is a code owner, so its approval is never enoug
 
 ## Known limits
 
-- **Once Manuel approves a PR, the App can merge it.** Only organizations can restrict who merges.
+- **The App's approval still counts as a review.** On a PR that Manuel opened, GitHub can show
+  "Approved" when only the App approved it. Check who approved.
+- **Everything rests on the ruleset.** While it is off, the App can merge a PR as in T6, or one that
+  Manuel has approved.
+- **Any program that uses Manuel's own login has the bypass**: it acts as the administrator.
 - **Sandboxed code can read the current token.** For up to an hour it can push to or delete any other
   branch, edit PRs, and create tags and releases in `agency`.
 - **A commit's author can be forged.** Trust the PR's author and pusher.
@@ -79,8 +101,8 @@ opened and merge it. Only Manuel is a code owner, so its approval is never enoug
 
 - **A bot account:** a fine-grained token does not work for a collaborator (plan 0003, section 1), and a
   classic one reaches too much.
-- **Moving the repository to an organization:** it would allow restricting who merges. Not needed for
-  this decision; possible later.
+- **Moving the repository to an organization:** the branch restrictions of classic protection exist only
+  there. Not needed: a repository ruleset restricts who updates `main` in a personal repository too.
 - **Hiding the token from the sandbox** (Claude Code's credential masking): needs an experimental
   setting, and the docs do not say whether it covers `git push` or a token that changes. To try in
   spike 2b-2.0.
