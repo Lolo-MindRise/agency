@@ -1,15 +1,18 @@
 // Compares the guard's pnpm tables (core/hooks/guard/shell/pnpm.ts) with the pinned pnpm:
 // the commands, aliases, subcommands and options its help lists, and the behaviour the
-// guard relies on. A pnpm update that adds or changes any of them fails here, so somebody
-// decides what the guard answers before the update merges.
+// guard relies on. The settings pnpm reads are compared with core/hooks/guard/rules/settings.ts.
+// A pnpm update that adds or changes any of them fails here, so somebody decides what the
+// guard answers before the update merges.
 //
-// Only help pages and harmless echo scripts run, in a temporary folder with its own HOME.
+// Only help pages, `pnpm root` and harmless echo scripts run, in a temporary folder with its
+// own HOME.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { isSupplyChainKey, SAFE_SETTINGS } from '../../core/hooks/guard/rules/settings.ts';
 import { PNPM_COMMANDS, PNPM_FLAGS, PNPM_UNLISTED, PNPM_VALUES, type PnpmCommand } from '../../core/hooks/guard/shell/pnpm.ts';
 import { writeFiles } from './lib/fixture.ts';
 import { REPO_ROOT } from './lib/run-guard.ts';
@@ -123,6 +126,108 @@ describe('pnpm tables against pnpm help', () => {
     assert.deepEqual([...values].filter((k) => flags.has(k)), [], 'options with a value in one command and none in another: the parser reads them one way only');
     assert.deepEqual(sorted(PNPM_VALUES), sorted(values), 'options with a value');
     assert.deepEqual(sorted(PNPM_FLAGS), sorted(flags), 'options without a value');
+  });
+});
+
+/**
+ * Every name that could be a setting, from pnpm's own program file. pnpm publishes no list of
+ * its settings, but each name it reads is in there, run together with others and without
+ * separators, so every stretch of letters is cut at every place a camelCase name could start
+ * and end. Almost all of the results are nonsense; knownSettings asks pnpm which are not.
+ */
+function candidateNames(program: string): string[] {
+  const out = new Set<string>();
+  for (const [run] of new Set(program.match(/[A-Za-z]{2,}/g)).entries()) {
+    for (let i = 0; i < run.length; i++) {
+      if (!/[a-z]/.test(run.charAt(i))) continue;
+      for (let j = i + 1; j < Math.min(run.length, i + 40); j++) {
+        const upper = /[A-Z]/.test(run.charAt(j));
+        if (upper && /[A-Z]/.test(run.charAt(j - 1))) break;
+        if (!upper) out.add(run.slice(i, j + 1));
+      }
+    }
+  }
+  return [...out];
+}
+
+let probes = 0;
+/**
+ * The names that pnpm reads as settings. Each gets a value that fits no setting, so pnpm stops
+ * at the first one it knows and names its line; the last line always stops it.
+ *
+ * It misses the names whose value pnpm does not check (ca and cert, and names it keeps for
+ * itself or allows only in the machine's own config). Those still ask in the guard.
+ */
+async function knownSettings(names: readonly string[]): Promise<string[]> {
+  if (names.length === 0) return [];
+  const dir = join(root, `settings-${String(probes++)}`);
+  writeFiles(dir, { 'package.json': '{}', 'pnpm-workspace.yaml': [...names, 'packages'].map((n) => `"${n}": [[]]\n`).join('') });
+  const { out } = await pnpm(['root'], dir);
+  rmSync(dir, { recursive: true });
+  const line = /error: line (\d+) column/.exec(out)?.[1];
+  if (line === undefined) {
+    // include has an error of its own, without a line.
+    if (names.length === 1) return [...names];
+    const half = names.length >> 1;
+    return [...(await knownSettings(names.slice(0, half))), ...(await knownSettings(names.slice(half)))];
+  }
+  const name = names[Number(line) - 1];
+  return name === undefined ? [] : [name, ...(await knownSettings(names.slice(Number(line))))];
+}
+
+/** Settings of the pinned pnpm that somebody has looked at and that ask: neither safe nor denied. */
+const ASKS: readonly string[] = [
+  'access', 'addMissingPeerTypes', 'aggregateOutput', 'allowUnusedPatches', 'allowedDeprecatedVersions',
+  'auditConfig', 'auditLevel', 'autoDedupe', 'autoInstallPeers', 'autoInstallPeersFromHighestMatch',
+  'bail', 'cargo', 'catalog', 'catalogMode', 'catalogPrune', 'catalogs', 'changedFilesIgnorePattern',
+  'childConcurrency', 'cleanupUnusedCatalogs', 'concurrencyGroups', 'dedupeDirectDeps',
+  'dedupeInjectedDeps', 'dedupePeerDependents', 'dedupePeers', 'deployAllFiles',
+  'disallowWorkspaceCycles', 'dlxCacheMaxAge', 'editor', 'embedReadme', 'enableGlobalVirtualStore',
+  'enableModulesDir', 'enablePrePostScripts', 'excludeLinksFromLockfile', 'extendNodePath',
+  'externalDependencies', 'failIfNoMatch', 'fetchMinSpeedKiBps', 'fetchRetries', 'fetchRetryFactor',
+  'fetchRetryMaxtimeout', 'fetchRetryMintimeout', 'fetchTimeout', 'fetchWarnTimeoutMs',
+  'forceIgnoresPlatform', 'forceLegacyDeploy', 'frozenStore', 'gitBranchLockfile', 'gitChecks',
+  'gitShallowHosts', 'gitTagVersion', 'globalVirtualStoreDir', 'hoist', 'hoistPattern',
+  'hoistWorkspacePackages', 'hoistingLimits', 'ignoreCompatibilityDb', 'ignoreWorkspace',
+  'ignoreWorkspaceCycles', 'ignoreWorkspaceRootCheck', 'ignoredOptionalDependencies',
+  'includeWorkspaceRoot', 'initAuthorEmail', 'initAuthorName', 'initAuthorUrl', 'initLicense',
+  'initPackageManager', 'initType', 'initVersion', 'injectWorkspacePackages', 'legacyDirFiltering',
+  'linkWorkspacePackages', 'localAddress', 'lockfileDir', 'lockfileIncludeTarballUrl', 'maxSockets',
+  'maxTarballUnpackedSize', 'maxsockets', 'mergeGitBranchLockfiles',
+  'mergeGitBranchLockfilesBranchPattern', 'minimumReleaseAgeExcludePrune', 'modulesCacheMaxAge',
+  'modulesDir', 'networkConcurrency', 'nodeExperimentalPackageMap', 'nodeLinker', 'nodePackageMap',
+  'nodePackageMapType', 'nodeVersion', 'npmrcAuthFile', 'offline', 'optimisticRepeatInstall', 'optional',
+  'packageConfigs', 'packageImportMethod', 'packageLock', 'patchesDir', 'peerDependencyRules',
+  'peersSuffixMaxLength', 'pending', 'pipelineBase', 'pipelines', 'preferFrozenLockfile',
+  'preferOffline', 'preferSymlinkedExecutables', 'preferWorkspacePackages', 'projectScopedOptionalPeers',
+  'provenance', 'publicHoistPattern', 'publishBranch', 'publishWaitTimeout', 'python',
+  'recursiveInstall', 'registrySupportsTimeField', 'remoteCache', 'remoteSideEffectsCache',
+  'reporterHidePrefix', 'requiredScripts', 'resolutionMode', 'resolvePeersFromWorkspaceRoot', 'reverse',
+  'runtime', 'saveCatalogName', 'saveExact', 'savePeer', 'savePrefix', 'saveTypes',
+  'saveWorkspaceProtocol', 'shamefullyHoist', 'sharedWorkspaceLockfile', 'shellEmulator',
+  'sideEffectsCacheReadonly', 'skipManifestObfuscation', 'sort', 'storeIndexFormat', 'stream',
+  'strictPeerDependencies', 'supportedArchitectures', 'symlink', 'syncInjectedDepsAfterScripts', 'tag',
+  'tagVersionPrefix', 'tasks', 'testPattern', 'trustPolicyExcludePrune', 'update', 'updateConfig',
+  'useBetaCli', 'userAgent', 'verifyDepsBeforeRun', 'versioning', 'virtualStoreDir',
+  'virtualStoreDirMaxLength', 'virtualStoreOnly', 'virtualStoreType', 'warnUnusedOverrides',
+  'workspaceConcurrency',
+];
+
+describe('pnpm settings against the pinned pnpm', () => {
+  test('every setting that pnpm reads from pnpm-workspace.yaml is classified', async (t) => {
+    const parent = "require('fs').readlinkSync('/proc/' + process.ppid + '/exe')";
+    const program = (await pnpm(['exec', process.execPath, '-p', parent], project)).out.trim();
+    const names = candidateNames(readFileSync(program, 'latin1')).filter((n) => n !== 'packages');
+    const chunks: string[][] = [];
+    for (let i = 0; i < names.length; i += 20_000) chunks.push(names.slice(i, i + 20_000));
+    const known = ['packages'];
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      for (let c = chunks.pop(); c !== undefined; c = chunks.pop()) known.push(...(await knownSettings(c)));
+    }));
+    t.diagnostic(`pnpm reads ${String(known.length)} settings, found among ${String(names.length)} candidates`);
+    for (const n of ['include', 'allowBuilds', 'lockfile', ...SAFE_SETTINGS]) assert.ok(known.includes(n), `${n} not found: has the way pnpm is built, or its error for a bad value, changed?`);
+    const open = known.filter((n) => !isSupplyChainKey(n) && !SAFE_SETTINGS.has(n));
+    assert.deepEqual(sorted(open), sorted(ASKS), 'classify each new setting: SUPPLY_CHAIN_KEYS or SAFE_SETTINGS in rules/settings.ts, or ASKS here');
   });
 });
 

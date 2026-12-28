@@ -14,7 +14,8 @@ these tests change (`.github/workflows/guard-mutation.yml`).
 - `pnpm.test.ts` compares the guard's pnpm tables with the help of the pinned pnpm (commands,
   aliases, subcommands, options) and runs the behaviour they assume with echo scripts. When
   a pnpm update fails it, decide what the guard answers and update
-  `core/hooks/guard/shell/pnpm.ts`.
+  `core/hooks/guard/shell/pnpm.ts`. It also finds every setting that pnpm reads and fails
+  on one that nobody has classified in `core/hooks/guard/rules/settings.ts` or as an ask.
 - `coverage.test.ts` checks the corpus against `requirements.json` and the guard's rule
   registry (`core/hooks/guard/rules/registry.ts`):
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;

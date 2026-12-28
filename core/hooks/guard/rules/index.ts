@@ -2,6 +2,7 @@
 import { isAbsolute, normalize, resolve } from 'node:path';
 import { analyzeBash } from '../shell/analyze.ts';
 import { targetsOf } from '../shell/effects.ts';
+import { PM_NAMES } from '../shell/pm.ts';
 import { add, type RuleCtx } from './context.ts';
 import { checkEdit } from './edits.ts';
 import { checkTarget, checkToolPath } from './files.ts';
@@ -64,8 +65,9 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   }
   const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
   ctx.out.push(...a.findings);
+  const runsPm = a.cmds.some((c) => c.name !== null && PM_NAMES.has(c.name));
   for (const cmd of a.cmds) {
-    checkEnv(cmd, ctx);
+    checkEnv(cmd, runsPm, ctx);
     checkAlias(cmd, ctx);
     checkSecrets(cmd, ctx);
     checkTokenPath(cmd, ctx);

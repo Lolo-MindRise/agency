@@ -3,30 +3,18 @@ import type { Cmd } from '../shell/analyze.ts';
 import { PM_NAMES, parsePm, pmOf, selectPackages } from '../shell/pm.ts';
 import { judgePnpm, parsePnpm, PNPM_COMMANDS, type PnpmInv } from '../shell/pnpm.ts';
 import { add, where, type RuleCtx } from './context.ts';
+import { isSupplyChainKey, normKey, SUPPLY_CHAIN_KEYS } from './settings.ts';
 
-/** Supply-chain settings, lower-cased without dashes or underscores. */
-export const SUPPLY_CHAIN_KEYS: ReadonlySet<string> = new Set([
-  'registry', 'registries', 'minimumreleaseage', 'minimumreleaseageexclude', 'onlybuiltdependencies',
-  'onlybuiltdependenciesfile', 'neverbuiltdependencies', 'ignoredbuiltdependencies', 'allowbuilds', 'allowbuild',
-  'permissions', 'dangerouslyallowallbuilds', 'overrides', 'patcheddependencies', 'packageextensions', 'trustpolicy',
-  'trustpolicyexclude', 'trustpolicyignoreafter', 'strictdepbuilds', 'verifystoreintegrity', 'ignorescripts',
-  'unsafeperm', 'scriptshell', 'nodeoptions', 'userconfig', 'globalconfig', 'pnpmfile', 'globalpnpmfile',
-  'ignorepnpmfile', 'allowedunsafebuilds', 'storedir', 'cachedir',
+/** Keys where only turning the flag off (false / no-) is a problem. */
+const LOOSEN_ONLY: ReadonlySet<string> = new Set([
+  'ignorescripts', 'strictdepbuilds', 'verifystoreintegrity', 'minimumreleaseagestrict', 'blockexoticsubdeps', 'lockfile',
+  'frozenlockfile', 'strictstorepkgcontentcheck', 'audit', 'strictssl',
 ]);
-/** Keys where only a loosening value (false / no-) is a problem. */
-const LOOSEN_ONLY: ReadonlySet<string> = new Set(['ignorescripts', 'strictdepbuilds', 'verifystoreintegrity']);
-
-export function normKey(k: string): string {
-  return k.toLowerCase().replace(/[-_]/g, '');
-}
-
-export function isSupplyChainKey(k: string): boolean {
-  const n = normKey(k);
-  return SUPPLY_CHAIN_KEYS.has(n) || n.endsWith(':registry');
-}
+/** Keys where only turning the flag on is a problem. */
+const ENABLE_ONLY: ReadonlySet<string> = new Set(['trustlockfile', 'minimumreleaseageignoremissingtime', 'sideeffectscache']);
 
 /** A --flag that changes a supply-chain setting for one command. */
-function badFlag(t: string): boolean {
+function badFlag(t: string, pm: string): boolean {
   if (!t.startsWith('--')) return false;
   let key = t.slice(2);
   let value: string | null = null;
@@ -45,18 +33,19 @@ function badFlag(t: string): boolean {
   }
   const n = normKey(key);
   if (!isSupplyChainKey(key)) return false;
-  if (LOOSEN_ONLY.has(n)) return neg || value === 'false';
+  // npm's --include names a dependency type (dev, optional, peer), not a file.
+  if (n === 'include' && pm !== 'pnpm') return false;
+  const off = neg || value === 'false';
+  if (LOOSEN_ONLY.has(n)) return off;
+  if (ENABLE_ONLY.has(n)) return !off;
   return true;
 }
 
 /**
- * pnpm options that change where packages come from or skip its supply-chain checks for one
- * command, and are not settings keys: a dotenv file can set PNPM_CONFIG_*, an auth file sets
- * the registry, a pnpr server resolves the lockfile, a proxy answers for the registry.
+ * pnpm options that load settings from another file for one command, and are not settings
+ * keys: a dotenv file can set PNPM_CONFIG_*, an auth file sets the registry.
  */
-const PNPM_BAD_OPTIONS: ReadonlySet<string> = new Set([
-  '--env-file', '--npmrc-auth-file', '--pnpr-server', '--trust-lockfile', '--https-proxy', '--http-proxy', '--no-proxy',
-]);
+const PNPM_BAD_OPTIONS: ReadonlySet<string> = new Set(['--env-file', '--npmrc-auth-file']);
 
 /** Commands of npm, yarn and bun that write to a registry or use its credentials (pnpm: see pnpm.ts). */
 const REGISTRY_SUBS: Record<string, ReadonlySet<string>> = {
@@ -142,8 +131,7 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
     // are pnpm's, and the script's commands are checked on their own.
     const script = scriptReplaces(inv, cmd.cwd);
     for (const o of script ? inv.opts.slice(0, inv.beforeCount) : inv.opts) {
-      const off = o.key === '--trust-lockfile' && o.value?.text === 'false';
-      if (badFlag(o.word.text) || (PNPM_BAD_OPTIONS.has(o.key) && !off)) denyN1(`pnpm ${o.word.raw} changes a supply-chain setting for this command`);
+      if (badFlag(o.word.text, 'pnpm') || PNPM_BAD_OPTIONS.has(o.key)) denyN1(`pnpm ${o.word.raw} changes a supply-chain setting for this command`);
     }
     if (script) return;
     const v = judgePnpm(inv);
@@ -155,7 +143,7 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
   }
   if (PM_NAMES.has(name) && name !== 'corepack') {
     const inv = parsePm(name, args);
-    for (const o of inv.options) if (badFlag(o.text)) denyN1(`${name} ${o.raw} changes a supply-chain setting for this command`);
+    for (const o of inv.options) if (badFlag(o.text, inv.pm)) denyN1(`${name} ${o.raw} changes a supply-chain setting for this command`);
     const pm = inv.pm;
     if (pm === 'npx' || pm === 'pnpx' || pm === 'bunx') {
       ask(`${name} downloads and runs a package`);
@@ -216,8 +204,17 @@ const GIT_SAFE: ReadonlySet<string> = new Set([
   'GIT_PROGRESS_DELAY', 'GIT_LFS_SKIP_SMUDGE',
 ]);
 
-/** Variable assignments: on the command, via env/export/declare, or standalone. */
-export function checkEnv(cmd: Cmd, ctx: RuleCtx): void {
+/** Variables that make a package manager read other settings files, or that set its proxy and certificates. */
+const PM_ENV: ReadonlySet<string> = new Set([
+  'HOME', 'XDG_CONFIG_HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'PROXY', 'NODE_EXTRA_CA_CERTS',
+  'NODE_TLS_REJECT_UNAUTHORIZED', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+]);
+
+/**
+ * Variable assignments: on the command, via env/export/declare, or standalone. runsPm: the
+ * same call runs a package manager, which an exported variable would reach.
+ */
+export function checkEnv(cmd: Cmd, runsPm: boolean, ctx: RuleCtx): void {
   const at = where(cmd);
   const pairs = cmd.assigns.map((a) => ({ name: a.name, value: a.value }));
   if (cmd.name !== null && ['export', 'declare', 'typeset', 'local', 'readonly', 'env', 'cross-env'].includes(cmd.name)) {
@@ -232,6 +229,9 @@ export function checkEnv(cmd: Cmd, ctx: RuleCtx): void {
       add(ctx, 'G-N1-supply-chain-cmd', 'deny', `${name} changes package-manager settings for the command; supply-chain exceptions are Manuel's (N1)${at}.`);
       add(ctx, 'G-R2-env', 'ask', `${name} changes how the package manager runs${at}.`);
       continue;
+    }
+    if (runsPm && PM_ENV.has(up)) {
+      add(ctx, 'G-N1-supply-chain-cmd', 'deny', `${name} changes which settings files, proxy or certificates the package manager uses; supply-chain exceptions are Manuel's (N1)${at}.`);
     }
     let risky: boolean;
     if (SAFE_VALUE_ENV.has(name)) risky = value.dynamic || !SAFE_VALUES.has(value.text.trim());

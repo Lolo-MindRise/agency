@@ -123,8 +123,11 @@ HOME) and both mutation modes.
     `--trust-lockfile`, `--npmrc-auth-file`, `--pnpr-server` and the proxy options.
   - **The `permissions` setting** (pnpm 12, takes precedence over `allowBuilds`) is an N1
     key, denied in edits, flags and variables.
-  - **Open for Manuel:** pnpm 12.30.1 also reads these from a project's
-    `pnpm-workspace.yaml`, and the guard does not cover them yet:
+  - **Settings allowlist (Manuel, 2026-12-28):** in `pnpm-workspace.yaml`, `packages`,
+    `engineStrict`, `color`, `loglevel`, `progress`, `reporter`, `updateNotifier` and
+    `useStderr` pass, N1 keys are denied, and any other key asks. The lists live in
+    `core/hooks/guard/rules/settings.ts`. These became N1 keys, in edits, flags and
+    variables:
     - `include` (loads settings, `allowBuilds` among them, from another file), `bootConfig`
       and `configDependencies`;
     - `minimumReleaseAgeStrict`, `minimumReleaseAgeIgnoreMissingTime`, `referenceTime`,
@@ -134,6 +137,18 @@ HOME) and both mutation modes.
       `ca`, `cafile` and the proxy settings;
     - `sideEffectsCache` (restores built artifacts from a server), `skills`, `pmOnFail`,
       `runtimeOnFail` and `audit`.
+  - **Flags that only tighten pass** (`--frozen-lockfile`, `--trust-lockfile=false`);
+    `--no-frozen-lockfile` is now denied instead of asking.
+  - **Settings from a second file** are checked or denied in any folder: a file that an
+    `include` already names, `package.yaml` and `package.json5` (pnpm reads both as
+    manifests), and pnpm's global `config.yaml`, `auth.ini` and `rc`. `HOME`,
+    `XDG_CONFIG_HOME` and the proxy and certificate variables are denied in a command that
+    runs a package manager.
+  - **New settings fail CI:** pnpm ships no schema or list of its settings (SchemaStore has
+    one, kept by third parties and not tied to pnpm releases). `pnpm.test.ts` takes every
+    possible name from pnpm's program file and asks pnpm which ones it reads. It misses
+    names whose value pnpm does not check (as with `ca`); a new one of those still asks.
+  - **Limit:** the settings file of a config dependency, inside `node_modules`, is not read.
   - The tables live in `core/hooks/guard/shell/pnpm.ts`; `tests/guard/pnpm.test.ts` compares
     them with the help pages and runs the behaviour above.
 
@@ -237,8 +252,10 @@ HOME) and both mutation modes.
   from the URL, `--rejected-log`, `--save-cookies` and `--hsts-file`; the archive tar
   creates or changes (`tar -cf`), `--index-file`, `--volno-file` and `--remove-files`, with
   tar's options without a dash read in order.
-- **Limits:** a curl or wget config file (`-K`, `--config`) and wget's recursive downloads
-  are not read.
+- **Open items (recorded 2026-12-28, not scheduled):**
+  - a curl or wget config file (`-K`, `--config`) can name files to write, and the guard
+    does not read it;
+  - a recursive wget (`-r`, `-m`) writes files the guard does not count.
 - **Noted, not planned:** `chmod -w file` reads the mode as an option.
 
 ### PR 2b-1 also carries
@@ -494,7 +511,7 @@ HOME) and both mutation modes.
 | D4 | The tripwire covers the whole project: all sessions, subagents and new sessions |
 | D5 | §10.2.1's blanket `.claude/**` CI failure is replaced by baseline checks and the installed-guard check |
 | D6 | `yaml` for the workflow policy tests, pinned to an exact version, with its `docs/dependencies.md` entry |
-| D7 | Agents may run `guard-sync --check` |
+| D7 | Agents may run `guard-sync --check`. Not in effect yet: until it is done in PR 2b-2 (step 2b-2.4), the guard denies agents every guard-sync call, `--check` included, and only Manuel runs it |
 | D8 | ADR-0002: "Accepted (2026-12-24)", in effect only once PR 2b-2 and the repo-scoped credential are both in place |
 | D9 | A pnpm command pnpm does not know is treated as a script run |
 | D10 | A bare `pnpm ci` passes |
@@ -530,7 +547,7 @@ Each step stops for Manuel's review.
 | 2b-2.1 | A3 `cli.ts`, A2 tripwire check in PreToolUse | No |
 | 2b-2.2 | A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip; B1 | No |
 | 2b-2.3 | A1b and the cost gate (D2) | No |
-| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map | No |
+| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; D7: the guard lets agents run `guard-sync --check` | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown; Manuel applies them, runs guard-sync, restarts | **Yes** |

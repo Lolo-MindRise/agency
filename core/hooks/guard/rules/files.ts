@@ -8,13 +8,20 @@ import type { Target } from '../shell/effects.ts';
 import { literalPrefix } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
 import { add, checkoutRoots, claudeHit, inProject, isRegenerable, where, type RuleCtx } from './context.ts';
+import { isPnpmGlobalFile, isPnpmSettingsFile } from './settings.ts';
 
 export const LOCKFILES: ReadonlySet<string> = new Set([
   'pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lock', 'bun.lockb',
 ]);
-export const SUPPLY_CHAIN_FILES: ReadonlySet<string> = new Set([
-  'pnpm-workspace.yaml', 'pnpm-workspace.yml', '.npmrc', 'package.json', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', '.pnpmfile.cjs', '.pnpmfile.mjs',
+const SUPPLY_CHAIN_FILES: ReadonlySet<string> = new Set([
+  '.npmrc', 'package.json', 'package.yaml', 'package.json5', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', '.pnpmfile.cjs', '.pnpmfile.mjs',
 ]);
+
+/** Files with dependency or supply-chain settings, in any folder. */
+export function isSupplyChainFile(path: string, ctx: RuleCtx): boolean {
+  return SUPPLY_CHAIN_FILES.has(basename(path)) || isPnpmGlobalFile(path) || isPnpmSettingsFile(path, checkoutRoots(ctx));
+}
+
 /**
  * Files that pick the Node version: the SessionStart hook and CI's setup-node read .nvmrc.
  * Creating, changing or deleting one changes the runtime, so every write asks.
@@ -71,7 +78,7 @@ export function checkTarget(t: Target, cmd: Cmd, ctx: RuleCtx): void {
     if (LOCKFILES.has(b)) {
       add(ctx, 'G-R5-lockfile-edit', 'deny', `${t.how} changes ${short(ctx, t.path)} by hand; lockfiles change only through an approved install${at}.`);
     }
-    if (SUPPLY_CHAIN_FILES.has(b)) {
+    if (isSupplyChainFile(t.path, ctx)) {
       add(ctx, 'G-N1-shell-write', 'ask', `${t.how} changes ${short(ctx, t.path)}, which holds dependency and supply-chain settings. This change needs Manuel: do not retry it with another tool or command${at}.`);
     }
   }
