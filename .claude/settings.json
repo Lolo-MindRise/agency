@@ -150,7 +150,12 @@
     ]
   },
   "env": {
-    "SKIP_DB_TESTS": "1"
+    "SKIP_DB_TESTS": "1",
+    "GH_CONFIG_DIR": "/run/agency-gh",
+    "GIT_AUTHOR_NAME": "lolo-agency-agent[bot]",
+    "GIT_AUTHOR_EMAIL": "374715080+lolo-agency-agent[bot]@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "lolo-agency-agent[bot]",
+    "GIT_COMMITTER_EMAIL": "374715080+lolo-agency-agent[bot]@users.noreply.github.com"
   },
   "worktree": {
     "baseRef": "head"
