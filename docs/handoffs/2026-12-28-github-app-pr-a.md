@@ -31,7 +31,8 @@ Run on 2026-12-28 on the final code, locally, with the sandbox on:
 
 - `pnpm lint` and `pnpm typecheck`: clean.
 - Guard suite, with the real HOME and with an empty one: 1714 tests each, 1713 pass, 0 fail, 1 todo
-  (R6). The corpus has 1643 case runs. 53 of the new ones failed before the change.
+  (R6). With the new cases added and the guard not yet changed, 53 tests failed (one of them is
+  the suite that contains the others).
 - Mutation, default mode: 40 rules, 1455 mutant case runs, no survivors.
 - Mutation, `--full`: 65720 mutant case runs, no survivors, and it agrees with the default mode.
 - `tests/ops`: 56 tests pass. Eight copies of `mint.sh`, each broken on purpose (tracing on, GitHub's

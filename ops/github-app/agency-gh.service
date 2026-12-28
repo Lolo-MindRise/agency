@@ -16,7 +16,7 @@ RestartSec=15
 
 # Its own user, so no process of Manuel's can touch it. The group is the primary group of
 # the user whose agents read the token; on a machine with another one, override it with a
-# drop-in (runbook, step 6).
+# drop-in (runbook, part 10).
 User=agency-mint
 Group=lolo
 UMask=0027
