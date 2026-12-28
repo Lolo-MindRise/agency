@@ -635,6 +635,26 @@ To remove the minter from a machine you keep, see [part 14](#14-undo), row 4.
 the ruleset refuses the App even after you approve. Before you merge, check that `guard-mutation` is
 not red, that the base is `main`, and that the approval is yours: the App's review also counts as one.
 
+### Merge from the terminal
+
+With the ruleset on, `gh pr merge` needs `--admin`, even when the PR is approved: that is how gh uses
+your bypass. **`--admin` asks GitHub to skip every rule it lets you skip, so check first, every time:**
+
+```bash
+read -r -p 'Number of the PR: ' N
+gh pr view "$N" --json baseRefName,reviewDecision,latestReviews,statusCheckRollup --jq '{base: .baseRefName, reviewDecision, approvedBy: [.latestReviews[] | select(.state == "APPROVED") | .author.login], checks: [.statusCheckRollup[] | "\(.name): \(.conclusion)"]}'
+```
+
+> `"reviewDecision":"APPROVED"`, `"base":"main"`, `"approvedBy"` includes `Lolo-MindRise`, and every check says `SUCCESS`. **If any of them differs, do not merge.**
+
+```bash
+gh pr merge "$N" --merge --admin
+```
+
+> `Merged pull request …`
+
+### When something is in the way
+
 | Situation | What to do |
 | --- | --- |
 | You opened a PR yourself | Close it and ask the agent to open one from the same branch |
