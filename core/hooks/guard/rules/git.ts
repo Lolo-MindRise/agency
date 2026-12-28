@@ -105,7 +105,7 @@ const NETWORK_VALUES: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * git clone, fetch, pull, ls-remote, push, remote add/set-url and submodule add with the
- * URL of another GitHub repository: git uses the same broad gh token as gh.
+ * URL of another GitHub repository: git uses the same gh token as gh.
  */
 function gitScope(inv: GitInv, s: string, ctx: RuleCtx, at: string): void {
   const reach = NETWORK_SUBS[s];
@@ -116,7 +116,7 @@ function gitScope(inv: GitInv, s: string, ctx: RuleCtx, at: string): void {
   if (s === 'remote' && action !== 'add' && action !== 'set-url') return;
   if (s === 'submodule' && action !== 'add') return;
   const ask = (msg: string): void =>
-    add(ctx, 'G-R1-git-scope', 'ask', `${msg}; git uses the gh token, which reaches every repository Manuel can see, so git outside ${ctx.config.githubRepo} needs Manuel${at}.`);
+    add(ctx, 'G-R1-git-scope', 'ask', `${msg}; agents work only in ${ctx.config.githubRepo}, so git outside it needs Manuel${at}.`);
   // Where the URL can be: clone/ls-remote/fetch/pull/push take it first; remote add|set-url
   // takes it third (after the name), submodule add second.
   const candidates = positional.slice(0, reach);
