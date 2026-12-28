@@ -1,0 +1,20 @@
+# Runs agency-gh.service every 5 minutes (ADR-0003). A token lasts an hour, so the current
+# one always has at least 55 minutes left while the computer is awake.
+[Unit]
+Description=Refresh the GitHub App token that agency agents use
+
+[Timer]
+# Wall-clock time, not a monotonic timer: those pause while the computer sleeps. After a
+# sleep, systemd runs a missed time at once if the clock has moved on. If WSL wakes with its
+# clock behind, nothing looks missed, and the next run comes within 5 minutes: that is why
+# the interval is short.
+OnCalendar=*:0/5
+# After WSL was shut down for longer than the interval, run at once.
+Persistent=true
+# After any start of WSL: /run is empty then.
+OnBootSec=1s
+# The default accuracy is a minute.
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

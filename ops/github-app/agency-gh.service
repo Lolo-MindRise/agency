@@ -1,0 +1,59 @@
+# Mints a one-hour GitHub App token for this machine's agents (ADR-0003).
+# Installed in /etc/systemd/system/ by Manuel (docs/runbooks/github-app.md); started by
+# agency-gh.timer.
+[Unit]
+Description=Mint the GitHub App token that agency agents use
+Documentation=https://github.com/Lolo-MindRise/agency/blob/main/docs/runbooks/github-app.md
+# Retrying forever is safe: only exit code 75 (network, GitHub outage) retries, every 15 s.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/agency-app/mint.sh
+TimeoutStartSec=90
+RestartForceExitStatus=75
+RestartSec=15
+
+# Its own user, so no process of Manuel's can touch it. The group is the primary group of
+# the user whose agents read the token; on a machine with another one, override it with a
+# drop-in (runbook, step 6).
+User=agency-mint
+Group=lolo
+UMask=0027
+
+# Root hands over the key; only this service can read the copy.
+LoadCredential=app-key:/etc/agency-app/private-key.pem
+# CLIENT_ID=..., not a secret.
+EnvironmentFile=/etc/agency-app/app.env
+
+# /run/agency-gh, in memory. Without Preserve, systemd would delete it (and the token) as
+# soon as the script ends, because a oneshot service stops then.
+RuntimeDirectory=agency-gh
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+
+# The script needs the network and that folder, nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# No core dump could hold the key or a token.
+LimitCORE=0

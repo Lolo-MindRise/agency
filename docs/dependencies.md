@@ -46,6 +46,21 @@ No dependency runs install scripts; pnpm's build-script allow list is empty.
 Each SHA was checked against its tag with `git ls-remote` on 2026-12-21 (output in the
 phase 1 PR). Dependabot or Renovate, to keep them current, is out of scope for phase 1.
 
+## GitHub App token minter (ADR-0003)
+
+Used by `ops/github-app/mint.sh` on each machine where agents push, and by its tests in CI.
+All of them already come with Ubuntu; nothing is installed for this. They are not pinned:
+the system's own updates keep them patched.
+
+| Name | Version checked | Why | Alternatives | Licence |
+| --- | --- | --- | --- | --- |
+| GitHub App `lolo-agency-agent` | external service | The agents' identity on GitHub, limited to this repository | A bot account (cannot use a fine-grained token as a collaborator); the fine-grained token of plan 0003 (acts as Manuel) | GitHub's terms |
+| bash | system | Runs the script. The minter runs as its own user, so it must not depend on Node, which lives in Manuel's home folder | Node, Python | GPL-3.0 |
+| openssl | 3.5.5 | Signs the JWT with the App's key | a JWT library | Apache-2.0 |
+| curl | 8.18.0 (needs 7.84 for `%header{}`) | Calls the GitHub API; reads the credential from standard input, never from an argument | wget (no equivalent) | curl |
+| jq | 1.8.1 | Reads and checks GitHub's answers | `sed`, which cannot check JSON | MIT |
+| systemd | 259 | Runs the script on a timer, keeps the key from everyone but root | cron (no key hand-over, no catch-up after a sleep) | LGPL-2.1 |
+
 ## Package store
 
 Decided 2026-12-21 (plan 0002 §10.8).
