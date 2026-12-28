@@ -8,6 +8,9 @@ fixes the guard gaps that review found; the GitHub App (section 6 (2)) moves bef
 and ADR-0002 takes effect only once both the App and PR 2b-2 are in place (section 8).
 Order: 2b-1 (merged as PR #3), 2b-1b, the App, 2b-2.
 
+**Changed on 2026-12-28 (Manuel):** section 11 says how phase 2 closes, and untracked-file
+detection (A1b, with D2 and step 2b-2.3) is deferred.
+
 Phase 2b has three PRs:
 
 - **PR 2b-1** (`feat/phase-2b-1`): the live guard gaps B2, B4, B5 and B6, the token-path
@@ -77,7 +80,7 @@ Until ADR-0002 takes effect (section 8), every commit and push is asked first.
 
 ## 2. Scope decisions
 
-- **Untracked-file detection (A1b)** stays only if its cost passes the gate in step 2b-2.3 (D2).
+- **Untracked-file detection (A1b)** is deferred (2026-12-28, section 11).
 - **No UserPromptSubmit block while tripped:** PreToolUse already denies every non-read
   tool; blocking prompts would only lock Manuel out of the session.
 - **`.env` created mid-session (B3):** a live test, then documentation; no code.
@@ -361,6 +364,10 @@ Nearly all of them were in `main` before PR #3 too. Each one was first a failing
 
 ### A1b. Untracked and ignored files (N3 detection)
 
+**Deferred (2026-12-28, section 11).** 2b-2 builds the post-check without it: the snapshot
+has no untracked list, and B1 records exact text targets only. The design is kept for the
+later decision.
+
 - **Design:** for Bash and MCP calls, compare `git status --porcelain=v2 -z --ignored`
   before and after, plus size, mtime and inode of each untracked file, for the repo and
   each worktree. A lost or changed file that the agent did not create and that is not
@@ -556,7 +563,7 @@ effect without it.
 | # | Decision |
 |---|---|
 | D1 | The post-check compares against a snapshot taken before each call |
-| D2 | Untracked-file detection stays if the Bash median overhead is under 150 ms per hook; otherwise it becomes a warning at the next call |
+| D2 | Deferred with A1b on 2026-12-28 (section 11). Was: untracked-file detection stays if the Bash median overhead is under 150 ms per hook; otherwise it becomes a warning at the next call |
 | D3 | A crash of the post-check trips |
 | D4 | The tripwire covers the whole project: all sessions, subagents and new sessions |
 | D5 | §10.2.1's blanket `.claude/**` CI failure is replaced by baseline checks and the installed-guard check |
@@ -606,10 +613,28 @@ answered; then Manuel creates and installs the App and turns on the required rev
 | 2b-2.0 | **Spike, no production code:** in a throwaway clone with `claude -p` and `VAULT_SUMMARIZER=1`: `tool_use_id` in PostToolUse, which event a non-zero Bash exit fires, background-job timing, `onFailure` on PostToolUse, `continue: false`, hooks on `!`, bypass mode and the setting that disables it, settings `env` in hooks and `~` in `env`; the scoped PAT with `git push`, `gh pr create`, `gh pr checks`, `gh run view`; snapshot cost with 0, 1 and 3 worktrees | **Yes** |
 | 2b-2.1 | A3 `cli.ts`, A2 tripwire check in PreToolUse | No |
 | 2b-2.2 | A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip; B1 | No |
-| 2b-2.3 | A1b and the cost gate (D2) | No |
+| 2b-2.3 | (deferred: A1b and its cost gate, section 11) | — |
 | 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; D7: the guard lets agents run `guard-sync --check` | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown; Manuel applies them, runs guard-sync, restarts | **Yes** |
 | 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed), B3, the token checks | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
+
+## 11. How phase 2 closes (Manuel, 2026-12-28)
+
+Phase 2 closes when PR 2b-2 is merged and all of these hold:
+
+| # | Criterion |
+|---|---|
+| a | The GitHub App works, and a merge into `main` without Manuel's approval is tested and fails |
+| b | The post-check and the tripwire pass the live smoke test (step 2b-2.8) |
+| c | A second independent review finds no way to reach `main`, the tokens, the supply-chain settings or the agents' permissions. If it finds one, it is fixed and the review is repeated |
+| d | Lesser findings go to a list, each with its severity |
+
+- **A1b (untracked-file detection) is deferred.** It is decided again before any unattended
+  night run, at the close of phase 4.
+- **To be settled in 2b-2:** the conflict between the post-check and normal edits to
+  `.github/workflows/**` and `tests/policy/**` (section 5): the post-check trips on a change
+  there unless the guard asked on that call, and the guard does not ask (ADR-0002,
+  amendment 2).
