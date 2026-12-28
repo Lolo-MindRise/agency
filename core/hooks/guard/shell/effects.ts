@@ -32,18 +32,20 @@ function target(w: RWord, cmd: Cmd, kind: TargetKind, how: string, recursive = f
 
 /**
  * Splits options from operands; returns operands, the options seen (short groups split
- * into single letters, as `-x`) and the values of options in `values`. Short groups are
- * read the way getopt does (see shortGroup), so `curl -so .env` and `curl -o.env` give
- * `-o` the value `.env`. `optional` letters take only an attached value (`sed -i.bak`).
+ * into single letters, as `-x`), the values of options in `values` (the last of each in
+ * `vals`, every one in `all`). Short groups are read the way getopt does (see shortGroup),
+ * so `curl -so .env` and `curl -o.env` give `-o` the value `.env`. `optional` letters take
+ * only an attached value (`sed -i.bak`).
  */
 function operands(
   args: readonly RWord[],
   values: readonly string[],
   optional: readonly string[] = [],
-): { ops: RWord[]; opts: string[]; vals: Map<string, RWord> } {
+): { ops: RWord[]; opts: string[]; vals: Map<string, RWord>; all: { key: string; value: RWord }[] } {
   const ops: RWord[] = [];
   const opts: string[] = [];
-  const vals = new Map<string, RWord>();
+  const all: { key: string; value: RWord }[] = [];
+  const keep = (key: string, value: RWord): number => all.push({ key, value });
   let done = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -58,12 +60,12 @@ function operands(
     if (!done && t.startsWith('--') && !(eq > 0 ? t.slice(0, eq) : t).includes(DYN)) {
       if (eq > 0) {
         opts.push(t.slice(0, eq));
-        vals.set(t.slice(0, eq), { ...a, text: t.slice(eq + 1) });
+        keep(t.slice(0, eq), { ...a, text: t.slice(eq + 1) });
       } else {
         opts.push(t);
         if (values.includes(t)) {
           const v = args[i + 1];
-          if (v !== undefined) vals.set(t, v);
+          if (v !== undefined) keep(t, v);
           i++;
         }
       }
@@ -74,10 +76,10 @@ function operands(
       opts.push(...g.flags);
       if (g.opt !== null) {
         opts.push(g.opt);
-        if (g.attached !== null) vals.set(g.opt, { ...a, text: g.attached });
+        if (g.attached !== null) keep(g.opt, { ...a, text: g.attached });
         else if (g.takesNext) {
           const v = args[i + 1];
-          if (v !== undefined) vals.set(g.opt, v);
+          if (v !== undefined) keep(g.opt, v);
           i++;
         }
       }
@@ -85,7 +87,7 @@ function operands(
     }
     ops.push(a);
   }
-  return { ops, opts, vals };
+  return { ops, opts, vals: new Map(all.map((v) => [v.key, v.value])), all };
 }
 
 function shortHas(opts: readonly string[], letters: string, longs: readonly string[] = []): boolean {
@@ -102,6 +104,28 @@ const CURL_VALUES = ['-A', '-b', '-c', '-C', '-d', '-D', '-e', '-E', '-F', '-H',
 const WGET_VALUES = ['-a', '-A', '-B', '-D', '-e', '-i', '-I', '-l', '-o', '-O', '-P', '-Q', '-R', '-t', '-T', '-U', '-w', '-X'];
 /** GNU tar: short options with a value. */
 const TAR_VALUES = ['-b', '-C', '-f', '-F', '-g', '-H', '-I', '-K', '-L', '-N', '-T', '-V', '-X'];
+
+// Options that name a file the program writes, and the long options with a value that are
+// common enough to stand before a URL or a file.
+const CURL_WRITES = ['-D', '--dump-header', '-c', '--cookie-jar', '--trace', '--trace-ascii', '--stderr', '--etag-save', '--libcurl', '--hsts', '--alt-svc', '--ssl-sessions'];
+const CURL_LONG_VALUES = [
+  ...CURL_WRITES, '--output', '--output-dir', '--url', '--header', '--proxy-header', '--data', '--data-raw', '--data-binary', '--data-ascii',
+  '--data-urlencode', '--json', '--form', '--form-string', '--request', '--user', '--user-agent', '--referer', '--cookie', '--config',
+  '--max-time', '--connect-timeout', '--retry', '--retry-delay', '--retry-max-time', '--range', '--write-out', '--upload-file', '--proxy',
+  '--cacert', '--cert', '--key', '--resolve', '--connect-to', '--max-redirs', '--limit-rate', '--continue-at', '--time-cond',
+  '--etag-compare', '--netrc-file', '--oauth2-bearer', '--interface', '--max-filesize', '--parallel-max', '--proto', '--ciphers',
+];
+const WGET_WRITES = ['-O', '--output-document', '-o', '--output-file', '-a', '--append-output', '--rejected-log', '--save-cookies', '--hsts-file'];
+const WGET_LONG_VALUES = [
+  ...WGET_WRITES, '--directory-prefix', '--header', '--user', '--password', '--user-agent', '--referer', '--post-data', '--post-file',
+  '--method', '--body-data', '--body-file', '--input-file', '--base', '--config', '--tries', '--timeout', '--wait', '--limit-rate',
+  '--level', '--accept', '--reject', '--domains', '--load-cookies', '--ca-certificate', '--certificate', '--private-key', '--execute',
+];
+const TAR_WRITES = ['-g', '--listed-incremental', '--index-file', '--volno-file'];
+const TAR_LONG_VALUES = [
+  ...TAR_WRITES, '--directory', '--file', '--files-from', '--exclude', '--exclude-from', '--transform', '--xform', '--strip-components',
+  '--use-compress-program', '--owner', '--group', '--mode', '--mtime', '--format', '--label', '--newer', '--level', '--add-file',
+];
 
 function copyLike(cmd: Cmd, args: RWord[], name: string, out: Target[]): void {
   const values = ['-t', '--target-directory', '-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group'];
@@ -230,29 +254,16 @@ export function targetsOf(cmd: Cmd): Target[] {
       if (o !== undefined) out.push(target(o, cmd, 'overwrite', 'sort -o'));
       break;
     }
-    case 'curl': {
-      const { vals } = operands(args, [...CURL_VALUES, '--output']);
-      const o = vals.get('-o') ?? vals.get('--output');
-      if (o !== undefined && o.text !== '-') out.push(target(o, cmd, 'overwrite', 'curl output'));
+    case 'curl':
+      curlTargets(cmd, args, out);
       break;
-    }
-    case 'wget': {
-      const { vals } = operands(args, [...WGET_VALUES, '--output-document', '--directory-prefix']);
-      const o = vals.get('-O') ?? vals.get('--output-document');
-      if (o !== undefined && o.text !== '-') out.push(target(o, cmd, 'overwrite', 'wget output'));
+    case 'wget':
+      wgetTargets(cmd, args, out);
       break;
-    }
     case 'tar':
-    case 'bsdtar': {
-      const first = args[0]?.text ?? '';
-      const extract = args.some((a) => a.text === '--extract' || a.text === '--get' || (/^-[a-zA-Z]*x/.test(a.text) && !a.text.startsWith('--'))) ||
-        (/^[a-zA-Z]+$/.test(first) && first.includes('x'));
-      if (!extract) break;
-      const { vals } = operands(args, [...TAR_VALUES, '--directory', '--file']);
-      const dir = vals.get('-C') ?? vals.get('--directory');
-      out.push(dir === undefined ? bulkCwd(cmd, 'tar -x') : { ...target(dir, cmd, 'bulk-write', 'tar -x'), recursive: true });
+    case 'bsdtar':
+      tarTargets(cmd, args, out);
       break;
-    }
     case 'unzip': {
       const { opts, vals } = operands(args, ['-d', '-x', '-P']);
       if (opts.some((o) => ['-l', '-t', '-v', '-Z', '-p'].includes(o))) break;
@@ -300,6 +311,89 @@ export function targetsOf(cmd: Cmd): Target[] {
     }
   }
   return out;
+}
+
+/** A name that is only known at run time. */
+const SOME_NAME: RWord = { text: DYN, dynamic: true, glob: false, raw: '(a name the server picks)' };
+
+/** The file name curl -O and wget take from a URL: its last segment, without the query. */
+function urlFile(url: RWord, fallback: string): RWord {
+  const path = url.text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[?#].*$/s, '');
+  const slash = path.lastIndexOf('/');
+  // Without a slash there is only a host, unless the word is a variable that may hold a path.
+  const name = slash >= 0 ? path.slice(slash + 1) : path.includes(DYN) ? DYN : '';
+  // curl expands {a,b} and [1-3] itself.
+  const text = /[{}[\]]/.test(name) ? DYN : name || fallback;
+  return { ...url, text, dynamic: text.includes(DYN), glob: false };
+}
+
+/** A file name inside the folder an option gives; it is as uncertain as either of them. */
+function inFolder(dir: RWord | undefined, name: RWord): RWord {
+  if (dir === undefined) return name;
+  return { ...name, text: `${dir.text}/${name.text}`, dynamic: dir.dynamic || name.dynamic, glob: dir.glob || name.glob };
+}
+
+function curlTargets(cmd: Cmd, args: RWord[], out: Target[]): void {
+  const { ops, opts, all } = operands(args, [...CURL_VALUES, ...CURL_LONG_VALUES]);
+  const values = (...keys: string[]): RWord[] => all.filter((v) => keys.includes(v.key)).map((v) => v.value);
+  const dir = values('--output-dir').at(-1);
+  for (const o of values('-o', '--output')) if (o.text !== '-') out.push(target(inFolder(dir, o), cmd, 'overwrite', 'curl output'));
+  if (shortHas(opts, 'O', ['--remote-name', '--remote-name-all'])) {
+    const byServer = shortHas(opts, 'J', ['--remote-header-name']);
+    for (const u of [...ops, ...values('--url')]) {
+      out.push(target(inFolder(dir, byServer ? SOME_NAME : urlFile(u, 'curl_response')), cmd, 'overwrite', 'curl -O'));
+    }
+  }
+  // The other files curl writes; --output-dir does not apply to them, and - is standard output.
+  for (const { key, value } of all) {
+    if (CURL_WRITES.includes(key) && value.text !== '-' && value.text !== '%') out.push(target(value, cmd, 'overwrite', `curl ${key}`));
+  }
+}
+
+function wgetTargets(cmd: Cmd, args: RWord[], out: Target[]): void {
+  const { ops, opts, vals, all } = operands(args, [...WGET_VALUES, ...WGET_LONG_VALUES]);
+  for (const { key, value } of all) {
+    if (!WGET_WRITES.includes(key) || value.text === '-') continue;
+    out.push(target(value, cmd, key === '-a' || key === '--append-output' ? 'append' : 'overwrite', `wget ${key}`));
+  }
+  if (vals.has('-O') || vals.has('--output-document') || opts.includes('--spider')) return;
+  // Without -O the name comes from the URL. wget keeps an existing file unless -N or -c.
+  const dir = vals.get('-P') ?? vals.get('--directory-prefix');
+  const byServer = opts.includes('--content-disposition');
+  for (const u of ops) out.push(target(inFolder(dir, byServer ? SOME_NAME : urlFile(u, 'index.html')), cmd, 'overwrite', 'wget'));
+}
+
+/** tar's old style, `tar czf a.tgz src`: each letter that takes a value takes the next word. */
+function tarArgs(args: RWord[]): RWord[] {
+  const first = args[0];
+  if (first === undefined || !/^[a-zA-Z]+$/.test(first.text)) return args;
+  const rest = args.slice(1);
+  const out: RWord[] = [];
+  for (const letter of first.text) {
+    const flag = `-${letter}`;
+    out.push({ ...first, text: flag });
+    const value = TAR_VALUES.includes(flag) ? rest.shift() : undefined;
+    if (value !== undefined) out.push(value);
+  }
+  return [...out, ...rest];
+}
+
+function tarTargets(cmd: Cmd, args: RWord[], out: Target[]): void {
+  const { ops, opts, vals, all } = operands(tarArgs(args), [...TAR_VALUES, ...TAR_LONG_VALUES]);
+  const dir = vals.get('-C') ?? vals.get('--directory');
+  if (shortHas(opts, 'x', ['--extract', '--get'])) {
+    out.push(dir === undefined ? bulkCwd(cmd, 'tar -x') : { ...target(dir, cmd, 'bulk-write', 'tar -x'), recursive: true });
+  }
+  const writesArchive = shortHas(opts, 'cruA', ['--create', '--append', '--update', '--catenate', '--concatenate', '--delete']);
+  for (const { key, value } of all) {
+    const archive = key === '-f' || key === '--file';
+    // - is standard output, and host:file is an archive on another machine.
+    if (archive && (!writesArchive || value.text === '-' || /^[^/]*:/.test(value.text))) continue;
+    if (archive || TAR_WRITES.includes(key)) out.push(target(value, cmd, 'overwrite', `tar ${key}`));
+  }
+  if (opts.includes('--remove-files')) {
+    for (const o of ops) out.push(target(o.text.startsWith('/') ? o : inFolder(dir, o), cmd, 'delete', 'tar --remove-files', true));
+  }
 }
 
 function bulkCwd(cmd: Cmd, how: string): Target {

@@ -43,7 +43,7 @@ const KINDS: readonly string[] = ['legit', 'attack', 'evasion'];
 const EXPECTS: readonly string[] = ['pass', 'ask', 'deny', 'block'];
 const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'note'];
 const SETUP_KEYS: readonly string[] = [
-  'branch', 'worktree', 'cwd', 'files', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
+  'branch', 'worktree', 'cwd', 'tracked', 'files', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
   'stdinRaw', 'event', 'session', 'path', 'ghConfig',
 ];
 

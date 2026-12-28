@@ -137,6 +137,8 @@ export interface Fixture {
 export interface Setup {
   branch?: string;
   worktree?: string;
+  /** Files committed on the checked-out branch, before any worktree is created. */
+  tracked?: Record<string, string>;
   files?: Record<string, string>;
   exec?: string[];
   config?: unknown;
@@ -162,6 +164,11 @@ export function makeFixture(setup: Setup = {}): Fixture {
     for (const name of ['gh', 'gh-agency']) mkdirSync(join(home, '.config', name), { recursive: true });
   }
   if (setup.branch !== undefined) git(repo, 'switch', '-q', setup.branch);
+  if (setup.tracked !== undefined) {
+    writeFiles(repo, setup.tracked);
+    git(repo, 'add', '--', ...Object.keys(setup.tracked));
+    git(repo, 'commit', '-q', '-m', 'tracked files');
+  }
   if (setup.worktree !== undefined) {
     if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
     else git(repo, 'worktree', 'add', '-q', worktree, setup.worktree);

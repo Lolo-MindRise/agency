@@ -67,6 +67,8 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 - `worktree`: create `.claude/worktrees/w1`; the value is the branch to check out in it
   (`"new"` creates `feat/w1` from the current branch).
 - `cwd`: `repo` (default), `worktree`, or a path below either (`repo/src`, `worktree/src`).
+- `tracked`: `{ "path": "content" }`, committed on the checked-out branch before the call, so
+  the untracked-file rule does not also catch the case.
 - `files`: `{ "path": "content" }`, created before the call (untracked unless ignored).
   Keys starting with `worktree/` go into the worktree.
 - `exec`: paths to mark executable.

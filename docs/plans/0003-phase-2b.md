@@ -232,6 +232,13 @@ HOME) and both mutation modes.
 - **Tracked fixture key:** a `tracked` setup key that commits files into the fixture repo.
   The `G-N1-runtime-file` cases use it for `.nvmrc`, so that `G-N3-untracked` no longer
   also catches 9 of them, which hides whether the new rule alone holds in a real repo.
+- **As built (2026-12-28), also counted:** curl `--etag-save`, `--libcurl`, `--hsts`,
+  `--alt-svc` and `--ssl-sessions`, and every `-o` instead of the last; wget's own file name
+  from the URL, `--rejected-log`, `--save-cookies` and `--hsts-file`; the archive tar
+  creates or changes (`tar -cf`), `--index-file`, `--volno-file` and `--remove-files`, with
+  tar's options without a dash read in order.
+- **Limits:** a curl or wget config file (`-K`, `--config`) and wget's recursive downloads
+  are not read.
 - **Noted, not planned:** `chmod -w file` reads the mode as an option.
 
 ### PR 2b-1 also carries
