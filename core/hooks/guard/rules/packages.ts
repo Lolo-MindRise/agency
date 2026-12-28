@@ -8,7 +8,7 @@ import { add, where, type RuleCtx } from './context.ts';
 export const SUPPLY_CHAIN_KEYS: ReadonlySet<string> = new Set([
   'registry', 'registries', 'minimumreleaseage', 'minimumreleaseageexclude', 'onlybuiltdependencies',
   'onlybuiltdependenciesfile', 'neverbuiltdependencies', 'ignoredbuiltdependencies', 'allowbuilds', 'allowbuild',
-  'dangerouslyallowallbuilds', 'overrides', 'patcheddependencies', 'packageextensions', 'trustpolicy',
+  'permissions', 'dangerouslyallowallbuilds', 'overrides', 'patcheddependencies', 'packageextensions', 'trustpolicy',
   'trustpolicyexclude', 'trustpolicyignoreafter', 'strictdepbuilds', 'verifystoreintegrity', 'ignorescripts',
   'unsafeperm', 'scriptshell', 'nodeoptions', 'userconfig', 'globalconfig', 'pnpmfile', 'globalpnpmfile',
   'ignorepnpmfile', 'allowedunsafebuilds', 'storedir', 'cachedir',
@@ -36,6 +36,8 @@ function badFlag(t: string): boolean {
     key = key.slice(0, eq);
   }
   if (key.startsWith('config.')) return true;
+  // --permissions.esbuild.build=true sets a value under the key.
+  if (SUPPLY_CHAIN_KEYS.has(normKey(key.split('.')[0] ?? '')) && key.includes('.')) return true;
   let neg = false;
   if (key.startsWith('no-')) {
     neg = true;

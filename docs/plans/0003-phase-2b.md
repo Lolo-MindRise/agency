@@ -121,6 +121,19 @@ HOME) and both mutation modes.
   - **`exec` runs in the selected folder** (`-C`, `--filter`, `-r`), so its paths resolve there.
   - **Also denied (N1):** `audit --fix`, `--ignore` and `--ignore-unfixable`,
     `--trust-lockfile`, `--npmrc-auth-file`, `--pnpr-server` and the proxy options.
+  - **The `permissions` setting** (pnpm 12, takes precedence over `allowBuilds`) is an N1
+    key, denied in edits, flags and variables.
+  - **Open for Manuel:** pnpm 12.30.1 also reads these from a project's
+    `pnpm-workspace.yaml`, and the guard does not cover them yet:
+    - `include` (loads settings, `allowBuilds` among them, from another file), `bootConfig`
+      and `configDependencies`;
+    - `minimumReleaseAgeStrict`, `minimumReleaseAgeIgnoreMissingTime`, `referenceTime`,
+      `trustLockfile`, `blockExoticSubdeps`, `lockfile`, `frozenLockfile` and
+      `strictStorePkgContentCheck`;
+    - `namedRegistries`, `pnprServer`, `nodeDownloadMirrors`, `ghReleaseTools`, `strictSsl`,
+      `ca`, `cafile` and the proxy settings;
+    - `sideEffectsCache` (restores built artifacts from a server), `skills`, `pmOnFail`,
+      `runtimeOnFail` and `audit`.
   - The tables live in `core/hooks/guard/shell/pnpm.ts`; `tests/guard/pnpm.test.ts` compares
     them with the help pages and runs the behaviour above.
 
