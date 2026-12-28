@@ -75,8 +75,9 @@ Until ADR-0002 takes effect (section 8), every commit and push is asked first.
 - **Branch restrictions are for organizations only:** "You can enable branch restrictions
   in public repositories owned by a GitHub Free organization and in all repositories owned
   by an organization using GitHub Team or GitHub Enterprise Cloud." This repository is
-  user-owned (checked: owner type `User`, public), so nothing can restrict who presses
-  merge on it.
+  user-owned (checked: owner type `User`, public), so that setting is not available on it.
+  **Corrected on 2026-12-28:** this said that nothing can restrict who merges here. A repository
+  ruleset can, with "Restrict updates" (ADR-0003, tests T5b and T6b).
 
 ## 2. Scope decisions
 
@@ -533,9 +534,8 @@ effect without it.
     the sandbox (a hook runs outside the sandbox; a git credential helper does not);
   - how Manuel's own PRs get approved under 1 required review on a single-human repo
     (admin bypass with `enforce_admins` off, or another arrangement);
-  - who may press merge after an approval: on a user-owned repo nothing restricts it
-    (section 1). Moving the repository to a free organization would allow branch
-    restrictions, since it is public.
+  - who may press merge after an approval. **Answered on 2026-12-28:** only Manuel, through the
+    ruleset `main-only-manuel` (ADR-0003). No organization is needed.
 
 ## 7. Threats that remain open after 2b
 

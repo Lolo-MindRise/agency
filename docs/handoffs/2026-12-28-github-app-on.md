@@ -1,4 +1,4 @@
-# 2026-12-28: GitHub App switched on, live tests T0 to T6b (PR B)
+# 2026-12-28: GitHub App switched on, live tests (PR B)
 
 Branch: `chore/github-app-on`, PR B is #6. Decision: ADR-0003 (still Proposed). Steps:
 `docs/runbooks/github-app.md`. Previous handoff: `2026-12-28-github-app-pr-a.md`.
@@ -18,8 +18,8 @@ Branch: `chore/github-app-on`, PR B is #6. Decision: ADR-0003 (still Proposed). 
 - PR #7 (`test/app-approval`), opened by Manuel. The App approved it at 13:43:37 UTC and merged it
   at 13:43:39 UTC (merge commit `9e36060`).
 - The code owner review did not stop it, although `.github/CODEOWNERS` is `*` with Manuel as the
-  only owner. So ADR-0003, decision 4 and "Why a code owner's review", does not hold as written.
-  Why GitHub accepted the App's approval is not known.
+  only owner. Manuel was also the PR's author, so could not approve it, and the App's approval was
+  enough. ADR-0003 is corrected ("Why a ruleset: test T6").
 - Only `docs/test-app-approval.md` reached `main`. This PR deletes it.
 
 ## The fix
@@ -41,6 +41,9 @@ Repository admin role, for pull requests only. The App is not an administrator.
 | T6: the App approves and merges Manuel's PR #7 | **Fail**: it merged | Manuel (reported); the approval and the merge by the App also seen by the agent |
 | T6b: the same on PR #8, with the ruleset | Pass: HTTP 405, "Cannot update this protected ref" | Manuel (reported); the agent saw #8 approved by the App and not merged |
 | T5b: the App merges PR #6 after Manuel's approval | Pass: refused by the ruleset. Both queued `merge-async` requests ended as `failed` | Manuel (reported); the agent saw #6 approved by Manuel and still open |
+| T7: a new push (`08875e6`) after Manuel's approval | Pass: the approval was dismissed at 14:07:16 UTC and `reviewDecision` went from `APPROVED` to `REVIEW_REQUIRED` | Agent |
+| T8, first half: Manuel pushes last (`3399717`) and approves that commit at 14:17:35 UTC | Pass: with the approval in place and `verify` green, `reviewDecision` stayed `REVIEW_REQUIRED` and the PR `BLOCKED` | Agent |
+| T8, second half: the agent pushes again and Manuel approves | Pending | |
 
 ## Changes after the tests (the push for T7)
 
@@ -53,7 +56,8 @@ Repository admin role, for pull requests only. The App is not an administrator.
 
 ## Not verified
 
-- T4 (clock after a sleep), T7 to T11.
+- **T4 (clock after a sleep), T9 (change of base branch) and T10 (a long session) are pending.
+  ADR-0003 stays Proposed until their results are recorded in a follow-up PR.**
 - The bypass list of `main-only-manuel`, and the new script against it: only an administrator's login
   can read it.
 
@@ -61,4 +65,6 @@ Repository admin role, for pull requests only. The App is not an administrator.
 
 1. Manuel: `node scripts/check-branch-protection.ts Lolo-MindRise/agency` from this branch. Expect
    eleven `ok` lines, one `INFO`, no `FAIL`.
-2. T7 on this push, then T8 to T10, T4 and part 9.
+2. T8, second half: after the agent's push and `verify`, Manuel approves PR #6 again and can merge it.
+3. T4, T9 and T10. A follow-up PR records them and sets ADR-0003 to Accepted. Then the rest of part 9:
+   the old token is deleted.
