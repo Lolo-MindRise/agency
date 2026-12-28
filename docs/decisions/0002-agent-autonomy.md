@@ -1,6 +1,6 @@
 # ADR 0002: Agent autonomy on their own branches
 
-- Status: Proposed (Accepted when Manuel merges PR 2a)
+- Status: Accepted (2026-12-24). In effect once both PR 2b-2 and the repo-scoped GitHub credential (plan 0003 §6) are in place, while the conditions below hold.
 - Date: 2026-12-21
 - Decider: Manuel Cardoso
 - Plan: `docs/plans/0002-phase-2.md` (revision 3)

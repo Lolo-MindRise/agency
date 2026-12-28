@@ -11,6 +11,11 @@ these tests change (`.github/workflows/guard-mutation.yml`).
   (`sh core/hooks/guard.sh pre`). Each case gets its own copy of a fixture repo (see
   `lib/fixture.ts`) and its own state folder (`XDG_STATE_HOME`). The test `PATH` puts
   `fixtures/bin` first, so `gh` is a fake that answers PR queries without network.
+- `pnpm.test.ts` compares the guard's pnpm tables with the help of the pinned pnpm (commands,
+  aliases, subcommands, options) and runs the behaviour they assume with echo scripts. When
+  a pnpm update fails it, decide what the guard answers and update
+  `core/hooks/guard/shell/pnpm.ts`. It also finds every setting that pnpm reads and fails
+  on one that nobody has classified in `core/hooks/guard/rules/settings.ts` or as an ask.
 - `coverage.test.ts` checks the corpus against `requirements.json` and the guard's rule
   registry (`core/hooks/guard/rules/registry.ts`):
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;
@@ -63,6 +68,8 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 - `worktree`: create `.claude/worktrees/w1`; the value is the branch to check out in it
   (`"new"` creates `feat/w1` from the current branch).
 - `cwd`: `repo` (default), `worktree`, or a path below either (`repo/src`, `worktree/src`).
+- `tracked`: `{ "path": "content" }`, committed on the checked-out branch before the call, so
+  the untracked-file rule does not also catch the case.
 - `files`: `{ "path": "content" }`, created before the call (untracked unless ignored).
   Keys starting with `worktree/` go into the worktree.
 - `exec`: paths to mark executable.

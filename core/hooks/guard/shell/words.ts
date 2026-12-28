@@ -58,6 +58,47 @@ export function pathOf(w: RWord, cwd: string | null): string | null {
   return resolve(cwd, text);
 }
 
+/**
+ * True for a word that reads as a short-option group (`-so`, `-o.env`, `-o"$F"`): a dash,
+ * then a known first letter. A word whose first letter is only known at run time is not.
+ */
+export function isShortGroup(w: RWord): boolean {
+  const t = w.text;
+  return t.length > 1 && t.startsWith('-') && !t.startsWith('--') && t[1] !== DYN;
+}
+
+export interface ShortGroup {
+  /** The letters before the one that takes a value, each as `-x`. */
+  flags: string[];
+  /** The letter that takes a value, as `-x`, or null. */
+  opt: string | null;
+  /** The value attached to it (`-o.env`), or null. */
+  attached: string | null;
+  /** True when the value is the next word (`-so .env`). */
+  takesNext: boolean;
+}
+
+/**
+ * Reads a short-option group the way getopt does: letters up to the first one that takes
+ * a value, whose value is the rest of the word or, when nothing is left, the next word.
+ * `optional` letters take only an attached value (`sed -i.bak`), never the next word. A
+ * letter only known at run time ends the group: the guard cannot tell what follows it.
+ */
+export function shortGroup(text: string, values: readonly string[], optional: readonly string[] = []): ShortGroup {
+  const flags: string[] = [];
+  for (let j = 1; j < text.length; j++) {
+    const ch = text[j] ?? '';
+    if (ch === DYN) break;
+    const o = `-${ch}`;
+    if (values.includes(o) || optional.includes(o)) {
+      const rest = text.slice(j + 1);
+      return { flags, opt: o, attached: rest === '' ? null : rest, takesNext: rest === '' && values.includes(o) };
+    }
+    flags.push(o);
+  }
+  return { flags, opt: null, attached: null, takesNext: false };
+}
+
 /** The folder part of a path pattern before its first wildcard. */
 export function literalPrefix(path: string): string {
   const star = path.search(/[*?[{]/);

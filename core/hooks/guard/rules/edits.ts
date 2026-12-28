@@ -3,9 +3,9 @@
 // fields, N1 supply-chain settings).
 import { readFileSync } from 'node:fs';
 import { basename, relative } from 'node:path';
-import { add, type RuleCtx } from './context.ts';
-import { LOCKFILES, SUPPLY_CHAIN_FILES } from './files.ts';
-import { isSupplyChainKey, normKey } from './packages.ts';
+import { add, checkoutRoots, type RuleCtx } from './context.ts';
+import { isSupplyChainFile, LOCKFILES } from './files.ts';
+import { difference, isPnpmSettingsFile, normKey, settingsChange } from './settings.ts';
 
 const DEP_FIELDS = [
   'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies',
@@ -14,7 +14,7 @@ const DEP_FIELDS = [
 const SUPPLY_CHAIN_FIELDS = ['pnpm', 'overrides', 'resolutions'];
 const SAFE_NPMRC = new Set([
   'engine-strict', 'auto-install-peers', 'save-exact', 'save-prefix', 'strict-peer-dependencies',
-  'link-workspace-packages', 'prefer-workspace-packages', 'fund', 'audit', 'loglevel', 'progress', 'package-lock',
+  'link-workspace-packages', 'prefer-workspace-packages', 'fund','loglevel', 'progress', 'package-lock',
   'shamefully-hoist', 'public-hoist-pattern', 'hoist-pattern', 'node-linker', 'resolution-mode',
   'dedupe-peer-dependents', 'color', 'update-notifier',
 ]);
@@ -46,46 +46,6 @@ function resultOf(tool: string, input: Record<string, unknown>, old: string): st
   return text;
 }
 
-function multiset(items: string[]): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const i of items) m.set(i, (m.get(i) ?? 0) + 1);
-  return m;
-}
-
-function sameMultiset(a: string[], b: string[]): boolean {
-  const x = multiset(a);
-  const y = multiset(b);
-  if (x.size !== y.size) return false;
-  for (const [k, v] of x) if (y.get(k) !== v) return false;
-  return true;
-}
-
-const YAML_KEY = /(?:^|[\s{,])["']?([A-Za-z0-9_@.:/-]+)["']?\s*:(?=\s|$|[{["'&*])/g;
-
-/** Every YAML block whose key is a supply-chain setting, with the lines nested under it. */
-function yamlBlocks(text: string): string[] {
-  const lines = text.split('\n');
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? '';
-    if (line.trimStart().startsWith('#')) continue;
-    const keys = [...line.matchAll(YAML_KEY)].map((m) => m[1] ?? '');
-    const merge = /(^|[\s{,])<<\s*:/.test(line);
-    if (!merge && !keys.some(isSupplyChainKey)) continue;
-    const indent = (/^\s*/.exec(line)?.[0] ?? '').length;
-    let block = line.trim();
-    for (let j = i + 1; j < lines.length; j++) {
-      const l = lines[j] ?? '';
-      if (l.trim() === '') continue;
-      const ind = (/^\s*/.exec(l)?.[0] ?? '').length;
-      if (ind < indent || (ind === indent && !l.trimStart().startsWith('-'))) break;
-      block += `\n${l.trim()}`;
-    }
-    out.push(block);
-  }
-  return out;
-}
-
 function npmrcLines(text: string): string[] {
   const out: string[] = [];
   for (const raw of text.split('\n')) {
@@ -106,7 +66,7 @@ export function checkEdit(tool: string, input: Record<string, unknown>, path: st
     add(ctx, 'G-R5-lockfile-edit', 'deny', `${tool} edits ${rel} by hand; lockfiles change only through an approved install.`);
     return;
   }
-  if (!SUPPLY_CHAIN_FILES.has(b) || tool === 'NotebookEdit') return;
+  if (!isSupplyChainFile(path, ctx) || tool === 'NotebookEdit') return;
   const old = readOr(path, '');
   const next = resultOf(tool, input, old);
   const denyN1 = (msg: string): void => add(ctx, 'G-N1-supply-chain-edit', 'deny', `${tool} on ${rel}: ${msg}; supply-chain exceptions are Manuel's (N1).`);
@@ -137,12 +97,16 @@ export function checkEdit(tool: string, input: Record<string, unknown>, path: st
     }
     return;
   }
-  if (b === 'pnpm-workspace.yaml' || b === 'pnpm-workspace.yml') {
-    if (!sameMultiset(yamlBlocks(old), yamlBlocks(next))) denyN1('it adds, removes or changes a supply-chain setting');
+  if (isPnpmSettingsFile(path, checkoutRoots(ctx))) {
+    const change = settingsChange(old, next);
+    if (change.act === 'deny') denyN1('it adds, removes or changes a supply-chain setting');
+    else if (change.act === 'ask') {
+      add(ctx, 'G-N1-supply-chain-edit', 'ask', `${tool} on ${rel} changes ${change.keys.join(', ')}, not on the guard's list of safe pnpm settings. This change needs Manuel: do not retry it with another tool or command.`);
+    }
     return;
   }
   if (b === '.npmrc') {
-    if (!sameMultiset(npmrcLines(old), npmrcLines(next))) denyN1('it changes a registry, script or security setting');
+    if (difference(npmrcLines(old), npmrcLines(next)).length > 0) denyN1('it changes a registry, script or security setting');
     return;
   }
   denyN1('it changes package-manager settings');

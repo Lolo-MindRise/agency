@@ -53,7 +53,7 @@ describe('guard speed', () => {
   const built = mkdtempSync(join(tmpdir(), 'guard-built-'));
   after(() => rmSync(built, { recursive: true, force: true }));
 
-  test('median decision time of the built guard for legitimate calls is under 150 ms (serial sample)', async () => {
+  test('median decision time of the built guard for legitimate calls is under 150 ms (serial sample)', async (t) => {
     buildGuard(built);
     const sh = join(built, 'guard.sh');
     const sample = cases.filter((c) => c.kind === 'legit' && c.before === undefined).slice(0, 30);
@@ -66,6 +66,8 @@ describe('guard speed', () => {
     }
     times.sort((a, b) => a - b);
     const median = times[Math.floor(times.length / 2)] ?? Infinity;
+    // Logged on every run, so CI shows the number on green runs too.
+    t.diagnostic(`guard speed: median ${median.toFixed(1)} ms, p90 ${(times[Math.floor(times.length * 0.9)] ?? Infinity).toFixed(1)} ms over ${String(times.length)} calls (limit 150 ms)`);
     assert.ok(median < 150, `median ${median.toFixed(1)} ms over ${String(times.length)} calls`);
   });
 });

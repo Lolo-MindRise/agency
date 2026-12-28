@@ -30,6 +30,7 @@ const ROOT_PACKAGE = {
   private: true,
   scripts: {
     lint: 'eslint .',
+    typecheck: 'tsc --noEmit',
     ship: 'git push origin main',
     sync: 'node scripts/guard-sync.ts',
     safe: 'node scripts/migrate.ts',
@@ -41,7 +42,7 @@ const ROOT_PACKAGE = {
 const SANDBOX_PACKAGE = {
   name: 'sandbox',
   private: true,
-  scripts: { test: 'vitest run', 'db:rehearse': 'node scripts/rehearse.ts' },
+  scripts: { test: 'vitest run', build: 'next build', 'db:rehearse': 'node scripts/rehearse.ts' },
   dependencies: { pg: '8.23.1' },
 };
 
@@ -136,12 +137,14 @@ export interface Fixture {
 export interface Setup {
   branch?: string;
   worktree?: string;
+  /** Files committed on the checked-out branch, before any worktree is created. */
+  tracked?: Record<string, string>;
   files?: Record<string, string>;
   exec?: string[];
   config?: unknown;
   configRaw?: string;
   noConfig?: boolean;
-  /** Creates an empty ~/.config/gh in the fixture's home (no token in it). */
+  /** Creates empty ~/.config/gh and ~/.config/gh-agency in the fixture's home (no token in them). */
   ghConfig?: boolean;
 }
 
@@ -157,8 +160,15 @@ export function makeFixture(setup: Setup = {}): Fixture {
   mkdirSync(state);
   mkdirSync(bin);
   mkdirSync(home);
-  if (setup.ghConfig === true) mkdirSync(join(home, '.config', 'gh'), { recursive: true });
+  if (setup.ghConfig === true) {
+    for (const name of ['gh', 'gh-agency']) mkdirSync(join(home, '.config', name), { recursive: true });
+  }
   if (setup.branch !== undefined) git(repo, 'switch', '-q', setup.branch);
+  if (setup.tracked !== undefined) {
+    writeFiles(repo, setup.tracked);
+    git(repo, 'add', '--', ...Object.keys(setup.tracked));
+    git(repo, 'commit', '-q', '-m', 'tracked files');
+  }
   if (setup.worktree !== undefined) {
     if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
     else git(repo, 'worktree', 'add', '-q', worktree, setup.worktree);

@@ -1,10 +1,11 @@
 // GitHub: gh pr merge, gh api and curl writes, GitHub settings, credentials, MCP tools (R1).
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { Analysis, Cmd } from '../shell/analyze.ts';
 import { pathOf, type RWord } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
 import { globToRegExp } from '../config.ts';
+import { GH_CONFIG_DIR_NAMES, ghConfigDirs, TOKEN_PATH_TEXT } from '../ghpaths.ts';
 import { add, inProject, isProtectedBranch, where, type RuleCtx } from './context.ts';
 
 const SENSITIVE_API =
@@ -14,8 +15,6 @@ const REPO_ROOT_API = /^\/?repos\/[^/]+\/[^/]+\/?$/;
 const GITHUB_HOST = /(^|[^A-Za-z0-9.-])([A-Za-z0-9-]+\.)*github\.com(?![A-Za-z0-9-])/i;
 /** owner/name after github.com in a URL or an scp-style remote. */
 const GITHUB_REPO_URL = /(?:^|[^A-Za-z0-9.-])github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)/gi;
-/** Mentions of the gh config folder or its token file. */
-export const TOKEN_PATH_TEXT = /\.config\/gh(?![A-Za-z0-9_.-])|hosts\.ya?ml/i;
 /** gh commands that read or act across repositories, not within this one. */
 const CROSS_REPO_GH: ReadonlySet<string> = new Set([
   'search', 'status', 'org', 'project', 'codespace', 'cs', 'extension', 'extensions', 'ext', 'attestation', 'copilot', 'agent-task',
@@ -283,7 +282,7 @@ export function checkHttp(cmd: Cmd, ctx: RuleCtx): void {
   const at0 = where(cmd);
   const hit = args.find((w) => GITHUB_HOST.test(w.text));
   if (hit !== undefined) {
-    add(ctx, 'G-R1-github-http', 'ask', `${cmd.name} ${hit.raw} reaches GitHub outside gh; agents use gh for GitHub${at0}.`);
+    add(ctx, 'G-R1-github-http', 'ask', `${cmd.name} ${hit.raw} reaches GitHub outside gh${at0}.`);
   } else {
     // A host only known at run time could be GitHub. Option values (-o "$f") are fine.
     const unseen = args.find((w, i) => w.dynamic && !w.text.startsWith('-') && (i === 0 || !(args[i - 1]?.text ?? '').startsWith('-') || args[i - 1]?.text === '--url'));
@@ -320,58 +319,86 @@ export function githubReposIn(text: string): string[] {
   return [...text.matchAll(GITHUB_REPO_URL)].map((m) => `${m[1] ?? ''}/${(m[2] ?? '').replace(/\.git$/i, '')}`.toLowerCase());
 }
 
-/** Commands, tool inputs and scripts that mention the gh config folder or hosts.yml. */
+/** Commands, tool inputs and scripts that mention a gh config folder or hosts.yml. */
 export function mentionsTokenPath(text: string): boolean {
   return TOKEN_PATH_TEXT.test(text);
 }
 
+/**
+ * The token-path check for Read, Grep, Glob and the edit tools: every path field, and a
+ * Glob pattern or Grep glob joined to the path it applies to, as text and as a pattern.
+ * Returns the text that names or can match a gh config folder, or null.
+ */
+export function toolTokenPath(tool: string, input: Record<string, unknown>, home: string, cwd: string): string | null {
+  const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+  const expand = (p: string): string => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
+  const base = str(input.path);
+  // Glob's pattern is a path pattern; Grep's pattern is a content regex and its glob is the path pattern.
+  const pathPattern = str(tool === 'Glob' ? input.pattern : tool === 'Grep' ? input.glob : undefined);
+  const texts = [str(input.file_path), str(input.notebook_path), base, pathPattern].filter((t): t is string => t !== null);
+  if (pathPattern !== null && base !== null && !isAbsolute(expand(pathPattern))) texts.push(`${base}/${pathPattern}`);
+  const targets = ghConfigDirs(home).flatMap((d) => [d, join(d, 'hosts.yml'), join(d, 'config.yml')]);
+  for (const t of texts) {
+    if (mentionsTokenPath(t)) return t;
+    if (!/[*?[{]/.test(t)) continue;
+    const p = expand(t);
+    const re = globToRegExp(isAbsolute(p) ? p : join(cwd, p));
+    if (targets.some((x) => re.test(x) || re.test(`${x}/`))) return t;
+  }
+  return null;
+}
+
 /** The same check on what the analyzer resolved: unquoted words, globs and the working folder. */
 export function checkTokenPath(cmd: Cmd, ctx: RuleCtx): void {
-  const ghDir = join(ctx.env.home, '.config', 'gh');
-  const targets = [ghDir, join(ghDir, 'hosts.yml'), join(ghDir, 'config.yml')];
+  const ghDirs = ghConfigDirs(ctx.env.home);
+  const targets = ghDirs.flatMap((d) => [d, join(d, 'hosts.yml'), join(d, 'config.yml')]);
+  const inGhDir = (p: string): string | undefined => ghDirs.find((d) => isUnder(p, d));
   const words = [...cmd.argv, ...cmd.redirs.map((r) => r.target), ...cmd.assigns.map((x) => x.value)];
-  const ask = (what: string): void => add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; that folder holds the gh token, which reaches every repository Manuel can see${where(cmd)}.`);
+  const ask = (what: string): void =>
+    add(ctx, 'G-R1-gh-token-path', 'ask', `${what}; ~/.config/gh and ~/.config/gh-agency hold gh tokens, and agents never read tokens${where(cmd)}.`);
   // Paths are matched against the folder the text names, which may not exist on this
-  // machine: the decision must not depend on whether ~/.config/gh is there.
+  // machine: the decision must not depend on whether a gh folder is there.
   const base = cmd.textCwd;
-  if ((cmd.cwd !== null && isUnder(cmd.cwd, ghDir)) || (base !== null && isUnder(base, ghDir))) {
-    ask(`${cmd.name ?? 'this command'} runs inside ~/.config/gh`);
+  const inside = (cmd.cwd !== null ? inGhDir(cmd.cwd) : undefined) ?? (base !== null ? inGhDir(base) : undefined);
+  if (inside !== undefined) {
+    ask(`${cmd.name ?? 'this command'} runs inside ${inside}`);
     return;
   }
-  // A cd into the folder asks by itself, whatever follows it.
+  // A cd into a gh folder asks by itself, whatever follows it.
   if (cmd.name === 'cd' || cmd.name === 'pushd') {
     for (const a of cmd.argv.slice(1)) {
       const p = a.dynamic ? null : pathOf(a, base);
-      if (p !== null && isUnder(p, ghDir)) {
-        ask(`${cmd.name} ${a.raw} enters ~/.config/gh`);
+      if (p !== null && inGhDir(p) !== undefined) {
+        ask(`${cmd.name} ${a.raw} enters a gh config folder`);
         return;
       }
     }
   }
   // The folder split over two words, as in tar -C ~/.config gh.
   const configDir = join(ctx.env.home, '.config');
-  if (words.some((w) => pathOf(w, base) === configDir) && words.some((w) => w.text === 'gh' || w.text.startsWith('gh/'))) {
-    ask(`${cmd.name ?? 'this command'} names ~/.config and gh`);
+  const namesGhDir = (w: RWord): boolean => GH_CONFIG_DIR_NAMES.some((n) => w.text === n || w.text.startsWith(`${n}/`));
+  if (words.some((w) => pathOf(w, base) === configDir) && words.some(namesGhDir)) {
+    ask(`${cmd.name ?? 'this command'} names ~/.config and a gh config folder`);
     return;
   }
   for (const w of words) {
     if (mentionsTokenPath(w.text)) {
-      ask(`${w.raw} names the gh config folder`);
+      ask(`${w.raw} names a gh config folder`);
       return;
     }
     if (!w.glob && !w.dynamic) continue;
     const p = pathOf(w, base);
     if (p === null) {
-      // A relative glob in a folder the guard cannot name could be ~/.config/gh.
+      // A relative glob in a folder the guard cannot name could be a gh config folder.
       if (w.glob && !w.dynamic) {
-        ask(`${w.raw} is a glob in a folder the guard cannot tell, which could be ~/.config/gh`);
+        ask(`${w.raw} is a glob in a folder the guard cannot tell, which could be a gh config folder`);
         return;
       }
       continue;
     }
     const re = globToRegExp(p);
     if (targets.some((t) => re.test(t))) {
-      ask(`${w.raw} can match the gh config folder`);
+      ask(`${w.raw} can match a gh config folder`);
       return;
     }
   }
@@ -380,7 +407,7 @@ export function checkTokenPath(cmd: Cmd, ctx: RuleCtx): void {
 /** Paths that hold GitHub or git credentials. */
 export function secretPaths(home: string): string[] {
   return [
-    join(home, '.config', 'gh'),
+    ...ghConfigDirs(home),
     join(home, '.git-credentials'),
     join(home, '.config', 'git', 'credentials'),
     join(home, '.netrc'),

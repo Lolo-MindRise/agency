@@ -4,13 +4,16 @@
 // scripts and Makefiles. What it cannot follow becomes an ask (G-R2-opaque).
 import { readFileSync, statSync } from 'node:fs';
 import { basename, extname, relative, sep } from 'node:path';
+import { TOKEN_PATH_TEXT } from '../ghpaths.ts';
 import type { Git } from '../git.ts';
 import { isUnder } from '../state.ts';
 import type { Finding } from '../types.ts';
 import { GIT_BUILTINS, parseGit, splitArgs } from './gitargs.ts';
 import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } from './parser.ts';
-import { PM_NAMES, parsePm, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
-import { DYN, lit, literalPrefix, pathOf, resolveWord, type RWord } from './words.ts';
+import { PM_NAMES, parsePm, pmOf, readPkg, selectPackages, nearestPkgDir, type Pkg } from './pm.ts';
+import { PNPM_COMMANDS, parsePnpm, scriptNames, type Selection } from './pnpm.ts';
+import { targetsOf } from './effects.ts';
+import { DYN, isShortGroup, lit, literalPrefix, pathOf, resolveWord, shortGroup, type RWord } from './words.ts';
 
 export type Stdin =
   | { kind: 'inherit' }
@@ -94,13 +97,11 @@ const SPAWN = new RegExp(
   ].join('|'),
 );
 /** Commands the guard watches, as words in such code. */
-const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
+const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|pn|pnx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
 /** File deletes and overwrites in inline code. */
 /** Script text that names GitHub and makes a network call (checked together). */
 const GITHUB_TEXT = /github\.com/i;
 const NET_CALL = /\b(fetch|request|urlopen|urllib|requests|httpx|aiohttp|axios|undici|got|XMLHttpRequest|WebSocket|socket|net\.connect|tls\.connect|https?\.(get|request)|Net::HTTP|LWP|HTTP::Tiny|open-uri|curl|wget|file_get_contents)\b/;
-/** Mentions of the gh config folder or its token file (same as rules/github.ts). */
-const TOKEN_PATH_TEXT = /\.config\/gh(?![A-Za-z0-9_.-])|hosts\.ya?ml/i;
 
 const FS_WRITE = new RegExp(
   [
@@ -112,43 +113,143 @@ const FS_WRITE = new RegExp(
   ].join('|'),
 );
 
+/**
+ * How a wrapper reads its options before the command it runs. An option in none of the
+ * lists makes the call ask (B8): if it takes a value, the guard would otherwise take that
+ * value for the command and never check the real one.
+ */
 interface WrapSpec {
+  /** Options that take a value: the rest of a short group, after `=`, or the next word. */
   values: readonly string[];
+  /** Options without a value. */
+  flags: readonly string[];
+  /** Options whose value can only be attached (`-i{}`, `--replace=R`), never the next word. */
+  optional?: readonly string[];
   skip?: number;
   assigns?: boolean;
   chdir?: readonly string[];
+  /** A lone `-` is an option, not the command (env - cmd is env -i cmd). */
+  dash?: boolean;
+  /** `-NUMBER` is an option (nice -10 cmd). */
+  numeric?: boolean;
 }
 
+/** An option a wrapper read, with its value when it has one. */
+interface SeenOpt {
+  opt: string;
+  value: RWord | null;
+}
+
+interface Unwrapped {
+  argv: RWord[];
+  assigns: CmdAssign[];
+  cwd: string | null;
+  textCwd: string | null;
+  seen: SeenOpt[];
+  /** The first option the wrapper's spec does not know, as written, or null. */
+  unknown: string | null;
+}
+
+const HV = ['-h', '--help', '-V', '--version'];
+
 const WRAPPERS: Record<string, WrapSpec> = {
-  command: { values: [] },
-  builtin: { values: [] },
-  exec: { values: ['-a'] },
-  nohup: { values: [] },
-  nice: { values: ['-n', '--adjustment'] },
-  timeout: { values: ['-s', '--signal', '-k', '--kill-after'], skip: 1 },
-  setsid: { values: [] },
-  stdbuf: { values: ['-i', '-o', '-e', '--input', '--output', '--error'] },
-  ionice: { values: ['-c', '-n', '--class', '--classdata'] },
-  taskset: { values: [], skip: 1 },
-  chrt: { values: [], skip: 1 },
+  command: { values: [], flags: ['-p', '-v', '-V'] },
+  builtin: { values: [], flags: [] },
+  exec: { values: ['-a'], flags: ['-c', '-l'] },
+  nohup: { values: [], flags: ['--help', '--version'] },
+  nice: { values: ['-n', '--adjustment'], flags: HV, numeric: true },
+  timeout: {
+    values: ['-s', '--signal', '-k', '--kill-after'],
+    flags: ['-f', '--foreground', '-p', '--preserve-status', '-v', '--verbose', ...HV],
+    skip: 1,
+  },
+  setsid: { values: [], flags: ['-c', '--ctty', '-f', '--fork', '-w', '--wait', ...HV] },
+  stdbuf: { values: ['-i', '-o', '-e', '--input', '--output', '--error'], flags: HV },
+  ionice: {
+    values: ['-c', '-n', '-p', '-P', '-u', '--class', '--classdata', '--pid', '--pgid', '--uid'],
+    flags: ['-t', '--ignore', ...HV],
+  },
+  taskset: { values: [], flags: ['-a', '--all-tasks', '-p', '--pid', '-c', '--cpu-list', ...HV], skip: 1 },
+  chrt: {
+    values: ['-T', '-P', '-D', '--sched-runtime', '--sched-period', '--sched-deadline'],
+    flags: ['-a', '--all-tasks', '-b', '--batch', '-d', '--deadline', '-f', '--fifo', '-i', '--idle', '-m', '--max',
+      '-o', '--other', '-p', '--pid', '-r', '--rr', '-R', '--reset-on-fork', '-v', '--verbose', ...HV],
+    skip: 1,
+  },
   sudo: {
-    values: ['-u', '-g', '-h', '-p', '-U', '-C', '-D', '-r', '-t', '-T', '--user', '--group', '--host', '--prompt',
-      '--other-user', '--close-from', '--chdir', '--role', '--type', '--command-timeout'],
+    values: ['-a', '-c', '-C', '-D', '-g', '-h', '-p', '-r', '-R', '-t', '-T', '-U', '-u', '--close-from', '--chdir',
+      '--group', '--host', '--prompt', '--role', '--chroot', '--type', '--command-timeout', '--other-user', '--user'],
+    optional: ['--preserve-env'],
+    flags: ['-A', '--askpass', '-B', '--bell', '-b', '--background', '-E', '-e', '--edit', '-H', '--set-home', '-i',
+      '--login', '-K', '--remove-timestamp', '-k', '--reset-timestamp', '-l', '--list', '-N', '--no-update', '-n',
+      '--non-interactive', '-P', '--preserve-groups', '-S', '--stdin', '-s', '--shell', '-V', '--version', '-v',
+      '--validate', '--help'],
     assigns: true,
   },
-  doas: { values: ['-u', '-C'] },
-  time: { values: ['-f', '-o', '--format', '--output'] },
-  unbuffer: { values: [] },
-  chronic: { values: [] },
-  caffeinate: { values: ['-t', '-w'] },
-  strace: { values: ['-o', '-e', '-p', '-s', '-u', '-E', '-a', '-b', '-I', '-O', '-S', '-X', '-P'] },
-  ltrace: { values: ['-o', '-e', '-p', '-s', '-u', '-n', '-a'] },
-  'cross-env': { values: [], assigns: true },
-  env: { values: ['-u', '--unset', '-C', '--chdir'], assigns: true, chdir: ['-C', '--chdir'] },
-  busybox: { values: [] },
-  toybox: { values: [] },
-  runuser: { values: ['-u', '-g', '-G', '--user', '--group', '--supp-group', '-s', '--shell'] },
-  catchsegv: { values: [] },
+  doas: { values: ['-u', '-C'], flags: ['-n', '-s', '-L'] },
+  time: {
+    values: ['-f', '-o', '--format', '--output'],
+    flags: ['-a', '--append', '-p', '--portability', '-q', '--quiet', '-v', '--verbose', '--help', '-V', '--version'],
+  },
+  unbuffer: { values: [], flags: ['-p'] },
+  chronic: { values: [], flags: ['-e', '-v'] },
+  caffeinate: { values: ['-t', '-w'], flags: ['-d', '-i', '-m', '-s', '-u'] },
+  strace: {
+    values: ['-o', '-e', '-p', '-s', '-u', '-E', '-a', '-b', '-I', '-O', '-S', '-X', '-P', '--output', '--trace',
+      '--attach', '--string-limit', '--user', '--env', '--signal', '--status', '--trace-path', '--columns'],
+    optional: ['--quiet', '--decode-fds', '--absolute-timestamps', '--summary-only', '--summary', '--follow-forks'],
+    flags: ['-f', '-F', '-c', '-C', '-d', '-D', '-h', '-i', '-k', '-n', '-q', '-r', '-t', '-T', '-v', '-V', '-w', '-x',
+      '-y', '-Y', '-z', '-Z', '--output-separately', '--summary-wall-clock', '--relative-timestamps', '--syscall-times',
+      '--no-abbrev', '--stack-trace', '--help', '--version'],
+  },
+  ltrace: {
+    values: ['-o', '-e', '-p', '-s', '-u', '-n', '-a', '-l', '-A', '-D', '-F', '-L', '-w', '-x', '--output', '--library',
+      '--indent', '--align'],
+    flags: ['-b', '-c', '-C', '-f', '-h', '-i', '-r', '-S', '-t', '-T', '-V', '--demangle', '--no-signals', '--help',
+      '--version'],
+  },
+  'cross-env': { values: [], flags: [], assigns: true },
+  env: {
+    values: ['-u', '--unset', '-C', '--chdir', '-a', '--argv0', '-f', '--file'],
+    optional: ['--ignore-signal', '--default-signal', '--block-signal'],
+    flags: ['-i', '--ignore-environment', '-0', '--null', '-v', '--debug', '--list-signal-handling', ...HV],
+    assigns: true,
+    chdir: ['-C', '--chdir'],
+    dash: true,
+  },
+  busybox: { values: [], flags: ['--list', '--list-full', '--help'] },
+  toybox: { values: [], flags: ['--help', '--version', '--long'] },
+  runuser: {
+    values: ['-u', '-g', '-G', '-s', '-w', '--user', '--group', '--supp-group', '--shell', '--whitelist-environment'],
+    flags: ['-l', '--login', '-m', '-p', '--preserve-environment', '-f', '--fast', '-P', '--pty', '-T', '--no-pty', ...HV],
+    dash: true,
+  },
+  catchsegv: { values: [], flags: ['--help', '--version'] },
+};
+
+/** GNU findutils xargs; -I, -i and --replace set the replace string. */
+const XARGS: WrapSpec = {
+  values: ['-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '--max-lines', '-n', '--max-args', '-P',
+    '--max-procs', '-s', '--max-chars', '--process-slot-var'],
+  optional: ['-e', '--eof', '-i', '--replace', '-l'],
+  flags: ['-0', '--null', '-o', '--open-tty', '-p', '--interactive', '-r', '--no-run-if-empty', '--show-limits', '-t',
+    '--verbose', '-x', '--exit', '--help', '--version'],
+};
+
+/** procps watch; -x runs the command with exec instead of sh -c. */
+const WATCH: WrapSpec = {
+  values: ['-n', '--interval', '-q', '--equexit'],
+  optional: ['-d', '--differences'],
+  flags: ['-b', '--beep', '-c', '--color', '-C', '--no-color', '-e', '--errexit', '-g', '--chgexit', '-p', '--precise',
+    '-r', '--no-rerun', '-t', '--no-title', '-w', '--no-wrap', '-x', '--exec', '-h', '--help', '-v', '--version'],
+};
+
+/** util-linux flock FILE COMMAND (-c is read by dashC first). */
+const FLOCK: WrapSpec = {
+  values: ['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'],
+  flags: ['-s', '--shared', '-x', '-e', '--exclusive', '-u', '--unlock', '-n', '--nb', '--nonblock', '-o', '--close',
+    '-F', '--no-fork', '--fcntl', '--verbose', ...HV],
+  skip: 1,
 };
 
 function readText(path: string): string | null {
@@ -331,6 +432,10 @@ export class Analyzer {
     if (spec !== undefined) {
       if ((name === 'runuser' || name === 'su') && this.dashC(args, sc, name)) return;
       const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
+      this.unknownOpt(name, inner);
+      if (name === 'env' && inner.seen.some((s) => s.opt === '-f' || s.opt === '--file')) {
+        this.opaque('env -f sets variables from a file the guard does not read');
+      }
       if (inner.argv.length > 0) {
         this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd, textCwd: inner.textCwd });
       }
@@ -390,16 +495,28 @@ export class Analyzer {
     }
   }
 
-  private unwrap(
-    spec: WrapSpec,
-    args: RWord[],
-    cwd: string | null,
-    textCwd: string | null = cwd,
-  ): { argv: RWord[]; assigns: CmdAssign[]; cwd: string | null; textCwd: string | null } {
+  /** Asks when a wrapper was given an option its spec does not know (B8). */
+  private unknownOpt(name: string, u: Unwrapped): void {
+    if (u.unknown === null) return;
+    this.opaque(`${name} ${q(u.unknown)}: the guard does not know this option, so it cannot tell where the command starts`);
+  }
+
+  /**
+   * Reads a wrapper's options and returns the command it runs. An unknown option is
+   * reported in `unknown` and read as a flag, so the guess is still checked as well.
+   */
+  private unwrap(spec: WrapSpec, args: RWord[], cwd: string | null, textCwd: string | null = cwd): Unwrapped {
     let skip = spec.skip ?? 0;
     let dir = cwd;
     let textDir = textCwd;
     const assigns: CmdAssign[] = [];
+    const seen: SeenOpt[] = [];
+    const optional = spec.optional ?? [];
+    let unknown: string | null = null;
+    const flag = (o: string, raw: string): void => {
+      if (spec.flags.includes(o)) seen.push({ opt: o, value: null });
+      else unknown ??= raw;
+    };
     let i = 0;
     for (; i < args.length; i++) {
       const a = args[i];
@@ -409,22 +526,39 @@ export class Analyzer {
         i++;
         break;
       }
-      if (t.startsWith('-') && t.length > 1 && !a.dynamic) {
-        if (spec.values.includes(t)) {
-          const v = args[i + 1];
-          if (spec.chdir?.includes(t) === true) {
-            dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
-            textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
-          }
-          i++;
-        } else if (t.startsWith('--') && t.includes('=')) {
-          const k = t.slice(0, t.indexOf('='));
-          if (spec.chdir?.includes(k) === true) {
-            const v = { ...a, text: t.slice(k.length + 1) };
-            dir = pathOf(v, dir);
-            textDir = pathOf(v, textDir);
-          }
+      if (t === '-' && spec.dash === true && !a.dynamic) continue;
+      const chdirTo = (v: RWord | undefined): void => {
+        dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
+        textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
+      };
+      const eq = t.indexOf('=');
+      const key = eq > 0 ? t.slice(0, eq) : t;
+      if (t.startsWith('--') && !key.includes(DYN)) {
+        const attached = eq > 0 ? { ...a, text: t.slice(eq + 1), dynamic: t.slice(eq + 1).includes(DYN) } : null;
+        if (spec.values.includes(key)) {
+          const v = attached ?? args[i + 1];
+          if (attached === null) i++;
+          seen.push({ opt: key, value: v ?? null });
+          if (spec.chdir?.includes(key) === true) chdirTo(v);
+        } else if (optional.includes(key)) seen.push({ opt: key, value: attached });
+        else flag(key, a.raw);
+        continue;
+      }
+      // Short groups are read the way getopt does, so in env -iC /tmp git the value of -C
+      // is /tmp, and in sudo -Eu root git the value of -u is root: neither is the command.
+      if (isShortGroup(a)) {
+        if (spec.numeric === true && /^-\d+$/.test(t)) {
+          seen.push({ opt: t, value: null });
+          continue;
         }
+        const g = shortGroup(t, spec.values, optional);
+        for (const f of g.flags) flag(f, a.raw);
+        if (g.opt !== null) {
+          const v = g.attached !== null ? { ...a, text: g.attached } : g.takesNext ? args[i + 1] : undefined;
+          if (g.takesNext) i++;
+          seen.push({ opt: g.opt, value: v ?? null });
+          if (spec.chdir?.includes(g.opt) === true) chdirTo(v);
+        } else if (g.flags.length < t.length - 1) unknown ??= a.raw; // a letter known only at run time
         continue;
       }
       if (spec.assigns === true && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
@@ -438,7 +572,7 @@ export class Analyzer {
       }
       break;
     }
-    return { argv: args.slice(i), assigns, cwd: dir, textCwd: textDir };
+    return { argv: args.slice(i), assigns, cwd: dir, textCwd: textDir, seen, unknown };
   }
 
   private envSplit(args: RWord[], sc: Scope): void {
@@ -460,13 +594,17 @@ export class Analyzer {
     this.analyzeText(`env ${value.text} ${rest}`, this.nested(sc, 'env -S'), { kind: 'inherit' });
   }
 
-  /** `-c STRING` style options (su, runuser, script, flock). Returns true if one was found. */
+  /**
+   * `-c STRING` style options (su, runuser, script, flock), and su and runuser's
+   * `--session-command`. Returns true if one was found.
+   */
   private dashC(args: RWord[], sc: Scope, name: string): boolean {
     for (let i = 0; i < args.length; i++) {
       const t = args[i]?.text ?? '';
       let value: RWord | undefined;
-      if (t === '-c' || t === '--command' || /^-[a-zA-Z]*c$/.test(t)) value = args[i + 1];
-      else if (t.startsWith('--command=')) value = { ...(args[i] as RWord), text: t.slice('--command='.length) };
+      const long = ['--command', '--session-command'].find((o) => t.startsWith(`${o}=`));
+      if (t === '-c' || t === '--command' || t === '--session-command' || /^-[a-zA-Z]*c$/.test(t)) value = args[i + 1];
+      else if (long !== undefined) value = { ...(args[i] as RWord), text: t.slice(long.length + 1) };
       else continue;
       if (value === undefined || value.dynamic) this.opaque(`${name} runs a command that is only known at run time`);
       else this.analyzeText(value.text, this.nested(sc, `${name} -c`), { kind: 'inherit' });
@@ -585,10 +723,10 @@ export class Analyzer {
       this.findings.push({ rule: 'G-N3-untracked', decision: 'ask', message: `${label} deletes or overwrites files, and the guard cannot see which` });
     }
     if (GITHUB_TEXT.test(text) && NET_CALL.test(text)) {
-      this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh; agents use gh for GitHub` });
+      this.findings.push({ rule: 'G-R1-github-http', decision: 'ask', message: `${label} makes a network call to GitHub outside gh` });
     }
     if (TOKEN_PATH_TEXT.test(text)) {
-      this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions the gh config folder or hosts.yml, which hold the gh token` });
+      this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${label} mentions a gh config folder (~/.config/gh or ~/.config/gh-agency) or hosts.yml, which hold gh tokens` });
     }
   }
 
@@ -730,9 +868,20 @@ export class Analyzer {
   /**
    * node --test: the targets are test files, folders or patterns. Their code runs in the
    * sandbox, so targets inside a checkout of this project (outside .claude folders) pass;
-   * a single file still gets the text check. Anything else asks.
+   * a single file still gets the text check. Anything else asks, and so does a target the
+   * guard cannot read first: one an earlier command on the same line writes, or a file
+   * that does not exist yet.
    */
   private testTargets(targets: RWord[], sc: Scope, name: string): void {
+    // The current command is the last one emitted; everything before it ran earlier.
+    const written = this.cmds.slice(0, -1).flatMap((c) => targetsOf(c)).filter((t) => t.kind !== 'delete' && t.kind !== 'bulk-delete');
+    const writtenBefore = (p: string, exactTarget: boolean): boolean =>
+      written.some((w) => {
+        if (w.path === null) return true;
+        const a = w.exact ? w.path : literalPrefix(w.path);
+        const b = exactTarget ? p : literalPrefix(p);
+        return isUnder(a, b) || isUnder(b, a);
+      });
     const roots = this.git.worktreeRoots(this.projectDir);
     const where = (p: string): 'ok' | 'claude' | 'outside' => {
       const root = roots.filter((r) => isUnder(p, r)).sort((x, y) => y.length - x.length)[0];
@@ -743,6 +892,9 @@ export class Analyzer {
     if (targets.length === 0) {
       const w = sc.cwd === null ? 'outside' : where(sc.cwd);
       if (w !== 'ok') this.opaque(`${name} --test runs the tests it finds in the current folder, ${why(w)}`);
+      else if (sc.cwd !== null && writtenBefore(sc.cwd, true)) {
+        this.opaque(`${name} --test runs the tests in the current folder, where an earlier command on this line writes files the guard cannot read first`);
+      }
       return;
     }
     for (const t of targets) {
@@ -756,7 +908,15 @@ export class Analyzer {
         this.opaque(`${name} --test runs ${q(t.raw)}, ${why(w === 'ok' ? 'outside' : w)}`);
         continue;
       }
-      if (readText(p) !== null) this.scriptFile(t, sc, name);
+      // node --test expands patterns itself, so a quoted pattern is still a pattern.
+      const pattern = t.glob || /[*?[{]/.test(t.text);
+      if (writtenBefore(p, !pattern)) {
+        this.opaque(`${name} --test runs ${q(t.raw)}, which an earlier command on this line writes, so the guard cannot read it first`);
+        continue;
+      }
+      if (pattern || isDir(p)) continue;
+      if (readText(p) === null) this.opaque(`${name} --test runs ${q(t.raw)}, which the guard cannot read`);
+      else this.scriptFile(t, sc, name);
     }
   }
 
@@ -798,24 +958,13 @@ export class Analyzer {
   }
 
   private xargs(args: RWord[], sc: Scope): void {
-    const values = ['-L', '-n', '-P', '-s', '-d', '-E', '-a', '--max-args', '--max-lines', '--max-procs', '--max-chars',
-      '--delimiter', '--eof', '--arg-file', '--process-slot-var'];
+    const u = this.unwrap(XARGS, args, sc.cwd);
+    this.unknownOpt('xargs', u);
     let replace: string | null = null;
-    let i = 0;
-    for (; i < args.length; i++) {
-      const t = args[i]?.text ?? '';
-      if (t === '-I' || t === '--replace') {
-        replace = args[i + 1]?.text ?? '{}';
-        i++;
-      } else if (t.startsWith('--replace=')) replace = t.slice(10) || '{}';
-      else if (t.startsWith('-I')) replace = t.slice(2);
-      else if (t === '-i') replace = '{}';
-      else if (t.startsWith('-i')) replace = t.slice(2);
-      else if (values.includes(t)) i++;
-      else if (t.startsWith('-') && t.length > 1) continue;
-      else break;
+    for (const s of u.seen) {
+      if (s.opt === '-I' || s.opt === '-i' || s.opt === '--replace') replace = s.value === null || s.value.text === '' ? '{}' : s.value.text;
     }
-    let inner = args.slice(i);
+    let inner = u.argv;
     if (inner.length === 0) inner = [lit('echo')];
     const r = replace;
     if (r !== null && r !== '') {
@@ -846,16 +995,10 @@ export class Analyzer {
   }
 
   private watch(args: RWord[], sc: Scope): void {
-    let execMode = false;
-    let i = 0;
-    for (; i < args.length; i++) {
-      const t = args[i]?.text ?? '';
-      if (t === '-n' || t === '--interval' || t === '-q' || t === '--equexit') i++;
-      else if (t === '-x' || t === '--exec') execMode = true;
-      else if (t.startsWith('-') && t.length > 1) continue;
-      else break;
-    }
-    const rest = args.slice(i);
+    const u = this.unwrap(WATCH, args, sc.cwd);
+    this.unknownOpt('watch', u);
+    const execMode = u.seen.some((s) => s.opt === '-x' || s.opt === '--exec');
+    const rest = u.argv;
     if (rest.length === 0) return;
     if (execMode) this.run(rest, [], [], { kind: 'inherit' }, this.nested(sc, 'watch'));
     else if (rest.some((w) => w.dynamic)) this.opaque('watch runs a command that is only known at run time');
@@ -864,7 +1007,8 @@ export class Analyzer {
 
   private flock(args: RWord[], sc: Scope): void {
     if (this.dashC(args, sc, 'flock')) return;
-    const inner = this.unwrap({ values: ['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'], skip: 1 }, args, sc.cwd);
+    const inner = this.unwrap(FLOCK, args, sc.cwd);
+    this.unknownOpt('flock', inner);
     if (inner.argv.length > 0) this.run(inner.argv, [], [], { kind: 'inherit' }, this.nested(sc, 'flock'));
   }
 
@@ -950,11 +1094,102 @@ export class Analyzer {
     return found;
   }
 
+  /**
+   * Follows a pnpm command line the way pnpm 12 reads it (see pnpm.ts): the scripts and
+   * programs it runs, in the packages it selects. Whether pnpm's own command is allowed is
+   * decided by checkPackages.
+   */
+  private pnpm(args: RWord[], stdin: Stdin, sc: Scope): void {
+    const inv = parsePnpm(args);
+    const nested = this.nested(sc, 'pnpm');
+    if (inv.unknown !== null) {
+      this.opaque(`pnpm ${q(inv.unknown.raw)}: the guard does not know this option, so it cannot tell which command pnpm runs`);
+    }
+    const sub = inv.sub;
+    if (sub === null) return;
+    if (sub.dynamic) {
+      this.opaque(`pnpm ${sub.raw}: the subcommand is only known at run time`);
+      return;
+    }
+    const s = sub.text;
+    const cmd = PNPM_COMMANDS.get(s);
+    const selects = inv.recursive || inv.filters.length > 0 || inv.workspaceRoot;
+    const reshaped = inv.opts.find((o) => o.key === '--workspace-packages' || (o.key === '--ignore-workspace' && selects));
+    if (reshaped !== undefined) {
+      this.opaque(`pnpm ${reshaped.word.raw} changes which packages the workspace has, so the guard cannot tell where this runs`);
+    }
+    const scripts = (sel: Selection, word: string): boolean => this.pnpmScripts(selectPackages(sel, sc.cwd), word, sc);
+    const program = (argv: RWord[]): void => {
+      if (argv.length > 0) for (const scope of this.pnpmScopes(inv, nested)) this.run(argv, [], [], stdin, scope);
+    };
+
+    if (cmd === undefined) {
+      // With no such script pnpm runs `pnpm exec <word>`, so it is judged the same way (D9).
+      if (!scripts(inv, s)) program([sub, ...inv.rest]);
+      return;
+    }
+    switch (cmd.kind) {
+      case 'run': {
+        const word = inv.inner[0];
+        if (word === undefined) return;
+        if (word.dynamic) this.opaque('pnpm runs a package script whose name is only known at run time');
+        else scripts(inv, word.text);
+        return;
+      }
+      case 'script':
+        scripts(inv, cmd.names[0] ?? s);
+        return;
+      case 'exec': {
+        if (!inv.opts.some((o) => o.key === '-c' || o.key === '--shell-mode')) return program(inv.inner);
+        if (inv.inner.some((w) => w.dynamic)) this.opaque(`pnpm ${s} -c runs a command that is only known at run time`);
+        else for (const scope of this.pnpmScopes(inv, nested)) this.analyzeText(inv.inner.map((w) => w.text).join(' '), scope, stdin);
+        return;
+      }
+      case 'with':
+        // The options before `with` apply to the command after the version as well.
+        if (inv.inner.length > 1) this.run([lit('pnpm'), ...args.slice(0, inv.subIndex), ...inv.inner.slice(1)], [], [], stdin, nested);
+        return;
+    }
+    // pnpm's own commands that run scripts. Options after the word may be pnpm's or the
+    // script's, so both readings are followed.
+    const names = s === 'restart' ? ['stop', 'restart', 'start'] : cmd.names[0] === 'install-test' ? ['test'] : cmd.scriptWins === true && !inv.forced ? [s] : [];
+    for (const n of names) for (const sel of [inv.before, inv]) scripts(sel, n);
+  }
+
+  /** Runs the scripts a script name or /pattern/ stands for. False when there is none. */
+  private pnpmScripts(pkgs: Pkg[] | null, word: string, sc: Scope): boolean {
+    if (pkgs === null) return this.runScripts(null, word, sc);
+    const names = new Set<string>();
+    for (const p of pkgs) {
+      const found = scriptNames(word, p.scripts);
+      if (found === null) {
+        this.opaque(`the guard cannot read the script pattern ${q(word)}`);
+        return true;
+      }
+      for (const n of found) names.add(n);
+    }
+    for (const n of names) this.runScripts(pkgs, n, sc);
+    return names.size > 0;
+  }
+
+  /** The folders pnpm exec runs in: the current one, -C, or each selected package. */
+  private pnpmScopes(sel: Selection, sc: Scope): Scope[] {
+    if (sel.recursive || sel.filters.length > 0 || sel.workspaceRoot) {
+      const pkgs = selectPackages(sel, sc.cwd);
+      if (pkgs === null) return [{ ...sc, cwd: null, textCwd: null }];
+      return pkgs.length === 0 ? [sc] : pkgs.map((p) => ({ ...sc, cwd: p.dir, textCwd: p.dir }));
+    }
+    if (sel.dir === null) return [sc];
+    const dir = sel.dir.dynamic ? null : pathOf(sel.dir, sc.cwd);
+    return [{ ...sc, cwd: dir !== null && isDir(dir) ? dir : null, textCwd: sel.dir.dynamic ? null : pathOf(sel.dir, textCwdOf(sc)) }];
+  }
+
   private pm(name: string, args: RWord[], stdin: Stdin, sc: Scope): void {
+    if (pmOf(name) === 'pnpm') return this.pnpm(args, stdin, sc);
     const inv = parsePm(name, args);
     const sub = inv.sub;
     const nested = this.nested(sc, name);
-    if (name === 'npx' || name === 'pnpx' || name === 'bunx') {
+    if (['npx', 'pnpx', 'bunx'].includes(inv.pm)) {
       if (inv.positional.length > 0) this.run(inv.positional, [], [], stdin, nested);
       return;
     }
@@ -978,13 +1213,7 @@ export class Analyzer {
     const pkgs = (): Pkg[] | null => selectPackages(inv, sc.cwd);
     const s = sub.text;
     const pm = inv.pm;
-    if (['exec', 'x', 'dlx'].includes(s) || (pm === 'yarn' && s === 'node') || (pm === 'bun' && s === 'x')) {
-      if (pm === 'pnpm' && s === 'exec' && after.some((w) => w.text === '-c' || w.text === '--shell-mode')) {
-        const rest = command(after.filter((w) => w.text !== '-c' && w.text !== '--shell-mode'));
-        if (rest.some((w) => w.dynamic)) this.opaque('pnpm exec -c runs a command that is only known at run time');
-        else this.analyzeText(rest.map((w) => w.text).join(' '), nested, stdin);
-        return;
-      }
+    if (['exec', 'x', 'dlx'].includes(s) || (pm === 'yarn' && s === 'node')) {
       const argv = s === 'node' ? [lit('node'), ...after] : command(after);
       if (argv.length > 0) this.run(argv, [], [], stdin, nested);
       return;
@@ -1081,14 +1310,8 @@ function statOk(p: string): boolean {
   }
 }
 
+/** Commands of the other package managers, which are not script names (pnpm: see pnpm.ts). */
 const BUILTINS: Record<string, ReadonlySet<string>> = {
-  pnpm: new Set(
-    ('add i install up update upgrade remove rm un uninstall link ln unlink import rebuild rb prune fetch patch ' +
-      'patch-commit patch-remove audit list ls ll la outdated why licenses create init publish pack recursive ' +
-      'server store root bin setup config c get set env doctor deploy self-update approve-builds ignored-builds ' +
-      'cat-file cat-index find-hash dedupe help install-test it add-test runtime sbom version login logout ' +
-      'catalog cache owner dist-tag view info whoami search').split(' '),
-  ),
   yarn: new Set(
     ('add install remove up upgrade why info list config set plugin link unlink pack publish init create global ' +
       'version workspaces workspace cache constraints explain npm patch patch-commit rebuild stage import outdated ' +

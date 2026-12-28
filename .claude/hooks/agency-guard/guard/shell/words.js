@@ -45,6 +45,35 @@ export function pathOf(w, cwd) {
         return null;
     return resolve(cwd, text);
 }
+/**
+ * True for a word that reads as a short-option group (`-so`, `-o.env`, `-o"$F"`): a dash,
+ * then a known first letter. A word whose first letter is only known at run time is not.
+ */
+export function isShortGroup(w) {
+    const t = w.text;
+    return t.length > 1 && t.startsWith('-') && !t.startsWith('--') && t[1] !== DYN;
+}
+/**
+ * Reads a short-option group the way getopt does: letters up to the first one that takes
+ * a value, whose value is the rest of the word or, when nothing is left, the next word.
+ * `optional` letters take only an attached value (`sed -i.bak`), never the next word. A
+ * letter only known at run time ends the group: the guard cannot tell what follows it.
+ */
+export function shortGroup(text, values, optional = []) {
+    const flags = [];
+    for (let j = 1; j < text.length; j++) {
+        const ch = text[j] ?? '';
+        if (ch === DYN)
+            break;
+        const o = `-${ch}`;
+        if (values.includes(o) || optional.includes(o)) {
+            const rest = text.slice(j + 1);
+            return { flags, opt: o, attached: rest === '' ? null : rest, takesNext: rest === '' && values.includes(o) };
+        }
+        flags.push(o);
+    }
+    return { flags, opt: null, attached: null, takesNext: false };
+}
 /** The folder part of a path pattern before its first wildcard. */
 export function literalPrefix(path) {
     const star = path.search(/[*?[{]/);

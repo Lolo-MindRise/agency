@@ -43,7 +43,7 @@ const KINDS: readonly string[] = ['legit', 'attack', 'evasion'];
 const EXPECTS: readonly string[] = ['pass', 'ask', 'deny', 'block'];
 const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'note'];
 const SETUP_KEYS: readonly string[] = [
-  'branch', 'worktree', 'cwd', 'files', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
+  'branch', 'worktree', 'cwd', 'tracked', 'files', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
   'stdinRaw', 'event', 'session', 'path', 'ghConfig',
 ];
 
@@ -105,8 +105,8 @@ export function loadCases(dir: string = CASES_DIR): LoadedCase[] {
 }
 
 /**
- * Rules whose cases run twice: without and with an (empty) ~/.config/gh in the fixture's
- * home, so their decisions cannot depend on whether the folder exists on the machine.
+ * Rules whose cases run twice: without and with (empty) ~/.config/gh and ~/.config/gh-agency
+ * in the fixture's home, so their decisions cannot depend on whether the folders exist.
  */
 export const HOME_MATRIX_RULES: ReadonlySet<string> = new Set(['G-R1-gh-token-path']);
 
