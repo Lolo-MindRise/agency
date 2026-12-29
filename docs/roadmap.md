@@ -21,7 +21,8 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 the repositories it works on, pushes and opens every agent PR, and `main` requires one
 approving review. ADR-0002 takes effect only once that and PR 2b-2 are both in place. Order
 of what is left in phase 2: PR 2b-1b (guard gaps), the GitHub App, PR 2b-2. Each pilot then
-adds its own repository to the App. Until the App is in place, agents use a fine-grained
+adds its own repository to the App. **Before the first pilot, private repositories need a credential
+for the guard's question which commit main is at** (plan 0003, D25). Until the App is in place, agents use a fine-grained
 token of Manuel's, limited to agency (plan 0003, section 6).
 
 | Pilot | Profile | Starts after | Validates |

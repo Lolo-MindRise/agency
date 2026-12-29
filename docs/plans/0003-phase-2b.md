@@ -493,17 +493,18 @@ later decision.
 Code: `core/hooks/guard/post/` (`store`, `snapshot`, `compare`, `check`), `cli.ts`, and a `post`
 mode in `guard.sh`. What follows differs from A1 to B1 or was left open there. **Each item that
 makes the check less strict exists because an ordinary action would otherwise trip.** Manuel reviewed
-them on 2026-12-29. Items 1, 2 and 4 changed; the new text is below.
+them on 2026-12-29: items 1, 2 and 4 changed (the new text is below), and all are accepted. Decisions
+D22 to D26 (section 9) come from that review.
 
 **Less strict than A1:**
 
 | # | What | Why |
 |---|---|---|
-| 1 | **Only a call that the guard asked about** and that has no post event is compared by the rule for changes **between calls**: it warns, and trips only with a background process. Every other call without a post event trips (below) | Manuel can refuse it and change a setting himself, and no event tells that from a call that he approved and that was then cut off |
+| 1 | **Only a call that the guard asked about** and that has no post event is compared by the rule for changes **between calls**: it warns, and trips only with a background process. Every other call without a post event trips (below) | Manuel can refuse it and change a setting himself, and no event tells that from a call that he approved and that was then cut off. **Decided in the smoke test (D24)** |
 | 2 | A protected file that now matches main **on GitHub** warns (below) | Manuel pulls main in his terminal while a call runs |
 | 3 | In a worktree, a `.claude` file that matches the main checkout passes; one that matches the worktree's `HEAD`, or that disappears, warns | `git switch` and `merge` in a worktree, and git creating or removing one. No session loads those files |
 | 4 | (withdrawn on 2026-12-29: any setting in `settings.local.json` that allows more trips, below) | Manuel never uses "don't ask again" |
-| 5 | `.git/config`: ordinary lines of a `[branch]` section, and a `core.hooksPath` that names the default folder, do not count | Manuel sets upstreams, and editors write there, while agents work |
+| 5 | `.git/config`: ordinary lines of a `[branch]` section, and a `core.hooksPath` that names the default folder, do not count. A branch's `remote` is ordinary only when it names a remote in the same file, or `.` (this repository, which git writes for a local upstream). A URL, a path, an unknown name, and **any** `pushRemote` count | Manuel sets upstreams, and editors write there, while agents work |
 | 6 | Empty files, `/dev/null` and empty folders count as absent | The sandbox puts them at protected paths while a command runs |
 | 7 | `packageManager`, `engines`, `devEngines`: an Edit that the guard asked about passes; a command it asked about warns; so does the same change coming back later | Approved work, also when another call overlaps it, and `git stash pop` |
 | 8 | Supply-chain settings that match `MERGE_HEAD` (or the cherry-pick or rebase commit) warn, like `HEAD`; so do those of a package that is added or removed below the root | A merge that stops on a conflict; new and deleted packages |
@@ -531,6 +532,17 @@ them on 2026-12-29. Items 1, 2 and 4 changed; the new text is below.
   own folder. The network gets 11 seconds in all. If GitHub does not answer, a supply-chain change that
   matches the local `origin/main` warns, and a protected file trips. While a warning about `guard.json`
   is not acknowledged, nothing counts as a match.
+  **GitHub is asked only when a protected file or a supply-chain setting changed**, never for an ordinary
+  call (tested in `post.test.ts`). The one exception is `guard-sync.ts --check` run by an agent (D7), which
+  has to know that the script is the one on main.
+- **Installs wait for an open supply-chain warning (`G-N2-unacknowledged`, D22).** While one is not
+  acknowledged, every install asks, also `pnpm install --frozen-lockfile`, `ci`, `fetch` and `prune`, and
+  the message names the warning ids. So a setting that matches only a commit made under `HEAD` still warns
+  (D18), but no install uses it without Manuel. pnpm 12.30.1 does not install by itself before it
+  runs a script (tested in `pnpm.test.ts`), so scripts do not ask.
+- **Between two sessions (D23)** a change to `settings*.json`, `.claude/hooks`, `.claude/agency` or
+  `.git/hooks` warns, unless GitHub's main has the same file. A deleted file always warns: that main does
+  not have it proves nothing.
 - **Warnings stay (`cli.ts ack <id> ...`).** `status` lists every warning, also those that only Claude was
   told, until Manuel acknowledges it. `reset` does not clear them. `ack` is protected like `reset`.
 - Replacement refs (`git replace`) are ignored. `package.yaml`, `package.json5`, `devEngines` and files
@@ -573,13 +585,13 @@ them on 2026-12-29. Items 1, 2 and 4 changed; the new text is below.
 - closing the terminal in the instant (about 70 ms) that a post-check runs.
 
 **Cost** (median / p90 of 40 calls, built guard in a copy like this repository; `sh` and Node alone
-take 26 / 29 ms; the budget is 150 ms):
+take 25 / 27 ms; the budget is 150 ms):
 
 | Worktrees | Before a call, until now | Before a call | After a call |
 |---|---|---|---|
-| 0 | 54 / 60 ms | 77 / 88 ms | 67 / 73 ms |
-| 1 | 55 / 57 ms | 82 / 89 ms | 73 / 77 ms |
-| 3 | 54 / 57 ms | 86 / 91 ms | 76 / 82 ms |
+| 0 | 51 / 54 ms | 74 / 76 ms | 65 / 68 ms |
+| 1 | 52 / 56 ms | 78 / 82 ms | 68 / 72 ms |
+| 3 | 51 / 55 ms | 83 / 87 ms | 73 / 75 ms |
 
 Before a call it adds about 23 to 32 ms, not the 2 to 5 ms that A1 expected. Only a change that may match
 main asks GitHub: 0.5 s measured when this repository has the objects, 1.1 s when they are fetched.
@@ -591,11 +603,9 @@ subagent, when a parallel call is cancelled, and when Manuel refuses a call (`In
 `permission_denied` may tell that from a call that was cut off).
 
 **Limits that stay:** a program can still build a commit under `HEAD` or `MERGE_HEAD`, and a supply-chain
-change that matches it warns instead of tripping (D18; the same for a worktree's protected files and its
-`HEAD`); a change to `settings.json` or the hooks between two sessions is not reported (only
-`settings.local.json` and `guard.json` are); off Linux nobody can tell whether a Claude Code process is
-gone, so it counts as gone; a private repository cannot be asked without a credential, so there every
-match counts as "GitHub did not answer".
+change that matches it warns instead of tripping (D18), so installs then ask (D22); a private repository
+cannot be asked without a credential, so there every match counts as "GitHub did not answer" (D25).
+Further hardening is listed in section 12 and not built.
 
 ### B3. `.env` created mid-session
 
@@ -606,7 +616,7 @@ match counts as "GitHub did not answer".
 
 | Target | Checks |
 |---|---|
-| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse, PostToolUseFailure and Interrupt entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
+| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
 | `.claude/agency/guard.json` | valid; `githubRepo` equals `GITHUB_REPOSITORY`; `protectedBranches` includes `main`; `protectedCommands` includes guard-sync and reset; `regenerablePaths` within the baseline |
 | Installed guard | `node scripts/guard-sync.ts --check` matches a fresh build (agents may run `--check`, D7) |
 | Workflows | no `pull_request_target`; `ci.yml` runs on `pull_request` into `main` and `integration/**` (R7); top-level `permissions: contents: read`; every `uses:` pinned to a 40-character SHA; `verify` runs `test:guard` and `test:policy`; `guard-mutation` keeps its paths and triggers. Parsed with `yaml`, pinned to an exact version, with its `docs/dependencies.md` entry (D6) |
@@ -767,6 +777,11 @@ effect without it.
 | D14 | Policy style: supersets for deny lists, exact values for booleans and hook entries |
 | D15 | Every commit and push in phase 2b is asked first |
 | D16 to D21 | Approved on 2026-12-29, with changes to D16 and D18. The full text is in the table of section 4, "Changes to the design after the spike" |
+| D22 | (2026-12-29) While a supply-chain warning is not acknowledged, every install asks, a bare frozen one included (narrows D10), and names the warning ids. D18 stays |
+| D23 | (2026-12-29) Changes to `settings.json`, the guard or the hooks between two sessions warn, unless they match GitHub's main |
+| D24 | (2026-12-29) A call that the guard asked about and that has no post event **warns for now**. Decided in the smoke test (2b-2.8), before phase 2 closes: if Claude Code reports a refusal, the rest can trip |
+| D25 | (2026-12-29) Private repositories need a credential for the question which commit main is at. It must exist before the first pilot |
+| D26 | (2026-12-29) The `Stop` and `SubagentStop` entries are part of the `settings.json` changes of 2b-2.7 |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -802,14 +817,14 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | Step | Content | Manuel present? |
 |---|---|---|
 | 2b-2.0 | (done 2026-12-29, results in section 4; the token checks were done with the App instead, tests T0 to T10) **Spike, no production code:** in a throwaway clone with `claude -p` and `VAULT_SUMMARIZER=1`: `tool_use_id` in PostToolUse, which event a non-zero Bash exit fires, background-job timing, `onFailure` on PostToolUse, `continue: false`, hooks on `!`, bypass mode and the setting that disables it, settings `env` in hooks and `~` in `env`; the scoped PAT with `git push`, `gh pr create`, `gh pr checks`, `gh run view`; snapshot cost with 0, 1 and 3 worktrees | **Yes** |
-| 2b-2.1 | (built 2026-12-29, waits for Manuel's review) A3 `cli.ts`, A2 tripwire check in PreToolUse; D7: agents may run `guard-sync --check` and `cli.ts status` | No |
-| 2b-2.2 | (built 2026-12-29, waits for Manuel's review) A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip, `Interrupt`; the asks on git plumbing (D18); B1 | No |
+| 2b-2.1 | (closed 2026-12-29) A3 `cli.ts`, A2 tripwire check in PreToolUse; D7: agents may run `guard-sync --check` and `cli.ts status` | No |
+| 2b-2.2 | (closed 2026-12-29; further ideas go to section 12) A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip, `Interrupt`; the asks on git plumbing (D18); B1 | No |
 | 2b-2.3 | (deferred: A1b and its cost gate, section 11) | — |
 | 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
-| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed), B3, the token checks | **Yes** |
+| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Manuel decides D24 with its results** | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ## 11. How phase 2 closes (Manuel, 2026-12-28)
@@ -819,7 +834,7 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 | # | Criterion |
 |---|---|
 | a | The GitHub App works, and a merge into `main` without Manuel's approval is tested and fails |
-| b | The post-check and the tripwire pass the live smoke test (step 2b-2.8) |
+| b | The post-check and the tripwire pass the live smoke test (step 2b-2.8), and D24 is decided |
 | c | A second independent review finds no way to reach `main`, the tokens, the supply-chain settings or the agents' permissions. If it finds one, it is fixed and the review is repeated |
 | d | Lesser findings go to a list, each with its severity |
 
@@ -827,3 +842,19 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
   night run, at the close of phase 4.
 - **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
   `.github/workflows/**` and `tests/policy/**` (section 5). A change there warns and never trips.
+
+## 12. Hardening list (criterion d; not built)
+
+Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard and pass in silence.
+Manuel decides which ones are built, and when.
+
+| # | Gap | Severity |
+|---|---|---|
+| H1 | The post-check does not compare `pnpm-lock.yaml` or the dependencies in `package.json`. A program can change both, and a frozen install then takes the new package without an ask or a warning. Whether pnpm then still applies the release-age setting to the lockfile is not tested | High: decide before phase 2 closes |
+| H2 | `verifyDepsBeforeRun` is not among the settings compared. A program can set it to `install`, and `pnpm test` then installs without an ask, also while a supply-chain warning is open | Medium |
+| H3 | Supply-chain settings that changed between two sessions are not reported, so installs do not ask either | Medium |
+| H4 | `.git/config` that changed between two sessions is not reported (`core.hooksPath`, `url.insteadOf`, a credential helper) | Medium |
+| H5 | In a worktree, protected files that match its own `HEAD` warn instead of tripping, and a program can build that commit. No session loads them today | Low |
+| H6 | Off Linux the guard cannot tell whether a Claude Code process is gone, so it counts as gone and its open call is judged only once | Low: agents run on Linux |
+| H7 | A program that a script starts can run an install itself, and the guard sees only the script (a known limit of any check on commands). So D22 does not reach it | Medium |
+| H8 | A git older than 2.32 ignores the variable that switches the home folder's settings off for the question to GitHub | Low: 2.53 is installed |
