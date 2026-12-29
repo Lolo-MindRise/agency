@@ -124,7 +124,16 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
   if (name === null) return;
   const at = where(cmd);
   const args = cmd.argv.slice(1);
-  const ask = (msg: string): void => add(ctx, 'G-R5-install', 'ask', `${msg}; installing packages or tools needs Manuel, and every new package an entry in docs/dependencies.md${at}.`);
+  // An open warning can be about a setting that only a commit made here has (D18), and an install would use it.
+  const hold = (): void => {
+    const ids = ctx.supplyWarnings;
+    if (ids.length === 0) return;
+    add(ctx, 'G-N2-unacknowledged', 'ask', `supply-chain settings changed, and Manuel has not acknowledged it (${ids.length === 1 ? 'warning' : 'warnings'} ${ids.join(', ')}); until then every install asks${at}. In his own terminal: \`${ctx.cli} status\`, and then \`${ctx.cli} ack ${ids.join(' ')}\`.`);
+  };
+  const ask = (msg: string): void => {
+    add(ctx, 'G-R5-install', 'ask', `${msg}; installing packages or tools needs Manuel, and every new package an entry in docs/dependencies.md${at}.`);
+    hold();
+  };
   const denyN1 = (msg: string): void => add(ctx, 'G-N1-supply-chain-cmd', 'deny', `${msg}; supply-chain exceptions are Manuel's (N1)${at}.`);
   const denyRegistry = (msg: string): void => add(ctx, 'G-N1-registry-write', 'deny', `${msg}; agents never publish or touch registry credentials${at}.`);
   if (pmOf(name) === 'pnpm' || pmOf(name) === 'pnpx') {
@@ -141,6 +150,7 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
     else if (v.act === 'deny') denyN1(v.why);
     else if (v.act === 'ask' && v.install) ask(v.why);
     else if (v.act === 'ask') add(ctx, 'G-R5-install', 'ask', `${v.why}; this change needs Manuel${at}.`);
+    else if (v.install === true) hold();
     return;
   }
   if (PM_NAMES.has(name) && name !== 'corepack') {

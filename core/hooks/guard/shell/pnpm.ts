@@ -84,12 +84,14 @@ export interface PnpmInv extends PmInv {
 }
 
 export type Verdict =
-  | { act: 'pass' }
+  /** `install`: it installs what the lockfile says, so it asks while a supply-chain warning is open. */
+  | { act: 'pass'; install?: true }
   /** `install`: the message ends with the reminder about docs/dependencies.md. */
   | { act: 'ask'; why: string; install: boolean }
   | { act: 'deny'; rule: 'settings' | 'registry'; why: string };
 
 const PASS: Verdict = { act: 'pass' };
+const FROZEN: Verdict = { act: 'pass', install: true };
 const installs = (why: string): Verdict => ({ act: 'ask', why, install: true });
 const changes = (why: string): Verdict => ({ act: 'ask', why, install: false });
 const settings = (why: string): Verdict => ({ act: 'deny', rule: 'settings', why });
@@ -145,7 +147,7 @@ function install(inv: PnpmInv): Verdict {
   const isCi = PNPM_COMMANDS.get(name)?.names[0] === 'ci';
   const frozen = isCi || inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value === null);
   const melted = inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value !== null);
-  return frozen && !melted ? PASS : installs(`pnpm ${name} without --frozen-lockfile can change the lockfile`);
+  return frozen && !melted ? FROZEN : installs(`pnpm ${name} without --frozen-lockfile can change the lockfile`);
 }
 
 function audit(inv: PnpmInv): Verdict {
@@ -209,8 +211,8 @@ const COMMANDS: readonly PnpmCommand[] = [
   // Local files that git or a frozen install can bring back.
   { names: ['install', 'i'], kind: 'plain', verdict: install },
   { names: ['ci', 'clean-install', 'ic', 'install-clean'], kind: 'plain', verdict: install },
-  { names: ['fetch'], kind: 'plain' },
-  { names: ['prune'], kind: 'plain' },
+  { names: ['fetch'], kind: 'plain', verdict: FROZEN },
+  { names: ['prune'], kind: 'plain', verdict: FROZEN },
   { names: ['clean'], kind: 'plain', scriptWins: true, verdict: clean },
   { names: ['purge'], kind: 'plain', scriptWins: true, verdict: clean },
   { names: ['init'], kind: 'plain' },
@@ -281,7 +283,7 @@ const COMMANDS: readonly PnpmCommand[] = [
     names: ['lane'], kind: 'plain',
     verdict: (inv) => (inv.positional.length > 1 ? changes('pnpm lane moves packages to another release lane') : PASS),
   },
-  { names: ['pipeline'], kind: 'plain', verdict: changes('pnpm pipeline installs and runs a list of scripts the guard does not follow') },
+  { names: ['pipeline'], kind: 'plain', verdict: installs('pnpm pipeline installs and runs a list of scripts the guard does not follow') },
   { names: ['edit'], kind: 'plain', verdict: changes('pnpm edit starts an editor on an installed package') },
 
   // Supply-chain settings (N1).

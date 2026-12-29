@@ -148,7 +148,7 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
   const state = new SessionState(checks.store, session);
   const earlier = reads ? [] : checks.beforeCall(caller, id, state);
   if (earlier.some((f) => f.decision === 'trip')) return earlier;
-  const ctx: RuleCtx = { env, config: loaded.config, git: new Git(processEnv), github: checks.github(loaded.config.githubRepo), state, cwd: payload.cwd as string, out: [] };
+  const ctx: RuleCtx = { env, config: loaded.config, git: new Git(processEnv), github: checks.github(loaded.config.githubRepo), state, supplyWarnings: checks.supplyWarnings(), cli: cliCommand(env.projectDir), cwd: payload.cwd as string, out: [] };
   const lock = state.lockedBy(REPEAT_LIMIT);
   if (lock !== null && !reads) {
     ctx.out.push({

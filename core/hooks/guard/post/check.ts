@@ -1,7 +1,7 @@
 // The checks around a tool call: the tripwire, post-checks that hung, changes between calls,
 // the snapshot before a call and the comparison after it (plan 0003, A1 and A2).
 import { existsSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { CONFIG_PATH } from '../config.ts';
 import { Git } from '../git.ts';
 import { READ_TOOLS } from '../rules/index.ts';
@@ -10,7 +10,7 @@ import { isUnder, SessionState } from '../state.ts';
 import type { Finding, GuardEnv } from '../types.ts';
 import { compare, type Judged } from './compare.ts';
 import { GitHub } from './github.ts';
-import { collect, usable, type ProjectState } from './snapshot.ts';
+import { collect, commonGitDir, LOCAL_SETTINGS, usable, type ProjectState } from './snapshot.ts';
 import { ownerGone, ownerOf, POST_TIMEOUT_MS, stateDirOf, Store, type Call } from './store.ts';
 
 /**
@@ -91,6 +91,21 @@ export class Checks {
     return made;
   }
 
+  /** The ids of the supply-chain warnings that Manuel has not acknowledged (G-N2-unacknowledged). */
+  supplyWarnings(): string[] {
+    return this.store.warnings().filter((w) => w.supply === true).map((w) => w.id);
+  }
+
+  /**
+   * What a new session reports when it changed since the last one: the settings, the guard and
+   * the hooks that sessions of this project load, and git's hooks.
+   */
+  private loadedByAll(path: string): boolean {
+    const claude = join(this.env.projectDir, '.claude');
+    if (dirname(path) === claude) return basename(path) !== LOCAL_SETTINGS; // of these files only settings*.json are compared
+    return [join(claude, 'hooks'), join(claude, 'agency'), join(commonGitDir(this.env.projectDir), 'hooks')].some((d) => isUnder(path, d));
+  }
+
   /** G-PC-tripwire: nothing but reads while the tripwire is set. */
   tripwire(): Finding[] {
     if (!this.store.tripped()) return [];
@@ -109,7 +124,7 @@ export class Checks {
     for (const f of kept) {
       if (f.decision !== 'warn') continue;
       const change = f.change ?? { path: '', print: f.message };
-      this.store.warn(f.rule, label(f), change, config(f));
+      this.store.warn(f.rule, label(f), change, { ...(config(f) ? { config: true } : {}), ...(f.rule === 'G-N2-supply-chain' ? { supply: true } : {}) });
     }
     return kept.map((f) => (f.decision === 'trip' ? { ...f, message: `${f.message}. ${resetHint(this.env.projectDir)}` } : f));
   }
@@ -196,10 +211,11 @@ export class Checks {
     for (const f of last === null || before === null ? [] : (judged.at(-1)?.findings ?? [])) {
       if (open.some((o) => o.change?.path === f.change?.path)) continue;
       if (always(f)) findings.push(f);
-      // Manuel can change the settings between two sessions. guard.json says what main is, so
-      // a new name in it is not trusted without a word.
-      else if (own === null && f.change?.path !== this.configPath) continue;
-      else if (f.decision !== 'trip') findings.push(f);
+      else if (own === null) {
+        // Between two sessions Manuel pulls main and changes settings. What main has is in order.
+        if (f.rule !== 'G-PC-protected' || f.change?.onGitHub === true || !this.loadedByAll(f.change?.path ?? '')) continue;
+        findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between two sessions, and GitHub's main does not confirm it: if Manuel did it, all is well; if not, stop and tell him` });
+      } else if (f.decision !== 'trip') findings.push(f);
       else if (state.background) {
         findings.push({ ...f, rule: 'G-PC-background', message: `${f.message}. It changed between calls, and this session has started a background process, which may have done it` });
       } else findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between calls: if Manuel did it, all is well; if not, stop and tell him` });

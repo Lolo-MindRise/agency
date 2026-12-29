@@ -14,6 +14,9 @@ export interface RuleCtx {
   git: Git;
   github: GitHub;
   state: SessionState;
+  /** Supply-chain warnings that Manuel has not acknowledged, and the command that runs the guard's cli. */
+  supplyWarnings: readonly string[];
+  cli: string;
   /** The folder the tool call runs in (the hook's cwd). */
   cwd: string;
   out: Finding[];

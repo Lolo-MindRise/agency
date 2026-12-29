@@ -55,6 +55,8 @@ export interface Warning {
   message: string;
   /** guard.json changed, and GitHub's main does not have that version. */
   config?: true;
+  /** A supply-chain setting changed: installs ask until Manuel acknowledges it. */
+  supply?: true;
 }
 
 export interface Trip {
@@ -356,10 +358,10 @@ export class Store {
   }
 
   /** Lists a warning until Manuel acknowledges it. The same change of the same file is listed once. */
-  warn(rule: string, message: string, change: Change, config: boolean): void {
+  warn(rule: string, message: string, change: Change, kind: Pick<Warning, 'config' | 'supply'>): void {
     const id = createHash('sha256').update([rule, change.path, change.print].join('\0')).digest('hex').slice(0, 10);
     if (this.warnings().some((w) => w.id === id)) return;
-    appendLog(this.warningLog, { id, time: new Date().toISOString(), message, ...(config ? { config: true } : {}) });
+    appendLog(this.warningLog, { id, time: new Date().toISOString(), message, ...kind });
   }
 
   /** The warnings that Manuel has not acknowledged, oldest first. */
