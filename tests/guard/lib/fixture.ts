@@ -1,9 +1,9 @@
 // Fixture repositories for the guard tests. A template repo (with a bare remote) is
 // built once per test process; each case works on its own copy.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 export const DEFAULT_PRS: Readonly<Record<string, string>> = {
@@ -185,6 +185,13 @@ for a; do
 done
 GIT_ALLOW_PROTOCOL=file exec ${REAL_GIT} "$@"
 `;
+}
+
+/** From now on GitHub does not answer, and what it answered in the last minutes is forgotten. */
+export function goOffline(fx: Fixture): void {
+  writeFileSync(join(fx.bin, 'git'), fakeGitHub(fx.root, true), { mode: 0o755 });
+  const base = join(fx.state, 'agency-guard');
+  for (const f of readdirSync(base, { recursive: true, encoding: 'utf8' })) if (basename(f) === 'github.json') rmSync(join(base, f));
 }
 
 /** A commit on GitHub's main that this repository has not fetched. */

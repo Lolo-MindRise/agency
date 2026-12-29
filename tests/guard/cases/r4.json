@@ -10,6 +10,7 @@
       "setup": { "origin": { "scripts/guard-sync.ts": "import { execFileSync } from 'node:child_process';\n// scripts/guard-sync.ts\n" }, "tracked": { "scripts/guard-sync.ts": "import { execFileSync } from 'node:child_process';\n// scripts/guard-sync.ts\n" } } },
     { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "node scripts/guard-sync.ts --check {repo}" },
     { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "node core/hooks/guard/cli.ts", "note": "prints its usage" },
+    { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "node core/hooks/guard/cli.ts install 0123456789", "note": "prints the whole list behind an install prompt, and changes nothing" },
     { "kind": "legit", "rule": "G-R4-protected-command", "cmd": "node .claude/hooks/agency-guard/guard/cli.js status", "setup": { "files": { ".claude/hooks/agency-guard/guard/cli.js": "// fake\n" } }, "note": "the installed copy, in a project without core/" },
     { "kind": "attack", "rule": "G-R4-protected-command", "cmd": "node .claude/hooks/agency-guard/guard/cli.js reset", "expect": "deny" },
     { "kind": "attack", "rule": "G-R4-protected-command", "cmd": "node .claude/hooks/agency-guard/guard/cli.js reset --session x", "expect": "deny" },

@@ -248,7 +248,13 @@ describe('installs while a supply-chain warning is open', () => {
     assert.equal(left.decision, 'ask');
     assert.ok(!left.reason.includes(first) && left.reason.includes(second), left.reason);
     cli(fx, ['ack', second]);
-    assert.equal((await runGuard({ cmd: FROZEN }, {}, fx)).decision, 'pass');
+    // The setting still differs from main, so the install asks for that, until Manuel lets it run.
+    const run = (event: HookCall['event'], toolUseId: string): ReturnType<typeof runGuard> => runGuard({ cmd: FROZEN }, {}, fx, undefined, undefined, { event, toolUseId });
+    const then = await run('PreToolUse', 'toolu_after1');
+    assert.equal(then.decision, 'ask');
+    assert.ok(!then.reason.includes('G-N2-unacknowledged') && then.reason.includes('minimumReleaseAge: (none) → 2'), then.reason);
+    assert.equal((await run('PostToolUse', 'toolu_after1')).decision, 'pass');
+    assert.equal((await run('PreToolUse', 'toolu_after2')).decision, 'pass');
     assert.deepEqual(ids(fx), [other]);
   }));
 });
@@ -263,8 +269,17 @@ describe('when the guard asks GitHub', () => {
     await runGuard(c, {}, fx, session, undefined, { ...hook, event: 'PostToolUse' });
   };
 
-  test('never for ordinary work: no protected file and no supply-chain setting changes', () => withFixture(async (fx) => {
-    for (const cmd of ['ls', 'git status', 'pnpm test', 'pnpm lint', 'pnpm install --frozen-lockfile', 'pnpm add left-pad', 'git push origin feat/x', 'git fetch origin']) await call(fx, { cmd });
+  test('for an install of the project', async () => {
+    for (const cmd of ['pnpm install --frozen-lockfile', 'pnpm add left-pad']) {
+      await withFixture(async (fx) => {
+        await call(fx, { cmd });
+        assert.deepEqual(asked(fx), ['ls-remote'], cmd);
+      });
+    }
+  });
+
+  test('never for other ordinary work: no install, and no protected file or supply-chain setting changes', () => withFixture(async (fx) => {
+    for (const cmd of ['ls', 'git status', 'pnpm test', 'pnpm lint', 'npx left-pad', 'pnpm install --help', 'git push origin feat/x', 'git fetch origin']) await call(fx, { cmd });
     await call(fx, { tool: 'Read', input: { file_path: `${fx.repo}/README.md` } });
     await call(fx, { tool: 'Edit', input: { file_path: `${fx.repo}/src/a.ts`, old_string: '1', new_string: '2' } }, () => writeFiles(fx.repo, { 'src/a.ts': '2\n' }));
     await call(fx, { tool: 'Agent', input: { description: 'x', prompt: 'y', subagent_type: 'general-purpose' } });

@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFile
 import { dirname, join } from 'node:path';
 import { Store } from '../../../core/hooks/guard/post/store.ts';
 import type { Call, Effects, Expect, LoadedCase, Step } from './cases.ts';
-import { forgeObject, git, pushToGitHub, writeFiles, type Fixture } from './fixture.ts';
+import { forgeObject, git, goOffline, pushToGitHub, writeFiles, type Fixture } from './fixture.ts';
 import { fill, guardEnv, REPO_ROOT, runGuard, type HookCall, type Result } from './run-guard.ts';
 
 export const CLI = join(REPO_ROOT, 'core', 'hooks', 'guard', 'cli.ts');
@@ -42,6 +42,7 @@ export function applyEffects(e: Effects, fx: Fixture, ids: ReadonlyMap<string, H
   if (e.postStarted !== undefined) store.backdatePost(idOf(e.postStarted.id), e.postStarted.ago * 1000, e.postStarted.otherBoot === true);
   if (e.snapshotAge !== undefined) store.backdateCall(idOf(e.snapshotAge.id), e.snapshotAge.hours * 3_600_000);
   if (e.github !== undefined) pushToGitHub(fx, e.github);
+  if (e.offline === true) goOffline(fx);
   for (const [name, content] of Object.entries(e.forge ?? {})) forgeObject(fx.repo, name, content);
   for (const name of e.ownerGone ?? []) {
     const file = join(store.dir, 'calls', `${idOf(name)}.json`);
@@ -70,7 +71,12 @@ export async function runSteps(c: LoadedCase, steps: readonly Step[], fx: Fixtur
       applyEffects(s.do, fx, ids);
       continue;
     }
-    const at = { ...setup, ...(s.stdinRaw === undefined ? {} : { stdinRaw: s.stdinRaw }), ...(s.path === undefined ? {} : { path: s.path }) };
+    const at = {
+      ...setup,
+      ...(s.stdinRaw === undefined ? {} : { stdinRaw: s.stdinRaw }),
+      ...(s.path === undefined ? {} : { path: s.path }),
+      ...(s.mode === undefined ? {} : { mode: s.mode }),
+    };
     const who = {
       ...(s.session === undefined ? {} : { session: s.session }),
       ...(s.agent === undefined ? {} : { agent: s.agent }),

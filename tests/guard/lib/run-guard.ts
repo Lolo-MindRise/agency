@@ -133,7 +133,7 @@ export async function runGuard(
     transcript_path: join(fx.root, 'transcript.jsonl'),
     cwd,
     prompt_id: hook.prompt ?? 'prompt-1',
-    permission_mode: 'default',
+    ...(setup.mode === 'none' ? {} : { permission_mode: setup.mode ?? 'default' }),
     hook_event_name: setup.event ?? hook.event,
     ...(hook.agent === undefined ? {} : { agent_id: hook.agent, agent_type: 'general-purpose' }),
     ...(ENDS.includes(hook.event)

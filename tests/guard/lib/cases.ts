@@ -23,6 +23,8 @@ export interface CaseSetup extends Setup {
   path?: StubPath;
   /** Variables added to the guard's environment. */
   env?: Record<string, string>;
+  /** Claude Code's permission mode; "none" leaves the field out (default "default"). */
+  mode?: string;
 }
 
 /** Changes made between hook calls: what a command, a program or Manuel does. */
@@ -50,6 +52,8 @@ export interface Effects {
   forge?: Record<string, string>;
   /** The Claude Code process that made these calls is gone. */
   ownerGone?: string[];
+  /** GitHub does not answer from now on. */
+  offline?: true;
 }
 
 export interface Step {
@@ -74,6 +78,7 @@ export interface Step {
   prompt?: string;
   stdinRaw?: string;
   path?: StubPath;
+  mode?: string;
   /** What a step before the last must answer. Without it, it must not stop anything. */
   expect?: Expect;
 }
@@ -100,13 +105,14 @@ const EXPECTS: readonly string[] = ['pass', 'warn', 'ask', 'deny', 'block', 'tri
 const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'steps', 'note'];
 const SETUP_KEYS: readonly string[] = [
   'branch', 'worktree', 'cwd', 'tracked', 'files', 'padded', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
-  'stdinRaw', 'event', 'session', 'path', 'ghConfig', 'origin', 'branches', 'offline', 'env',
+  'stdinRaw', 'event', 'session', 'path', 'ghConfig', 'origin', 'branches', 'offline', 'env', 'mode',
 ];
 const STEP_KEYS: readonly string[] = [
-  'pre', 'id', 'post', 'failed', 'response', 'interrupt', 'stop', 'do', 'session', 'agent', 'prompt', 'stdinRaw', 'path', 'expect',
+  'pre', 'id', 'post', 'failed', 'response', 'interrupt', 'stop', 'do', 'session', 'agent', 'prompt', 'stdinRaw', 'path', 'mode', 'expect',
 ];
 const EFFECT_KEYS: readonly string[] = [
   'write', 'append', 'delete', 'mkdir', 'symlink', 'git', 'postStarted', 'snapshotAge', 'tripwire', 'cli', 'github', 'forge', 'ownerGone',
+  'offline',
 ];
 
 export const CASES_DIR = join(import.meta.dirname, '..', 'cases');

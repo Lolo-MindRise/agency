@@ -28,6 +28,10 @@ these tests change (`.github/workflows/guard-mutation.yml`).
 - `post.test.ts` has what the corpus cannot say about the post-check: the commands that the
   guard's messages name exist and work, `cli.ts`, hooks that really run at the same time, the
   tripwire that the wrapper writes, and what a snapshot stores.
+- `install.test.ts` has what the corpus cannot say about the check of an install (D29): the text
+  of the prompt (what comes first, what becomes a count, that nothing is cut silently and no
+  secret is shown), `cli.ts install`, and the reader of `pnpm-lock.yaml`. When a pnpm update
+  changes the form of the lockfile, its first reader test fails: update `core/hooks/guard/post/lockfile.ts`.
 - The speed tests build the guard as projects run it (`scripts/guard-build.ts`, plain
   JavaScript) and check that the median time for legitimate calls is under 150 ms, before the
   call and after it. They also check that the built guard judges those calls the same way.
@@ -96,12 +100,13 @@ runs: a `do` step makes its effects. Each step has one of:
   worktree when the first word is `worktree:`); `cli` (runs `cli.ts`, as Manuel would);
   `tripwire: true`; `postStarted` (a post-check that began `ago` seconds ago and has not
   ended); `snapshotAge` (makes a snapshot older); `ownerGone` (calls whose Claude Code process has
-  ended); `github` (files in a new commit on GitHub's main, not fetched here); `forge` (other
-  content in `.git/objects` under the id of `<commit>:<path>`).
+  ended); `github` (files in a new commit on GitHub's main, not fetched here); `offline: true`
+  (from now on GitHub does not answer, and the guard has forgotten its last answer); `forge`
+  (other content in `.git/objects` under the id of `<commit>:<path>`).
 
 `expect` in a step says what a call before the last must answer; without it, it must not stop
 anything. The last step takes the case's own `expect`. An `evasion` with steps must state it.
-A step can also have `stdinRaw` and `path`, as in `setup`.
+A step can also have `stdinRaw`, `path` and `mode`, as in `setup`.
 
 ### `setup` keys
 
@@ -129,6 +134,7 @@ A step can also have `stdinRaw` and `path`, as in `setup`.
   `noConfig: true` removes it.
 - `stdinRaw`: send this text as stdin instead of the hook JSON.
 - `event`: override `hook_event_name`.
+- `mode`: the permission mode in the hook input (default `default`); `none` leaves the field out.
 - `session`: override the session id used for the final call (`before` calls keep the
   default one).
 - `padded`: `{ "path": "content" }`, like `files`, with 1 MiB of comment lines before the
