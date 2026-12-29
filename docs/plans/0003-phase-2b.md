@@ -11,6 +11,9 @@ Order: 2b-1 (merged as PR #3), 2b-1b, the App, 2b-2.
 **Changed on 2026-12-28 (Manuel):** section 11 says how phase 2 closes, and untracked-file
 detection (A1b, with D2 and step 2b-2.3) is deferred.
 
+**Added on 2026-12-29:** the results of spike 2b-2.0 (section 4), and decisions D16 to D21
+(section 9), which Manuel approved that day with changes to D16 and D18. A1 to B1 include them.
+
 Phase 2b has three PRs:
 
 - **PR 2b-1** (`feat/phase-2b-1`): the live guard gaps B2, B4, B5 and B6, the token-path
@@ -18,7 +21,7 @@ Phase 2b has three PRs:
   scoped token that day), combined short options (B7), unknown wrapper options (B8) and
   the missing write options with the tracked fixture key (B9).
 - **PR 2b-1b** (`feat/phase-2b-1b`): the gaps the review of PR #3 found (section 3b).
-- **PR 2b-2** (`feat/phase-2b-2-post-check`): everything else: the post-check, the tripwire,
+- **PR 2b-2** (`feat/phase-2b-2`): everything else: the post-check, the tripwire,
   `cli.ts`, the policy tests, B1, the repo-scoped credential, the live smoke test and B3.
 
 Until ADR-0002 takes effect (section 8), every commit and push is asked first.
@@ -39,7 +42,8 @@ Until ADR-0002 takes effect (section 8), every commit and push is asked first.
   configured hooks as in the main conversation".
 - **UserPromptSubmit can block a prompt** (`decision: "block"`); SessionStart cannot.
 - **Not in the docs:** whether a PreToolUse deny holds in `bypassPermissions` mode, and
-  whether hooks fire for the user's `!` commands. Step 1 checks both.
+  whether hooks fire for the user's `!` commands. **Answered by the spike on 2026-12-29:** a deny
+  holds in bypass mode, and hooks do not fire for `!` (section 4).
 
 **Guard probes** (command text sent to the guard, not run):
 
@@ -317,13 +321,79 @@ Nearly all of them were in `main` before PR #3 too. Each one was first a failing
 
 ## 4. PR 2b-2: post-check, tripwire, cli.ts, B1, B3
 
-### A1. Post-check (PostToolUse and PostToolUseFailure, N2)
+### Spike 2b-2.0: results (2026-12-29)
+
+Claude Code 2.1.358, `claude-haiku-5-5`, Node 26.15.1, git 2.53.0, on a clone of `bb9ef0c` with the
+project's real sandbox and permission settings. 20 automatic sessions and one that Manuel typed in.
+None hit a limit, no command was altered and no two calls were sent together, so nothing has to be
+repeated. Most points rest on one session each. What Claude "saw" is what the model reported.
+
+| # | Result | Certain? |
+|---|---|---|
+| a | `tool_use_id` is the same before and after: 46 of 46 calls that finished, failures and subagents included. A denied call, or an ask nobody approves, has a PreToolUse and nothing after it | Yes |
+| b | A non-zero exit fires PostToolUseFailure (`error`: "Exit code 3…") | Yes |
+| b | A timeout **does not stop the command by default**: it goes to the background and PostToolUse fires as a success, with `tool_response.backgroundTaskId`. The command ended 5 s later. With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` it is killed and PostToolUseFailure fires ("Exit code 143", "Command timed out") | Yes |
+| b | Esc: **neither post event fires**, only `Interrupt` (`source: user`, `reason: stop`), which does not name the call | Yes. Not measured: whether the process was already dead by then |
+| c | PostToolUse fires when a background command **starts** (0.2 s), not when it ends (6 s later). No tool event marks the end; a `<task-notification>` arrives later through UserPromptSubmit | Yes |
+| d | A post hook that exits 2, or that exits 1 or times out with `onFailure: "block"`, shows Claude an error, and **Claude goes on**. Exit 1 without `onFailure`: Claude reports seeing nothing | Yes |
+| d | `decision: "block"`: Claude sees the reason and goes on | Yes |
+| d | `continue: false` on PostToolUse ends the turn. The next prompt works as if nothing had happened, and Claude then sees `stopReason`. With `decision` too, it saw only `stopReason` | Yes, except the last point: one model report |
+| d | **`continue: false` on PostToolUseFailure does not stop anything:** Claude ran the next command | Yes |
+| e | `!` commands fire no tool hook: the text that the hook denies was printed | Yes |
+| e | Hooks and denies work inside a subagent, with `agent_type` and the parent's `session_id`. `continue: false` there ends **only the subagent**: the parent got an empty answer, was not told why, and went on | Yes in the foreground. All three subagents ran there; background ones were not tested |
+| f | In bypass mode these hold: a hook deny (JSON), exit 2 and a deny rule. A hook "ask" still needs an approval | Yes with `-p`. Not tested: the prompt of an interactive bypass session |
+| f | `permissions.disableBypassPermissionsMode: "disable"` in the project settings works against `--permission-mode bypassPermissions` and `--dangerously-skip-permissions`: the session starts in `default`, with no notice in its output | Yes at start-up with `-p`. Not tested: switching mode inside a session |
+| g | Snapshot cost, below: far under the 150 ms budget | Yes with files in memory (`/tmp`). Not measured: reads from disk |
+| — | The settings `env` reaches SessionStart, PreToolUse and PostToolUse hooks. `~` is not expanded | Yes |
+
+| Worktrees | Files | Post process, median / p90 | Of which Node alone | Extra in PreToolUse | Post process that also covers the worktrees' N2 and guarded files |
+|---|---|---|---|---|---|
+| 0 | 57 | 37.6 / 40.1 ms | 34.3 ms | 1.3 ms | 37.5 ms |
+| 1 | 93 | 40.4 / 42.7 ms | 35.0 ms | 2.1 ms | 41.2 ms |
+| 3 | 165 | 43.2 / 46.0 ms | 35.0 ms | 3.7 ms | 43.8 ms |
+
+**What follows for the design:**
+
+1. **The tripwire is what stops the agents, not the hook's answer.** An answer cannot stop Claude after
+   a failed command, cannot stop a parent from inside a subagent, and lasts only until the next
+   prompt. The post-check writes the tripwire first and answers second.
+2. **The full message goes in both `reason` and `stopReason`.** After a failed command only `reason`
+   arrives; when both are sent on PostToolUse, Claude may see only `stopReason`.
+3. **The background flag also comes from the post-check.** PreToolUse cannot know that a command will
+   be moved to the background; `tool_response.backgroundTaskId` says so.
+4. **A PreToolUse with nothing after it is normal** (denied, not approved, interrupted). It cannot trip
+   by itself, but its changes still have to be looked at (D16).
+5. **D3 does not cover a hang.** At the timeout Claude Code cancels the hook, wrapper included, so the
+   wrapper cannot write the tripwire (D16).
+6. **D11 is confirmed:** the setting goes into `settings.json` in 2b-2.7, with its policy test.
+7. **`cli.ts reset` with `!` is not stopped by the hooks.** Manuel's own changes with `!` look like
+   changes between calls.
+
+**To check in the live smoke test (2b-2.8):** a trip after a failed command; a trip in a foreground and
+in a background subagent; Esc during a command that changes a protected file; `continue: false` in a
+PreToolUse deny; `reset` with `!`; an "ask" in an interactive session.
+
+### Changes to the design after the spike (Manuel, 2026-12-29)
+
+A1 to B1 below include them.
+
+| # | Question | Decision |
+|---|---|---|
+| D16 | How are calls checked whose post-check never ran or never finished? | A new `Interrupt` hook compares the session's open snapshots at once; a change trips. The post-check marks its start and its end. **With parallel agents, another call's post-check may simply still be running: only one that is past its own timeout counts as hung, and trips.** A call that looks finished and has no post-check (Esc, a crash) is compared at the next call. Tests must cover two agents that overlap, without a false trip |
+| D17 | Changes to the guarded paths (3): `.github/workflows/**`, `tests/policy/**` and the rest of that list | **Warn, never trip:** they take effect only after Manuel's review and merge (ADR-0002, amendment 2), and the guard already asks on the runtime files. An Edit or Write on the path itself passes in silence; any other change tells Claude which files changed |
+| D18 | `git switch`, `merge` or `pull` can bring legitimate changes to N2 keys | The supply-chain region matches `origin/main`: pass. **It only matches `HEAD`: warn Manuel**, because git plumbing can build a commit without touching the files. Anything else trips. The guard asks on that plumbing (`hash-object -w`, `update-index`, `commit-tree`, `update-ref`, `read-tree` and similar) |
+| D19 | The Agent tool (amends D12) | Do not compare snapshots around it: the subagent's own calls are checked, and an approved change inside would trip the parent. Its PostToolUse only looks at the tripwire and, if set, answers `continue: false`. A call denied by the tripwire answers that too |
+| D20 | N2 keys in the worktrees, which A1 left out | Cover them: under 1 ms more with 3 worktrees. A worktree created during the call is not a change |
+| D21 | Hiding the App's token from the sandbox, which ADR-0003 meant to try in this spike. Not tried: it needs the real token | Left out of 2b-2; decide before unattended night runs, with A1b and the `docker` group |
+
+### A1. Post-check (PostToolUse, PostToolUseFailure and Interrupt, N2)
 
 - **Design:**
-  - The built guard gets a `post` mode. `guard.sh post` runs on **PostToolUse and
-    PostToolUseFailure**: a Bash command that does damage and then exits non-zero may fire
-    only the failure event (step 1 checks this).
-  - **Matcher:** every tool except Read, Grep and Glob, MCP tools included (D12).
+  - The built guard gets a `post` mode. `guard.sh post` runs on **PostToolUse,
+    PostToolUseFailure and Interrupt**: a non-zero exit fires only the failure event, and Esc
+    fires only `Interrupt` (spike, b).
+  - **Matcher:** every tool except Read, Grep and Glob, MCP tools included (D12). Agent is
+    matched but not compared (D19).
   - **Snapshot before each call (D1):** when the PreToolUse guard passes or asks on a
     mutating call, it saves a snapshot keyed by `tool_use_id`. Snapshots older than an
     hour are deleted.
@@ -332,20 +402,21 @@ Nearly all of them were in `main` before PR #3 too. Each one was first a failing
        `.claude/agency/**`, `.git/config`, `.git/hooks/**`, and every worktree's `.claude/`;
     2. **N2, supply-chain regions:** the N1 keys and values in `pnpm-workspace.yaml`,
        `.npmrc`, `package.json` (`pnpm`, `overrides`, `resolutions`, `packageManager`,
-       `engines`) and `.pnpmfile.*`;
+       `engines`) and `.pnpmfile.*`, in every checkout (D20);
     3. **guarded paths:** `.github/workflows/**`, `tests/policy/**`,
        `approved-exceptions.json`, `.nvmrc`, `.node-version`, `.tool-versions`;
     4. A1b's untracked list, and B1's target existence.
   - **Verdict:**
     - A change to (1) or (2) **during a call** trips: agents never make those changes, and
-      an approved install does not make them either.
-    - A change to (3) during a call trips **unless the guard asked on that call** (Manuel
-      approved the prompt).
+      an approved install does not make them either. For (2), D18 comes first: what matches
+      `origin/main` passes, and what only matches `HEAD` warns Manuel.
+    - A change to (3) never trips (D17): it warns Claude, except an Edit or Write on the path itself.
     - **A change to (1) or (2) between calls trips if the session has started any
-      background process** (Bash `run_in_background`, recorded by the PreToolUse guard);
-      otherwise it warns Claude (Manuel's own edits). Changes to (3) between calls warn.
-  - **On a trip:** write the tripwire, answer `decision: "block"` with the reason for
-    Claude, and `continue: false` with a `stopReason` that tells Manuel what changed.
+      background process** (`tool_response.backgroundTaskId`, which also covers a command that
+      a timeout moved to the background); otherwise it warns (Manuel's own edits).
+    - **A post-check that started and is past its own timeout trips** at the next call (D16).
+  - **On a trip:** write the tripwire first, then answer `decision: "block"` and
+    `continue: false`, with the full message in both `reason` and `stopReason`.
   - **A crash of the post-check trips (D3):** the wrapper writes the tripwire itself.
 - **Catches beyond 2a:** what launched programs do (tests, package scripts, lifecycle
   scripts during an approved install, `node x.mjs`), and writes to another worktree's
@@ -362,6 +433,8 @@ Nearly all of them were in `main` before PR #3 too. Each one was first a failing
   expected outcome (ok, tripped, created recorded); rule ids `G-N2-supply-chain`,
   `G-PC-protected`, `G-PC-guarded`, `G-PC-background` in the coverage map and both
   mutation modes; fail-closed cases (bad input, missing snapshot, crash); a post speed test.
+  **A false trip stops everything, so every normal action that could cause one is listed and
+  tested (Manuel, 2026-12-29).**
 
 ### A1b. Untracked and ignored files (N3 detection)
 
@@ -396,20 +469,21 @@ later decision.
 
 ### A3. `cli.ts status` and `reset`
 
-- `node core/hooks/guard/cli.ts status`: read-only, allowed for agents. It shows the
+- `node core/hooks/guard/cli.ts status`: read-only, allowed for agents (D7). It shows the
   tripwire, repeat locks and the snapshot count.
 - `reset [--session <id>]`: protected (already in `guard.json`). It clears the tripwire,
   the repeat locks and stale snapshots, and prints what tripped. Manuel runs it in his own
-  terminal, or with `!` if step 1 shows hooks do not fire there.
-- The repeat-lock and tripwire messages name it.
+  terminal or with `!`, which fires no hooks (spike, e).
+- The repeat-lock and tripwire messages name it, by a path that exists where the guard is
+  installed.
 - **Tests:** reset clears state; `status` passes; reset variants are denied; every message
   names a command that exists.
 
 ### B1. Created files recorded after the write
 
 - **Design:** `addCreated` leaves PreToolUse. The post-check records a Write whose target
-  did not exist in the pre snapshot and exists now, and for Bash the untracked paths that
-  appeared during the call (exact text targets only if A1b is dropped).
+  did not exist in the pre snapshot and exists now, and the same for the exact text targets
+  of a Bash command (A1b is deferred).
 - **Fails safe:** without the post hook, created files go unrecorded and N3 asks more.
 - **Tests:** the 2a smoke cases (a denied Write, then `rm` of a later file at that path,
   asks); a Write that ran, then `rm`, passes.
@@ -423,7 +497,7 @@ later decision.
 
 | Target | Checks |
 |---|---|
-| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse and PostToolUseFailure entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
+| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse, PostToolUseFailure and Interrupt entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
 | `.claude/agency/guard.json` | valid; `githubRepo` equals `GITHUB_REPOSITORY`; `protectedBranches` includes `main`; `protectedCommands` includes guard-sync and reset; `regenerablePaths` within the baseline |
 | Installed guard | `node scripts/guard-sync.ts --check` matches a fresh build (agents may run `--check`, D7) |
 | Workflows | no `pull_request_target`; `ci.yml` runs on `pull_request` into `main` and `integration/**` (R7); top-level `permissions: contents: read`; every `uses:` pinned to a 40-character SHA; `verify` runs `test:guard` and `test:policy`; `guard-mutation` keeps its paths and triggers. Parsed with `yaml`, pinned to an exact version, with its `docs/dependencies.md` entry (D6) |
@@ -440,8 +514,8 @@ later decision.
   `approved-exceptions.json` and `.github/workflows/**` on its branch, without an ask, like
   `core/hooks/**` and `tests/guard/**` (ADR-0002, amendment 2). None of it counts until
   Manuel merges the PR, and with the App in place (section 6 (2)) GitHub requires his
-  approval for that. A program that writes there during a call trips the post-check;
-  step 2b-2.2 has to settle how an agent's own edit to those files is told apart.
+  approval for that. When a program writes there during a call, the post-check tells Claude
+  which files changed and does not trip (D17).
 
 ## 6. GitHub credential (replaces the ADR-0003 bot-account idea)
 
@@ -574,15 +648,16 @@ effect without it.
 | D4 | The tripwire covers the whole project: all sessions, subagents and new sessions |
 | D5 | §10.2.1's blanket `.claude/**` CI failure is replaced by baseline checks and the installed-guard check |
 | D6 | `yaml` for the workflow policy tests, pinned to an exact version, with its `docs/dependencies.md` entry |
-| D7 | Agents may run `guard-sync --check`. Not in effect yet: until it is done in PR 2b-2 (step 2b-2.4), the guard denies agents every guard-sync call, `--check` included, and only Manuel runs it |
+| D7 | Agents may run `guard-sync --check` and `cli.ts status` (extended on 2026-12-29). Not in effect until PR 2b-2 is installed (steps 2b-2.1 and 2b-2.7): until then the guard denies agents every guard-sync call, `--check` included |
 | D8 | ADR-0002: "Accepted (2026-12-24)", in effect only once PR 2b-2 and the GitHub App with a required review are both in place (changed 2026-12-28; it was the repo-scoped credential) |
 | D9 | A pnpm command pnpm does not know is treated as a script run |
 | D10 | A bare `pnpm ci` passes |
-| D11 | If step 1 confirms the setting that disables bypass mode, it goes into `settings.json`, with a policy test |
-| D12 | The post-check matcher is every tool except Read, Grep and Glob |
+| D11 | If step 1 confirms the setting that disables bypass mode, it goes into `settings.json`, with a policy test. **Confirmed on 2026-12-29:** `permissions.disableBypassPermissionsMode: "disable"` |
+| D12 | The post-check matcher is every tool except Read, Grep and Glob. For Agent it only looks at the tripwire (D19) |
 | D13 | `.env` created mid-session: live test, then documentation; no code |
 | D14 | Policy style: supersets for deny lists, exact values for booleans and hook entries |
 | D15 | Every commit and push in phase 2b is asked first |
+| D16 to D21 | Approved on 2026-12-29, with changes to D16 and D18. The full text is in the table of section 4, "Changes to the design after the spike" |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -613,18 +688,18 @@ Each step stops for Manuel's review.
 answered; then Manuel creates and installs the App and turns on the required review. The steps are
 in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and carries the live tests.
 
-**PR 2b-2** (`feat/phase-2b-2-post-check`):
+**PR 2b-2** (`feat/phase-2b-2`):
 
 | Step | Content | Manuel present? |
 |---|---|---|
-| 2b-2.0 | **Spike, no production code:** in a throwaway clone with `claude -p` and `VAULT_SUMMARIZER=1`: `tool_use_id` in PostToolUse, which event a non-zero Bash exit fires, background-job timing, `onFailure` on PostToolUse, `continue: false`, hooks on `!`, bypass mode and the setting that disables it, settings `env` in hooks and `~` in `env`; the scoped PAT with `git push`, `gh pr create`, `gh pr checks`, `gh run view`; snapshot cost with 0, 1 and 3 worktrees | **Yes** |
-| 2b-2.1 | A3 `cli.ts`, A2 tripwire check in PreToolUse | No |
-| 2b-2.2 | A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip; B1 | No |
+| 2b-2.0 | (done 2026-12-29, results in section 4; the token checks were done with the App instead, tests T0 to T10) **Spike, no production code:** in a throwaway clone with `claude -p` and `VAULT_SUMMARIZER=1`: `tool_use_id` in PostToolUse, which event a non-zero Bash exit fires, background-job timing, `onFailure` on PostToolUse, `continue: false`, hooks on `!`, bypass mode and the setting that disables it, settings `env` in hooks and `~` in `env`; the scoped PAT with `git push`, `gh pr create`, `gh pr checks`, `gh run view`; snapshot cost with 0, 1 and 3 worktrees | **Yes** |
+| 2b-2.1 | A3 `cli.ts`, A2 tripwire check in PreToolUse; D7: agents may run `guard-sync --check` and `cli.ts status` | No |
+| 2b-2.2 | A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip, `Interrupt`; the asks on git plumbing (D18); B1 | No |
 | 2b-2.3 | (deferred: A1b and its cost gate, section 11) | — |
-| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; D7: the guard lets agents run `guard-sync --check`; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
+| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
-| 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown; Manuel applies them, runs guard-sync, restarts | **Yes** |
+| 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure and Interrupt entries, D11); Manuel applies them, runs guard-sync, restarts | **Yes** |
 | 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed), B3, the token checks | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
@@ -641,7 +716,5 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 
 - **A1b (untracked-file detection) is deferred.** It is decided again before any unattended
   night run, at the close of phase 4.
-- **To be settled in 2b-2:** the conflict between the post-check and normal edits to
-  `.github/workflows/**` and `tests/policy/**` (section 5): the post-check trips on a change
-  there unless the guard asked on that call, and the guard does not ask (ADR-0002,
-  amendment 2).
+- **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
+  `.github/workflows/**` and `tests/policy/**` (section 5). A change there warns and never trips.
