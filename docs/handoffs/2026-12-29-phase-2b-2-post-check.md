@@ -39,12 +39,20 @@ section 4, "As built".
   and so does any `pushRemote`; GitHub is asked only when a protected file or a supply-chain setting
   changed (one exception: an agent's `guard-sync.ts --check`).
 
+**Third round** (D27 to D29):
+
+- `verifyDepsBeforeRun` is an N1 key: denied in edits, flags and variables; a change to it trips.
+- `.git/config` changes between two sessions warn, except the ordinary lines of a `[branch]` section.
+- **Not built: the check of a frozen install (H1, H3, D29).** "The guard asked and it ran" does not prove
+  Manuel's approval, and other changes can slip into the state after an install. Plan 0003, section 12,
+  has the reasons and three options; Manuel chooses. The amendment of ADR-0002 depends on it.
+
 ## What was verified
 
 - **The new cases ran red first:** 47 cases of the corpus and 9 other tests failed on the old code. Five of
   the cases failed for a mistake in the case; they were corrected and ran red again. A gap found later
   (`guard.json` changed between two sessions) also got its case first. Second round: 16 cases and 1 other
-  test ran red first.
+  test ran red first. Third round: 9 cases and 1 other test.
 - Lint and typecheck are clean. The whole guard suite passes with an empty HOME (1 todo: R6, known), and
   every file of it with the real HOME. Ops tests: 72 pass.
 - Mutation, default and `--full`: 51 rules, 1,955 cases, no survivors, and both modes agree.
@@ -69,23 +77,23 @@ Each has a `legit` case in `tests/guard/cases/` (`pc.json`, `n2.json`, `fc.json`
 
 ## Pending
 
-1. **The policy tests (2b-2.4)**, then 2b-2.5.
-2. **The hardening list** (plan 0003, section 12): Manuel decides. H1 (the lockfile) is rated high and
-   should be decided before phase 2 closes.
+1. **D29, the check of a frozen install:** Manuel chooses what counts as approved, then it is built, tests
+   first. H5 to H8 stay on the list for the second review.
+2. **The policy tests (2b-2.4)**, then 2b-2.5.
 3. **Switching it on (2b-2.7, Manuel).** guard-sync comes first: the guard installed today denies every
    call if `guard.json` has a key it does not know. Then `"exceptFirstArg": "--check"` in `guard.json`, the
    five hook entries and the D11 setting in `settings.json`, and a restart.
 4. The live smoke test (2b-2.8): what Manuel and Claude see of each message, and the order of Esc and a
    running post-check. **D24 is decided there**, before phase 2 closes: a call that the guard asked about
    and that has no post event only warns for now.
-5. ADR-0002 still says that a bare frozen install never asks. D22 narrows that; the ADR needs a dated
-   amendment, if Manuel agrees.
+5. ADR-0002 still says that a bare frozen install never asks. Manuel agreed to a dated amendment that says
+   exactly when one passes; it is written together with D29.
 6. Before the first pilot: a credential for the main check in private repositories (D25).
 7. T4: a sleep of more than 70 minutes (runbook, part 6). A1b stays deferred.
 
 ## Next step
 
-A new session starts the policy tests, step 2b-2.4, on this branch:
+First D29, once Manuel has chosen (Pending, 1). Then the policy tests, step 2b-2.4, on this branch:
 
 - Read plan 0003, section 5 (what they check, D14 style) and the row of 2b-2.4 in section 10.
 - They cover six hook events: PreToolUse, PostToolUse, PostToolUseFailure, Interrupt, Stop and

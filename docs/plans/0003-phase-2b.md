@@ -539,10 +539,12 @@ D22 to D26 (section 9) come from that review.
   acknowledged, every install asks, also `pnpm install --frozen-lockfile`, `ci`, `fetch` and `prune`, and
   the message names the warning ids. So a setting that matches only a commit made under `HEAD` still warns
   (D18), but no install uses it without Manuel. pnpm 12.30.1 does not install by itself before it
-  runs a script (tested in `pnpm.test.ts`), so scripts do not ask.
-- **Between two sessions (D23)** a change to `settings*.json`, `.claude/hooks`, `.claude/agency` or
-  `.git/hooks` warns, unless GitHub's main has the same file. A deleted file always warns: that main does
-  not have it proves nothing.
+  runs a script (tested in `pnpm.test.ts`), so scripts do not ask. The setting that would make it do so,
+  `verifyDepsBeforeRun`, is Manuel's like the other N1 keys (D27).
+- **Between two sessions (D23)** a change to `settings*.json`, `.claude/hooks` or `.claude/agency` warns,
+  unless GitHub's main has the same file. A deleted file always warns: that main does not have it proves
+  nothing. `.git/hooks` and `.git/config` warn too (D28); for the config, the ordinary lines of item 5 do
+  not count.
 - **Warnings stay (`cli.ts ack <id> ...`).** `status` lists every warning, also those that only Claude was
   told, until Manuel acknowledges it. `reset` does not clear them. `ack` is protected like `reset`.
 - Replacement refs (`git replace`) are ignored. `package.yaml`, `package.json5`, `devEngines` and files
@@ -782,6 +784,9 @@ effect without it.
 | D24 | (2026-12-29) A call that the guard asked about and that has no post event **warns for now**. Decided in the smoke test (2b-2.8), before phase 2 closes: if Claude Code reports a refusal, the rest can trip |
 | D25 | (2026-12-29) Private repositories need a credential for the question which commit main is at. It must exist before the first pilot |
 | D26 | (2026-12-29) The `Stop` and `SubagentStop` entries are part of the `settings.json` changes of 2b-2.7 |
+| D27 | (2026-12-29, H2) `verifyDepsBeforeRun` is an N1 key: denied in edits, flags and variables, and a change to it trips |
+| D28 | (2026-12-29, H4) Changes to `.git/config` between two sessions warn. The ordinary lines of a `[branch]` section do not count, as during a call |
+| D29 | (2026-12-29, H1 and H3) A frozen install passes without asking only if the lockfile, the dependency fields, pnpm's patches and the supply-chain settings of its checkout match GitHub's main or a state that Manuel approved. **What counts as approved is open:** section 12 |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -843,10 +848,11 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 - **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
   `.github/workflows/**` and `tests/policy/**` (section 5). A change there warns and never trips.
 
-## 12. Hardening list (criterion d; not built)
+## 12. Hardening list (criterion d)
 
-Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard and pass in silence.
-Manuel decides which ones are built, and when.
+Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard and passed in silence.
+Decided by Manuel on 2026-12-29: H2 and H4 are built (D27, D28); H1 and H3 are fixed together at install
+time (D29), once the open point below is settled; H5 to H8 stay here, and the second review judges them.
 
 | # | Gap | Severity |
 |---|---|---|
@@ -858,3 +864,27 @@ Manuel decides which ones are built, and when.
 | H6 | Off Linux the guard cannot tell whether a Claude Code process is gone, so it counts as gone and its open call is judged only once | Low: agents run on Linux |
 | H7 | A program that a script starts can run an install itself, and the guard sees only the script (a known limit of any check on commands). So D22 does not reach it | Medium |
 | H8 | A git older than 2.32 ignores the variable that switches the home folder's settings off for the question to GitHub | Low: 2.53 is installed |
+
+**Open point of D29: what counts as approved (not built, waits for Manuel).** His condition was that "the
+guard asked and it ran" proves his approval and that nothing else can slip in. Neither holds:
+
+1. **No event says who answered.** The hooks reference has no such field. A `PermissionRequest` hook, an
+   installed mod, or a program that hosts Claude Code can answer in his place. No such hook is set in the
+   project's or his user settings, and agents cannot write there. The spike showed that an ask still needs
+   an answer in bypass mode with `-p`; an interactive bypass session was not tested.
+2. **The state after an install can hold more than he approved.** The prompt shows a command, not the
+   lockfile that comes out. What a program changed earlier goes along. So does what changes while the
+   install runs: by a parallel agent, by a background process, or by the project's own `postinstall`,
+   which `pnpm install` runs (from pnpm's documentation, not tried here) and which a program can write
+   into `package.json` without a trip.
+
+| Option | What is recorded as approved | Next frozen install after an approved `pnpm add` | What remains |
+|---|---|---|---|
+| **A (recommended)** | The state **before** an install that asked, whose differences the prompt named, once that install ran. If it changed while the prompt waited, nothing is recorded | Asks once and names the new packages; from then on it passes | Point 1 |
+| B | The state **after** an approved install, if the state before matched main or was approved, and no other call or background process was open | Passes | Points 1 and 2 (`postinstall`), and Manuel has not seen what the lockfile gained |
+| C | What Manuel approves with `cli.ts approve` in his own terminal | Asks until he runs it | Nothing, but he types a command each time |
+
+With any option: an approval is for that exact content, so it also counts in another checkout of the
+project; the comparison takes every pnpm setting that is not on the safe list, because `lockfileDir` and
+`gitBranchLockfile` can make pnpm read another lockfile; and only the tip of main counts, so a branch that
+is behind main asks once when main's lockfile has moved.
