@@ -54,17 +54,12 @@ const GIT_STUBS: Readonly<Record<string, string>> = {
 
 /** The guard's environment. HOME is the fixture's, so no decision depends on this machine. */
 export function guardEnv(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
-  let path = `${FAKE_BIN}:${process.env.PATH ?? ''}`;
+  // fx.bin has the git that takes the fixture's remote for GitHub.
+  let path = `${fx.bin}:${FAKE_BIN}:${process.env.PATH ?? ''}`;
   const gitStub = setup.path === undefined ? undefined : GIT_STUBS[setup.path];
-  if (gitStub !== undefined) {
-    writeFileSync(join(fx.bin, 'git'), gitStub, { mode: 0o755 });
-    path = `${fx.bin}:${path}`;
-  } else if (setup.path === 'stub-node-fails') {
-    writeFileSync(join(fx.bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-    path = `${fx.bin}:${path}`;
-  } else if (setup.path === 'empty') {
-    path = fx.bin;
-  }
+  if (gitStub !== undefined) writeFileSync(join(fx.bin, 'git'), gitStub, { mode: 0o755 });
+  else if (setup.path === 'stub-node-fails') writeFileSync(join(fx.bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  else if (setup.path === 'empty') path = fx.bin;
   return {
     HOME: fx.home,
     PATH: path,
@@ -72,6 +67,7 @@ export function guardEnv(setup: CaseSetup, fx: Fixture): NodeJS.ProcessEnv {
     CLAUDE_PROJECT_DIR: fx.repo,
     XDG_STATE_HOME: fx.state,
     FAKE_GH_PRS: JSON.stringify({ ...DEFAULT_PRS, ...(setup.prs ?? {}) }),
+    ...(fill(setup.env ?? {}, fx) as Record<string, string>),
   };
 }
 
@@ -94,7 +90,9 @@ function exec(mode: Mode, stdin: string, cwd: string, env: NodeJS.ProcessEnv, gu
 }
 
 type Mode = 'pre' | 'post';
-type Event = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'Interrupt';
+type Event = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'Interrupt' | 'Stop' | 'SubagentStop';
+/** Events that end a turn: they name no call. */
+const ENDS: readonly Event[] = ['Interrupt', 'Stop', 'SubagentStop'];
 
 /** What a hook call carries besides the tool, for the calls of a case with steps. */
 export interface HookCall {
@@ -138,8 +136,8 @@ export async function runGuard(
     permission_mode: 'default',
     hook_event_name: setup.event ?? hook.event,
     ...(hook.agent === undefined ? {} : { agent_id: hook.agent, agent_type: 'general-purpose' }),
-    ...(hook.event === 'Interrupt'
-      ? { source: 'user', reason: 'stop', via: 'terminal' }
+    ...(ENDS.includes(hook.event)
+      ? hook.event === 'Interrupt' ? { source: 'user', reason: 'stop', via: 'terminal' } : { stop_hook_active: false }
       : { tool_name: toolName, tool_input: toolInput, tool_use_id: hook.toolUseId }),
     ...(hook.event === 'PostToolUse' ? { tool_response: hook.response ?? { stdout: '', stderr: '', interrupted: false } } : {}),
     ...(hook.event === 'PostToolUseFailure' ? { error: 'Exit code 1', is_interrupt: false } : {}),
@@ -174,9 +172,10 @@ function classify(event: Event, r: { status: number | null; stdout: string; stde
     if (tripped) return { decision: d === 'deny' && out.continue === false ? 'trip' : 'invalid', reason: h?.permissionDecisionReason ?? 'the tripwire is set, but the call goes on' };
     if (d !== undefined) return { decision: d, reason: `${h?.permissionDecisionReason ?? ''}\n${warning}` };
   } else if (tripped) {
-    // Esc has already ended the turn, so an Interrupt answer has nothing to stop.
+    // Esc has already ended the turn, so there is nothing to stop. To block a Stop would make Claude go on.
     const stops = out.decision === 'block' && out.continue === false && out.reason !== undefined && out.reason === out.stopReason;
-    return { decision: stops || event === 'Interrupt' ? 'trip' : 'invalid', reason: `${out.reason ?? ''}${warning}` };
+    const right = ENDS.includes(event) ? out.decision === undefined : stops;
+    return { decision: right ? 'trip' : 'invalid', reason: `${out.reason ?? ''}${warning}` };
   } else if (out.continue === false) return { decision: 'stop', reason: out.stopReason ?? '' };
   if (warning !== '') return { decision: 'warn', reason: warning };
   return r.stdout.trim() === '' ? { decision: 'pass', reason: '' } : { decision: 'invalid', reason: `unexpected stdout: ${r.stdout.slice(0, 200)}` };

@@ -67,7 +67,7 @@
   },
   "PC": {
     "title": "What a call changed is checked after it, and a trip stops every agent of the project until Manuel resets it",
-    "guardRules": ["G-PC-protected", "G-PC-guarded", "G-PC-background", "G-PC-tripwire", "G-PC-hung"],
+    "guardRules": ["G-PC-protected", "G-PC-permissions", "G-PC-unfinished","G-PC-guarded", "G-PC-background", "G-PC-tripwire", "G-PC-hung"],
     "elsewhere": ["PostToolUse, PostToolUseFailure and Interrupt entries in .claude/settings.json (policy test, 2b)"]
   },
   "FC": {

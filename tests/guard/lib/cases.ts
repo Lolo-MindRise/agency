@@ -21,6 +21,8 @@ export interface CaseSetup extends Setup {
   event?: string;
   session?: string;
   path?: StubPath;
+  /** Variables added to the guard's environment. */
+  env?: Record<string, string>;
 }
 
 /** Changes made between hook calls: what a command, a program or Manuel does. */
@@ -42,6 +44,12 @@ export interface Effects {
   tripwire?: boolean;
   /** Runs cli.ts with these arguments, as Manuel would in his own terminal. */
   cli?: string[];
+  /** Files in a new commit on GitHub's main that this repository has not fetched. */
+  github?: Record<string, string>;
+  /** `<commit>:<path>` -> the content its object gets, under the same id. */
+  forge?: Record<string, string>;
+  /** The Claude Code process that made these calls is gone. */
+  ownerGone?: string[];
 }
 
 export interface Step {
@@ -57,6 +65,8 @@ export interface Step {
   response?: unknown;
   /** The Interrupt event (Esc). */
   interrupt?: true;
+  /** Claude, or the subagent that `agent` names, has finished its turn: Stop or SubagentStop. */
+  stop?: true;
   do?: Effects;
   /** Who makes the call: the session, the subagent and the prompt it belongs to. */
   session?: string;
@@ -90,13 +100,13 @@ const EXPECTS: readonly string[] = ['pass', 'warn', 'ask', 'deny', 'block', 'tri
 const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'steps', 'note'];
 const SETUP_KEYS: readonly string[] = [
   'branch', 'worktree', 'cwd', 'tracked', 'files', 'padded', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
-  'stdinRaw', 'event', 'session', 'path', 'ghConfig', 'origin', 'branches',
+  'stdinRaw', 'event', 'session', 'path', 'ghConfig', 'origin', 'branches', 'offline', 'env',
 ];
 const STEP_KEYS: readonly string[] = [
-  'pre', 'id', 'post', 'failed', 'response', 'interrupt', 'do', 'session', 'agent', 'prompt', 'stdinRaw', 'path', 'expect',
+  'pre', 'id', 'post', 'failed', 'response', 'interrupt', 'stop', 'do', 'session', 'agent', 'prompt', 'stdinRaw', 'path', 'expect',
 ];
 const EFFECT_KEYS: readonly string[] = [
-  'write', 'append', 'delete', 'mkdir', 'symlink', 'git', 'postStarted', 'snapshotAge', 'tripwire', 'cli',
+  'write', 'append', 'delete', 'mkdir', 'symlink', 'git', 'postStarted', 'snapshotAge', 'tripwire', 'cli', 'github', 'forge', 'ownerGone',
 ];
 
 export const CASES_DIR = join(import.meta.dirname, '..', 'cases');
@@ -123,8 +133,8 @@ function checkSteps(steps: unknown, id: string): void {
     const at = `${id} step ${String(k + 1)}`;
     if (!isRecord(s)) throw new Error(`${at}: not an object`);
     for (const key of Object.keys(s)) if (!STEP_KEYS.includes(key)) throw new Error(`${at}: unknown key "${key}"`);
-    if (['pre', 'post', 'interrupt', 'do'].filter((key) => s[key] !== undefined).length !== 1) {
-      throw new Error(`${at}: give one of pre, post, interrupt or do`);
+    if (['pre', 'post', 'interrupt', 'stop', 'do'].filter((key) => s[key] !== undefined).length !== 1) {
+      throw new Error(`${at}: give one of pre, post, interrupt, stop or do`);
     }
     if (s.expect !== undefined && (typeof s.expect !== 'string' || !EXPECTS.includes(s.expect))) throw new Error(`${at}: bad expect`);
     if (s.pre !== undefined) {

@@ -113,6 +113,126 @@ describe('cli', () => {
   }));
 });
 
+/** One call, with something that happens while it runs. */
+async function during(fx: Fixture, id: string, effect: () => void, session?: string): Promise<Result> {
+  const hook: HookCall = { event: 'PreToolUse', toolUseId: `toolu_${id}` };
+  await runGuard({ cmd: 'node build.mjs' }, {}, fx, session, undefined, hook);
+  effect();
+  return runGuard({ cmd: 'node build.mjs' }, {}, fx, session, undefined, { ...hook, event: 'PostToolUse' });
+}
+
+let calls = 0;
+/** One harmless call from start to end; the answer is the one before it, which tells what changed between calls. */
+async function next(fx: Fixture, session?: string): Promise<Result> {
+  const hook: HookCall = { event: 'PreToolUse', toolUseId: `toolu_next${String(calls++)}` };
+  const before = await runGuard({ cmd: 'ls' }, {}, fx, session, undefined, hook);
+  const after = await runGuard({ cmd: 'ls' }, {}, fx, session, undefined, { ...hook, event: 'PostToolUse' });
+  assert.equal(after.decision, 'pass', after.reason);
+  return before;
+}
+
+describe('warnings stay until Manuel acknowledges them', () => {
+  const pending = (fx: Fixture): string[] => [...cli(fx, ['status']).out.matchAll(/^ {2}([0-9a-f]{10}) /gm)].map((m) => m[1] ?? '');
+  const settings = (fx: Fixture, model: string) => (): void => writeFiles(fx.repo, { '.claude/settings.json': `{ "model": "${model}" }\n` });
+
+  test('through more calls, a new session and a reset, and one ack clears only its own', () => withFixture(async (fx) => {
+    await next(fx);
+    settings(fx, 'one')();
+    const warned = await next(fx);
+    assert.equal(warned.decision, 'warn');
+    assert.ok(commandsIn(warned.reason).some((c) => c.endsWith('cli.ts status')), warned.reason);
+    settings(fx, 'two')();
+    assert.equal((await next(fx)).decision, 'warn');
+    const both = pending(fx);
+    assert.equal(both.length, 2, 'two changes with the same message are two warnings');
+    for (let k = 0; k < 3; k++) assert.equal((await next(fx)).decision, 'pass');
+    await next(fx, 'another-session');
+    assert.equal((await during(fx, 't', () => writeFiles(fx.repo, { '.claude/hooks/x.sh': '1\n' }))).decision, 'trip');
+    assert.equal(cli(fx, ['reset']).status, 0);
+    assert.deepEqual(pending(fx), both, 'reset clears the tripwire and no warning');
+    const r = cli(fx, ['ack', both[0] ?? '']);
+    assert.equal(r.status, 0);
+    assert.match(r.out, /settings\.json changed/, 'ack prints what it clears');
+    assert.deepEqual(pending(fx), both.slice(1));
+  }));
+
+  test('status lists all of them, with the command that acknowledges them', () => withFixture(async (fx) => {
+    await next(fx);
+    for (let k = 0; k < 12; k++) {
+      settings(fx, String(k))();
+      await next(fx);
+    }
+    assert.equal(pending(fx).length, 12);
+    const command = commandsIn(cli(fx, ['status']).out).find((c) => c.includes(' ack '));
+    execFileSync('/bin/sh', ['-c', command ?? 'false'], { cwd: fx.repo, env: guardEnv({}, fx) });
+    assert.match(cli(fx, ['status']).out, /Warnings: none/);
+  }));
+
+  test('what only Claude was told is listed too', () => withFixture(async (fx) => {
+    assert.equal((await during(fx, 'w', () => writeFiles(fx.repo, { '.github/workflows/ci.yml': 'name: x\n' }))).decision, 'warn');
+    assert.match(cli(fx, ['status']).out, /G-PC-guarded.*ci\.yml/);
+  }));
+
+  test('the same change is listed again when it comes back after an ack, and once when two sessions see it', () => withFixture(async (fx) => {
+    for (const s of ['one', 'two']) await next(fx, s);
+    settings(fx, 'x')();
+    for (const s of ['one', 'two']) assert.equal((await next(fx, s)).decision, 'warn');
+    const [id, ...others] = pending(fx);
+    assert.deepEqual(others, []);
+    assert.equal(cli(fx, ['ack', id ?? '']).status, 0);
+    assert.deepEqual(pending(fx), []);
+    git(fx.repo, 'checkout', '-q', '--', '.claude/settings.json');
+    await next(fx, 'one');
+    cli(fx, ['ack', ...pending(fx)]);
+    settings(fx, 'x')();
+    await next(fx, 'one');
+    assert.deepEqual(pending(fx), [id]);
+  }));
+
+  test('a change of guard.json makes no match with GitHub count until it is acknowledged', () => withFixture(async (fx) => {
+    const restore = (): void => { git(fx.repo, 'restore', '--source=origin/main', '.claude/settings.json'); };
+    settings(fx, 'mine')();
+    await next(fx);
+    writeFiles(fx.repo, { '.claude/agency/guard.json': `${readFileSync(join(fx.repo, '.claude/agency/guard.json'), 'utf8')}\n` });
+    assert.match((await next(fx)).reason, /Until Manuel acknowledges this warning/);
+    assert.equal((await during(fx, 'g', restore)).decision, 'trip');
+    assert.equal(cli(fx, ['reset']).status, 0);
+    cli(fx, ['ack', ...pending(fx)]);
+    settings(fx, 'mine again')();
+    await next(fx);
+    const matched = await during(fx, 'h', restore);
+    assert.equal(matched.decision, 'warn', matched.reason);
+    assert.match(matched.reason, /matches main on GitHub/);
+  }));
+
+  test('an unknown id clears nothing', () => withFixture(async (fx) => {
+    await next(fx);
+    settings(fx, 'x')();
+    await next(fx);
+    const [id] = pending(fx);
+    assert.ok(id !== undefined);
+    for (const args of [['ack'], ['ack', '0000000000'], ['ack', id, '0000000000'], ['ack', 'all']]) assert.equal(cli(fx, args).status, 1, args.join(' '));
+    assert.deepEqual(pending(fx), [id]);
+  }));
+
+  test('a file name cannot write to the terminal', () => withFixture(async (fx) => {
+    await during(fx, 'e', () => writeFiles(fx.repo, { 'tests/policy/a\u001b[2Jb\r.ts': '1\n' }));
+    assert.doesNotMatch(cli(fx, ['status']).out, /[\u001b\r]/);
+    assert.equal(pending(fx).length, 1);
+  }));
+});
+
+describe('a wider settings.local.json', () => {
+  test('the message names each rule and how to reset, and shows no value of a variable', () => withFixture(async (fx) => {
+    const wide = { permissions: { allow: ['WebFetch(domain:example.com)'], additionalDirectories: ['/srv'] }, env: { SOME_NAME: 'not-a-secret' } };
+    const r = await during(fx, 'p', () => writeFiles(fx.repo, { '.claude/settings.local.json': JSON.stringify(wide) }));
+    assert.equal(r.decision, 'trip');
+    for (const part of ['permissions.allow "WebFetch(domain:example.com)"', 'permissions.additionalDirectories "/srv"', 'env.SOME_NAME']) assert.ok(r.reason.includes(part), r.reason);
+    assert.doesNotMatch(r.reason, /not-a-secret/);
+    assert.ok(commandsIn(r.reason).some((c) => c.endsWith('cli.ts reset')), r.reason);
+  }));
+});
+
 describe('hooks that run at the same time', () => {
   test('eight agents with overlapping calls, one of them merging main, trip nothing', () => withFixture(async (fx) => {
     const call = async (k: number, round: number): Promise<Result[]> => {

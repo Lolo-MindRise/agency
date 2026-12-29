@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 export const DEFAULT_PRS: Readonly<Record<string, string>> = {
   '12': 'integration/p1',
@@ -152,6 +153,54 @@ export interface Setup {
   noConfig?: boolean;
   /** Creates empty ~/.config/gh and ~/.config/gh-agency in the fixture's home (no token in them). */
   ghConfig?: boolean;
+  /** GitHub does not answer. */
+  offline?: boolean;
+}
+
+const GITHUB = `https://github.com/${DEFAULT_CONFIG.githubRepo}.git`;
+const REAL_GIT = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+
+/**
+ * The git the guard finds: the real one, but GitHub is the fixture's bare remote, so no test
+ * uses the network. It first lets git rewrite the URL (url.insteadOf), as git would do before
+ * it connects: a guard that reads such a setting ends up at the other repository.
+ */
+function fakeGitHub(root: string, offline: boolean): string {
+  return `#!/bin/sh
+case " $* " in *" https://github.com/"*) ;; *) exec ${REAL_GIT} "$@" ;; esac
+for a; do
+  shift
+  case "$a" in
+    https://github.com/*)
+      a=$(${REAL_GIT} ls-remote --get-url "$a")
+      case "$a" in
+        ${GITHUB}) a='${join(root, offline ? 'no-answer.git' : 'remote.git')}' ;;
+        https://github.com/*) a='${join(root, 'evil.git')}' ;;
+      esac ;;
+  esac
+  set -- "$@" "$a"
+done
+GIT_ALLOW_PROTOCOL=file exec ${REAL_GIT} "$@"
+`;
+}
+
+/** A commit on GitHub's main that this repository has not fetched. */
+export function pushToGitHub(fx: Fixture, files: Readonly<Record<string, string>>): void {
+  const dir = join(fx.root, `elsewhere-${String(Date.now())}`);
+  execFileSync(REAL_GIT, ['clone', '-q', '-b', 'main', join(fx.root, 'remote.git'), dir], { stdio: 'pipe' });
+  writeFiles(dir, files);
+  git(dir, 'add', '-f', '--', ...Object.keys(files));
+  git(dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'on GitHub');
+  git(dir, 'push', '-q', 'origin', 'main');
+}
+
+/** Gives an object of the repository other content under the same id, as a program with write access to .git can. */
+export function forgeObject(repo: string, name: string, content: string): void {
+  const id = git(repo, 'rev-parse', name).trim();
+  const path = join(repo, '.git', 'objects', id.slice(0, 2), id.slice(2));
+  mkdirSync(dirname(path), { recursive: true });
+  rmSync(path, { force: true });
+  writeFileSync(path, deflateSync(`blob ${String(Buffer.byteLength(content))}\0${content}`));
 }
 
 /** Commits files on top of a ref in a temporary checkout, and points the new commit somewhere. */
@@ -177,6 +226,7 @@ export function makeFixture(setup: Setup = {}): Fixture {
   mkdirSync(state);
   mkdirSync(bin);
   mkdirSync(home);
+  writeFileSync(join(bin, 'git'), fakeGitHub(root, setup.offline === true), { mode: 0o755 });
   if (setup.ghConfig === true) {
     for (const name of ['gh', 'gh-agency']) mkdirSync(join(home, '.config', name), { recursive: true });
   }

@@ -48,7 +48,8 @@ Before or after a call it can also do these:
   which only `G-PC-guarded` uses.
 - **trip:** it writes the project's tripwire first, and then answers. Before a call that is a
   deny with `continue: false`; after a call, `decision: "block"` and `continue: false` with
-  the same text in `reason` and `stopReason`; after Esc (`Interrupt`), only a message. If the
+  the same text in `reason` and `stopReason`; when the turn has ended (`Interrupt`, `Stop`,
+  `SubagentStop`), only a message, because to block a Stop would make Claude go on. If the
   post-check itself fails, the wrapper writes the tripwire and exits 2. The runner reports a
   trip only if both the tripwire on disk and the answer are right.
 - **stop:** after a call, `continue: false` because the tripwire was already set.
@@ -90,10 +91,13 @@ runs: a `do` step makes its effects. Each step has one of:
 - `"post": "a"`: the event after that call. `failed: true` sends PostToolUseFailure;
   `response` sets `tool_response` (`{ "backgroundTaskId": "b1" }`).
 - `"interrupt": true`: Esc.
+- `"stop": true`: Claude ends its turn (`Stop`), or the subagent that `agent` names (`SubagentStop`).
 - `"do": { ... }`: `write`, `append`, `delete`, `mkdir`, `symlink`; `git` (commands, in the
   worktree when the first word is `worktree:`); `cli` (runs `cli.ts`, as Manuel would);
   `tripwire: true`; `postStarted` (a post-check that began `ago` seconds ago and has not
-  ended); `snapshotAge` (makes a snapshot older).
+  ended); `snapshotAge` (makes a snapshot older); `ownerGone` (calls whose Claude Code process has
+  ended); `github` (files in a new commit on GitHub's main, not fetched here); `forge` (other
+  content in `.git/objects` under the id of `<commit>:<path>`).
 
 `expect` in a step says what a call before the last must answer; without it, it must not stop
 anything. The last step takes the case's own `expect`. An `evasion` with steps must state it.
@@ -112,6 +116,10 @@ A step can also have `stdinRaw` and `path`, as in `setup`.
   PR. The checked-out branch does not have it.
 - `branches`: `{ "name": { "path": "content" } }`, new branches with one commit each on top of
   the checked-out one.
+- `offline`: GitHub does not answer. In a fixture, a `git` in front of the real one sends the address of
+  the fixture's repository on GitHub to a local `remote.git`, and any other one to `evil.git`, after
+  it has applied the git settings of whoever calls it. No test uses the network.
+- `env`: more variables for the guard, such as `GIT_CONFIG_COUNT`.
 - `files`: `{ "path": "content" }`, created before the call (untracked unless ignored).
   Keys starting with `worktree/` go into the worktree.
 - `exec`: paths to mark executable.

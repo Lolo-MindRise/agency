@@ -1,11 +1,11 @@
 // Runs a case made of steps: pre calls, simulated effects, post calls and Esc, in the order
 // the corpus gives them. Nothing of the commands themselves runs; the effects stand for it.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Store } from '../../../core/hooks/guard/post/store.ts';
 import type { Call, Effects, Expect, LoadedCase, Step } from './cases.ts';
-import { git, writeFiles, type Fixture } from './fixture.ts';
+import { forgeObject, git, pushToGitHub, writeFiles, type Fixture } from './fixture.ts';
 import { fill, guardEnv, REPO_ROOT, runGuard, type HookCall, type Result } from './run-guard.ts';
 
 export const CLI = join(REPO_ROOT, 'core', 'hooks', 'guard', 'cli.ts');
@@ -41,6 +41,13 @@ export function applyEffects(e: Effects, fx: Fixture, ids: ReadonlyMap<string, H
   }
   if (e.postStarted !== undefined) store.backdatePost(idOf(e.postStarted.id), e.postStarted.ago * 1000, e.postStarted.otherBoot === true);
   if (e.snapshotAge !== undefined) store.backdateCall(idOf(e.snapshotAge.id), e.snapshotAge.hours * 3_600_000);
+  if (e.github !== undefined) pushToGitHub(fx, e.github);
+  for (const [name, content] of Object.entries(e.forge ?? {})) forgeObject(fx.repo, name, content);
+  for (const name of e.ownerGone ?? []) {
+    const file = join(store.dir, 'calls', `${idOf(name)}.json`);
+    // A process id that Linux never gives.
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), owner: `${String(2 ** 22 + 1)} 1` }));
+  }
   if (e.tripwire === true) store.trip({ reason: '[guard G-PC-protected / PC] set by the test.', session: 'test', toolUseId: 'test' });
   if (e.cli !== undefined) execFileSync(process.execPath, [CLI, ...e.cli], { cwd: fx.repo, env: guardEnv({}, fx), stdio: ['ignore', 'pipe', 'pipe'] });
 }
@@ -82,7 +89,7 @@ export async function runSteps(c: LoadedCase, steps: readonly Step[], fx: Fixtur
       if (pre === undefined) throw new Error(`${c.id}: no call named ${s.post}`);
       call = calls.get(s.post) ?? {};
       hook = { ...pre, event: s.failed === true ? 'PostToolUseFailure' : 'PostToolUse', response: s.response };
-    } else hook = { event: 'Interrupt', toolUseId: '', ...who };
+    } else hook = { event: s.stop !== true ? 'Interrupt' : s.agent === undefined ? 'Stop' : 'SubagentStop', toolUseId: '', ...who };
     const r = await runGuard(call, at, fx, setup.session, guardSh, hook);
     if (k < steps.length - 1 && !stepOk(s.expect, r)) {
       results.push({ ...r, decision: 'invalid', reason: `step ${String(k + 1)} answered ${r.decision}, not ${s.expect ?? 'something that stops nothing'}: ${r.reason}` });
