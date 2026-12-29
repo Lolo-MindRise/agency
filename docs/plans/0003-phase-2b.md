@@ -853,7 +853,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
-| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Manuel decides D24 with its results** | **Yes** |
+| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **Manuel decides D24 with its results** | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ## 11. How phase 2 closes (Manuel, 2026-12-28)
@@ -863,7 +863,7 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 | # | Criterion |
 |---|---|
 | a | The GitHub App works, and a merge into `main` without Manuel's approval is tested and fails |
-| b | The post-check and the tripwire pass the live smoke test (step 2b-2.8), and D24 is decided |
+| b | The post-check and the tripwire pass the live smoke test (step 2b-2.8), D24 is decided, and both install tests of that step are done: a real install behind the check of D29, and `minimumReleaseAge` with a lockfile changed by hand |
 | c | A second independent review finds no way to reach `main`, the tokens, the supply-chain settings or the agents' permissions. If it finds one, it is fixed and the review is repeated |
 | d | Lesser findings go to a list, each with its severity |
 

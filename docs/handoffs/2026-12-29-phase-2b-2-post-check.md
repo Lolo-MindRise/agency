@@ -1,8 +1,10 @@
 # Handoff: phase 2b-2, tripwire and post-check (2026-12-29)
 
-Branch `feat/phase-2b-2`, committed and **not pushed**. Steps 2b-2.1 and 2b-2.2 are closed.
-Manuel decided each round below after a report; he has not reviewed the code of the fourth yet. Nothing is switched on: `.claude/settings.json`, `.claude/agency/guard.json` and the
-installed guard are unchanged. ADR-0002 is still not in effect.
+Branch `feat/phase-2b-2`, pushed at the close of the day **as a backup only: there is no PR**. Steps
+2b-2.1 and 2b-2.2 are closed, and the check of an install (D29) is built. Manuel decided each round below
+after a report, and approved the install prompt, the ADR-0002 amendment and the choices of the fourth.
+Nothing is switched on: `.claude/settings.json`, `.claude/agency/guard.json` and the installed guard are
+unchanged. ADR-0002 is still not in effect.
 
 ## What changed
 
@@ -54,6 +56,65 @@ section 4, "As built".
 - ADR-0002 has the dated amendment. Plan 0003, section 4 ("As built") has the details, and section 12 the
   new entries H9 to H14.
 
+### The prompt of an install
+
+The exact output of the built guard, with made-up packages. Manuel approved it.
+
+```
+[guard G-N2-unverified-install / N2] pnpm install installs something that is not on GitHub's main and that Manuel has not approved. What differs from main:
+!!! CHECK FIRST: the same version, but another integrity, source or URL (1)
+  - nanoid 5.1.6: integrity sha512-fakeMain5555== → sha512-fakeOther9999==
+Packages added (1)
+  - zod 4.1.0
+Packages with another version (1)
+  - pg 8.23.1 → 8.24.0
+Scripts that the install runs (1)
+  - package.json › scripts › postinstall: (none) → node scripts/setup.mjs
+Dependencies and versions in package.json files (2)
+  - package.json › dependencies › pg: 8.23.1 → 8.24.0
+  - package.json › dependencies › zod: (none) → 4.1.0
+The whole list (this only prints it): `node .claude/hooks/agency-guard/guard/cli.js install 839d768719`
+If you allow it and it runs, exactly this content counts as approved, in every checkout of the project.
+```
+
+## Decisions of the day (D16 to D29)
+
+In short; the full text is in plan 0003, section 4 (D16 to D21) and section 9 (D22 to D29).
+
+| # | Decision |
+|---|---|
+| D16 | Esc (`Interrupt`) compares the open calls at once. Only a post-check past its own timeout counts as hung |
+| D17 | Changes to workflows, policy tests and the like warn, never trip |
+| D18 | A supply-chain setting that matches GitHub's main passes; one that only matches `HEAD` warns. The guard asks on git plumbing that writes |
+| D19 | No snapshot comparison around the Agent tool; it only looks at the tripwire |
+| D20 | Supply-chain settings in the worktrees are checked too |
+| D21 | Hiding the App's token from the sandbox is left out; decided before unattended night runs |
+| D22 | While a supply-chain warning is not acknowledged, every install asks |
+| D23 | Settings, guard and hook changes between two sessions warn, unless they match GitHub's main |
+| D24 | A call that the guard asked about and that has no post event warns for now. **Still to decide, in 2b-2.8** |
+| D25 | Private repositories need a credential to ask for main, before the first pilot |
+| D26 | The `Stop` and `SubagentStop` entries are part of 2b-2.7 |
+| D27 | `verifyDepsBeforeRun` is an N1 key |
+| D28 | `.git/config` changes between two sessions warn |
+| D29 | A frozen install passes only if it matches GitHub's main or a state Manuel approved: option A, with four conditions |
+
+## Hardening list, still open
+
+H1 to H4 are built. These are not; the second review judges them. Full text: plan 0003, section 12.
+
+| # | Gap | Severity |
+|---|---|---|
+| H5 | In a worktree, protected files that match its own `HEAD` warn instead of tripping | Low |
+| H6 | Off Linux the guard cannot tell whether a Claude Code process is gone | Low |
+| H7 | A program that a script starts can run an install, and the guard sees only the script | Medium |
+| H8 | A git older than 2.32 still applies the home folder's settings to the question to GitHub | Low |
+| H9 | Files that install scripts start are not compared, only the script text | Medium: decide before a project has such a script |
+| H10 | A parallel process can swap the lockfile during an install and put it back unseen | Medium |
+| H11 | A frozen install in the background is not checked when it ends | Low |
+| H12 | pnpm's settings outside the project are not compared | Low |
+| H13 | A hook in Manuel's user settings, a mod or a host program could answer a prompt for him | Low |
+| H14 | No command withdraws an approval of an install | Low |
+
 ## What was verified
 
 - **The new cases ran red first:** 47 cases of the corpus and 9 other tests failed on the old code. Five of
@@ -71,7 +132,8 @@ section 4, "As built".
 - Time per call, median: 76 to 86 ms before a call and 67 to 77 ms after it, with 0 to 3 worktrees. An
   install also asks GitHub (0.5 to 1.1 s).
 - **Not tested:** a real `pnpm install` behind the new check (installing asks, so the tests make its
-  effects), and whether pnpm applies the release age to a lockfile that a program changed.
+  effects), and whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. Both are now
+  required in the smoke test (2b-2.8), before phase 2 closes.
 
 ## Ordinary actions that could trip by mistake
 
@@ -91,22 +153,24 @@ Each has a `legit` case in `tests/guard/cases/` (`pc.json`, `n2.json`, `fc.json`
 
 1. **The policy tests (2b-2.4)**, then 2b-2.5. They also fail on a `PermissionRequest` hook in the project
    settings (D29).
-2. The hardening list, plan 0003, section 12: H5 to H14 stay for the second review. H9 is decided before a
-   project has a lifecycle script that starts a file.
+2. The hardening list above: H5 to H14 stay for the second review.
 3. **Switching it on (2b-2.7, Manuel).** guard-sync comes first: the guard installed today denies every
    call if `guard.json` has a key it does not know. Then `"exceptFirstArg": "--check"` in `guard.json`, the
    five hook entries and the D11 setting in `settings.json`, and a restart.
 4. The live smoke test (2b-2.8): what Manuel and Claude see of each message, and the order of Esc and a
    running post-check. **D24 is decided there**, before phase 2 closes: a call that the guard asked about
    and that has no post event only warns for now. Also there: whether the prompt of an install reaches
-   Manuel whole (it stays under 9,500 characters, because Claude Code cuts at 10,000).
+   Manuel whole (it stays under 9,500 characters, because Claude Code cuts at 10,000). **Two more tests are
+   required there before phase 2 closes:** a real `pnpm install` behind the new check (add a new package,
+   then the frozen install that asks once, then one that passes); and whether pnpm applies
+   `minimumReleaseAge` to a lockfile changed by hand.
 5. Before the first pilot: a credential for the main check in private repositories (D25). Without one, every
    install there asks, and nothing can be approved.
 6. T4: a sleep of more than 70 minutes (runbook, part 6). A1b stays deferred.
 
 ## Next step
 
-Once Manuel has reviewed D29: the policy tests, step 2b-2.4, on this branch:
+**In a new session, on this branch: the policy tests, step 2b-2.4.**
 
 - Read plan 0003, section 5 (what they check, D14 style) and the row of 2b-2.4 in section 10.
 - They cover six hook events: PreToolUse, PostToolUse, PostToolUseFailure, Interrupt, Stop and
@@ -114,4 +178,4 @@ Once Manuel has reviewed D29: the policy tests, step 2b-2.4, on this branch:
   treats that before writing it.
 - `yaml` is a new dependency: installing it asks, and it needs its entry in `docs/dependencies.md`.
 - Failing tests first, run red. Edit existing files with the Edit tool only.
-- No push, and no change to `.claude/settings.json` or `guard.json`, until Manuel says so.
+- No further push, no PR, and no change to `.claude/settings.json` or `guard.json`, until Manuel says so.
