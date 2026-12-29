@@ -8,7 +8,7 @@
 // own HOME.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -253,6 +253,19 @@ describe('pnpm behaviour the guard relies on', { concurrency: 8 }, () => {
     runs(['-C', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
     runs(['--filter', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
   }
+  // With verifyDepsBeforeRun set to install, `pnpm test` would install too, and G-N2-unacknowledged
+  // would have to ask on every script.
+  test('a script runs without installing what is missing first', async () => {
+    const dir = join(root, 'missing-dependency');
+    writeFiles(dir, {
+      'package.json': JSON.stringify({ name: 'missing', private: true, scripts: { hello: 'echo SCRIPT-ran' }, dependencies: { dep: 'file:./dep' } }),
+      'pnpm-workspace.yaml': 'packages: []\n',
+      'dep/package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
+    });
+    const { out } = await pnpm(['hello'], dir);
+    assert.ok(out.split('\n').some((l) => l.trim() === 'SCRIPT-ran'), out);
+    assert.ok(!existsSync(join(dir, 'node_modules')) && !existsSync(join(dir, 'pnpm-lock.yaml')), out);
+  });
   test('pnpm run never falls back to a program', async () => {
     const r = await pnpm(['run', 'guard-probe-tool'], project);
     assert.equal(r.ok, false);

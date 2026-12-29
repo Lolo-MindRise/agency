@@ -158,7 +158,9 @@ export interface Setup {
 }
 
 const GITHUB = `https://github.com/${DEFAULT_CONFIG.githubRepo}.git`;
-const REAL_GIT = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+/** In a fixture's root: one line for each git command that would have gone to GitHub. */
+export const GITHUB_LOG = 'github.log';
+const REAL_GIT =execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
 
 /**
  * The git the guard finds: the real one, but GitHub is the fixture's bare remote, so no test
@@ -168,6 +170,7 @@ const REAL_GIT = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: '
 function fakeGitHub(root: string, offline: boolean): string {
   return `#!/bin/sh
 case " $* " in *" https://github.com/"*) ;; *) exec ${REAL_GIT} "$@" ;; esac
+echo "$1" >>'${join(root, GITHUB_LOG)}'
 for a; do
   shift
   case "$a" in

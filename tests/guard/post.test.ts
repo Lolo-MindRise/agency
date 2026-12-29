@@ -11,7 +11,7 @@ import { collect, gitConfigCore } from '../../core/hooks/guard/post/snapshot.ts'
 import { Store } from '../../core/hooks/guard/post/store.ts';
 import { supplyChainLines } from '../../core/hooks/guard/rules/settings.ts';
 import { buildGuard } from '../../scripts/guard-build.ts';
-import { git, makeFixture, removeTemplate, writeFiles, type Fixture } from './lib/fixture.ts';
+import { git, GITHUB_LOG, makeFixture, removeTemplate, writeFiles, type Fixture } from './lib/fixture.ts';
 import { GUARD_SH, guardEnv, runGuard, type HookCall, type Result } from './lib/run-guard.ts';
 import { CLI } from './lib/steps.ts';
 
@@ -219,6 +219,77 @@ describe('warnings stay until Manuel acknowledges them', () => {
     await during(fx, 'e', () => writeFiles(fx.repo, { 'tests/policy/a\u001b[2Jb\r.ts': '1\n' }));
     assert.doesNotMatch(cli(fx, ['status']).out, /[\u001b\r]/);
     assert.equal(pending(fx).length, 1);
+  }));
+});
+
+describe('installs while a supply-chain warning is open', () => {
+  const FROZEN = 'pnpm install --frozen-lockfile';
+  const ids = (fx: Fixture): string[] => [...cli(fx, ['status']).out.matchAll(/^ {2}([0-9a-f]{10}) /gm)].map((m) => m[1] ?? '');
+
+  test('each one asks and names every warning id, until Manuel has acknowledged them all', () => withFixture(async (fx) => {
+    await next(fx);
+    for (const age of ['1', '2']) {
+      writeFiles(fx.repo, { 'pnpm-workspace.yaml': `packages:\n  - sandbox\n\nengineStrict: true\nminimumReleaseAge: ${age}\n` });
+      assert.equal((await next(fx)).decision, 'warn');
+    }
+    writeFiles(fx.repo, { '.claude/settings.json': '{ "model": "x" }\n' });
+    await next(fx);
+    const [first, second, other] = ids(fx);
+    assert.ok(first !== undefined && second !== undefined && other !== undefined);
+    for (const cmd of [FROZEN, 'pnpm install', 'pnpm add left-pad', 'npx left-pad']) {
+      const r = await runGuard({ cmd }, {}, fx);
+      assert.equal(r.decision, 'ask', cmd);
+      assert.ok(r.reason.includes(first) && r.reason.includes(second), `${cmd}: ${r.reason}`);
+      assert.ok(!r.reason.includes(other), 'only supply-chain warnings count');
+      assert.ok(commandsIn(r.reason).some((c) => c.endsWith(`ack ${first} ${second}`)), r.reason);
+    }
+    cli(fx, ['ack', first]);
+    const left = await runGuard({ cmd: FROZEN }, {}, fx);
+    assert.equal(left.decision, 'ask');
+    assert.ok(!left.reason.includes(first) && left.reason.includes(second), left.reason);
+    cli(fx, ['ack', second]);
+    assert.equal((await runGuard({ cmd: FROZEN }, {}, fx)).decision, 'pass');
+    assert.deepEqual(ids(fx), [other]);
+  }));
+});
+
+describe('when the guard asks GitHub', () => {
+  const asked = (fx: Fixture): string[] => (existsSync(join(fx.root, GITHUB_LOG)) ? readFileSync(join(fx.root, GITHUB_LOG), 'utf8').trim().split('\n') : []);
+  let n = 0;
+  const call = async (fx: Fixture, c: Parameters<typeof runGuard>[0], effect: () => void = () => undefined, session?: string): Promise<void> => {
+    const hook: HookCall = { event: 'PreToolUse', toolUseId: `toolu_net${String(n++)}` };
+    await runGuard(c, {}, fx, session, undefined, hook);
+    effect();
+    await runGuard(c, {}, fx, session, undefined, { ...hook, event: 'PostToolUse' });
+  };
+
+  test('never for ordinary work: no protected file and no supply-chain setting changes', () => withFixture(async (fx) => {
+    for (const cmd of ['ls', 'git status', 'pnpm test', 'pnpm lint', 'pnpm install --frozen-lockfile', 'pnpm add left-pad', 'git push origin feat/x', 'git fetch origin']) await call(fx, { cmd });
+    await call(fx, { tool: 'Read', input: { file_path: `${fx.repo}/README.md` } });
+    await call(fx, { tool: 'Edit', input: { file_path: `${fx.repo}/src/a.ts`, old_string: '1', new_string: '2' } }, () => writeFiles(fx.repo, { 'src/a.ts': '2\n' }));
+    await call(fx, { tool: 'Agent', input: { description: 'x', prompt: 'y', subagent_type: 'general-purpose' } });
+    await call(fx, { tool: 'mcp__x__y', input: {} });
+    await call(fx, { cmd: 'git commit -m x' }, () => { git(fx.repo, 'commit', '-q', '-am', 'x'); });
+    await call(fx, { cmd: 'git switch feat/noup' }, () => { git(fx.repo, 'switch', '-q', 'feat/noup'); });
+    await call(fx, { cmd: 'node x.mjs' }, () => writeFiles(fx.repo, { '.github/workflows/ci.yml': 'name: x\n', 'sandbox/package.json': '{ "name": "sandbox", "version": "2.0.0" }\n' }));
+    await call(fx, { cmd: 'ls' }, undefined, 'a-new-session');
+    await runGuard({ cmd: 'pnpm test' }, {}, fx, undefined, undefined, { event: 'PreToolUse', toolUseId: 'toolu_open' });
+    for (const event of ['Stop', 'Interrupt'] as const) await runGuard({ cmd: 'x' }, {}, fx, undefined, undefined, { event, toolUseId: '' });
+    assert.deepEqual(asked(fx), []);
+  }));
+
+  test('when a protected file or a supply-chain setting changes', async () => {
+    for (const files of [{ '.claude/settings.json': '{ "model": "x" }\n' }, { 'pnpm-workspace.yaml': 'packages:\n  - sandbox\nminimumReleaseAge: 0\n' }]) {
+      await withFixture(async (fx) => {
+        await call(fx, { cmd: 'node x.mjs' }, () => writeFiles(fx.repo, files));
+        assert.ok(asked(fx).includes('ls-remote'), JSON.stringify(files));
+      });
+    }
+  });
+
+  test('and, the one exception, to let an agent run guard-sync.ts --check (D7)', () => withFixture(async (fx) => {
+    await call(fx, { cmd: 'node scripts/guard-sync.ts --check' });
+    assert.ok(asked(fx).includes('ls-remote'));
   }));
 });
 
