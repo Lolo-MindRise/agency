@@ -4,6 +4,7 @@ import { dirname, relative, sep } from 'node:path';
 import { globToRegExp, matchesBranch, type GuardConfig } from '../config.ts';
 import type { Git } from '../git.ts';
 import type { GitHub } from '../post/github.ts';
+import type { InstallRun } from '../post/store.ts';
 import type { Cmd } from '../shell/analyze.ts';
 import { isUnder, type SessionState } from '../state.ts';
 import type { Decision, Finding, GuardEnv } from '../types.ts';
@@ -19,6 +20,12 @@ export interface RuleCtx {
   cli: string;
   /** The folder the tool call runs in (the hook's cwd). */
   cwd: string;
+  /** The states of an install that Manuel approved, and the lists behind the prompts (D29). */
+  installs: { approved(print: string): boolean; keepList(text: string): string };
+  /** The permission mode is one where a person answers what the guard asks. */
+  person: boolean;
+  /** Set when the call installs: what to look at when it has ended. */
+  install: InstallRun | null;
   out: Finding[];
 }
 

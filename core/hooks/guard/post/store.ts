@@ -9,7 +9,9 @@
 //   <state>/agency-guard/<hash>/states/          the project states they name, by content
 //   <state>/agency-guard/<hash>/posts/           a mark per running post-check
 //   <state>/agency-guard/<hash>/accepted.log     changes that Manuel approved during a call
-//   <state>/agency-guard/<hash>/reset.json       the last reset, with the state at that time
+//   <state>/agency-guard/<hash>/installs.log     the states of an install that Manuel approved
+//   <state>/agency-guard/<hash>/lists/           what an install prompt describes, in full
+//   <state>/agency-guard/<hash>/reset.json      the last reset, with the state at that time
 //   <state>/agency-guard/<hash>/warnings.log     warnings, and which ones Manuel acknowledged
 //   <state>/agency-guard/<hash>/github.json      the commits GitHub named in the last minutes
 //   <state>/agency-guard/<hash>/fetched/         commits fetched to look into, for one hook call
@@ -47,6 +49,23 @@ export interface Call {
   owner: string | null;
   /** Set once the call is known to be over without a post event, and nothing it changed was left to report. */
   ended?: true;
+  /** The install that the call runs (D29). */
+  install?: InstallRun;
+}
+
+/** What an install was going to use when the guard looked, before the call. */
+export interface InstallRun {
+  /** The checkout, the project in it and the package folder, as readCheckout takes them. */
+  top: string;
+  root: string;
+  also: string;
+  /** The state as a hash, and each file that counts in it. */
+  print: string;
+  prints: Record<string, string>;
+  /** It must not change anything that is compared. */
+  frozen: boolean;
+  /** The prompt described the state completely, and a person was to answer it. */
+  approves: boolean;
 }
 
 export interface Warning {
@@ -192,7 +211,7 @@ export class Store {
 
   /** Creates the folders. The wrapper can only create files, so tripped/ must exist before it needs it. */
   prepare(): void {
-    for (const d of [join(this.base, 'tripped'), ...['sessions', 'calls', 'states', 'posts'].map((n) => join(this.dir, n))]) {
+    for (const d of [join(this.base, 'tripped'), ...['sessions', 'calls', 'states', 'posts', 'lists'].map((n) => join(this.dir, n))]) {
       mkdirSync(d, { recursive: true, mode: 0o700 });
     }
     const project = join(this.dir, 'project');
@@ -353,6 +372,34 @@ export class Store {
     return readLog(join(this.dir, 'accepted.log')) as unknown as Accepted[];
   }
 
+  /** Remembers a state that an install prompt described and that Manuel let run. A reset keeps it: it names exact content. */
+  approveInstall(print: string): void {
+    if (!this.installApproved(print)) appendLog(join(this.dir, 'installs.log'), { time: new Date().toISOString(), print });
+  }
+
+  installApproved(print: string): boolean {
+    return readLog(join(this.dir, 'installs.log')).some((r) => r.print === print);
+  }
+
+  /** Keeps what a prompt describes, for `cli install <id>`. Returns the id. */
+  keepList(text: string): string {
+    const id = createHash('sha256').update(text).digest('hex').slice(0, 10);
+    const file = join(this.dir, 'lists', id);
+    const tmp = `${file}.${String(process.pid)}.tmp`;
+    writeFileSync(tmp, text, { mode: 0o600 });
+    renameSync(tmp, file);
+    return id;
+  }
+
+  list(id: string): string | null {
+    if (!/^[0-9a-f]{10}$/.test(id)) return null;
+    try {
+      return readFileSync(join(this.dir, 'lists', id), 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
   private get warningLog(): string {
     return join(this.dir, 'warnings.log');
   }
@@ -399,7 +446,7 @@ export class Store {
 
   /** Deletes what no call can still need. */
   cleanUp(): void {
-    for (const [name, keep] of [['calls', KEEP_CALLS_MS], ['states', KEEP_CALLS_MS + DAY_MS], ['sessions', KEEP_SESSIONS_MS], ['fetched', DAY_MS]] as const) {
+    for (const [name, keep] of [['calls', KEEP_CALLS_MS], ['states', KEEP_CALLS_MS + DAY_MS], ['lists', KEEP_CALLS_MS], ['sessions', KEEP_SESSIONS_MS], ['fetched', DAY_MS]] as const) {
       for (const f of names(join(this.dir, name))) {
         const path = join(this.dir, name, f);
         try {

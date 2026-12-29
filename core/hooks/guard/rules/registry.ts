@@ -44,6 +44,7 @@ export const RULES: readonly RuleInfo[] = [
   { id: 'G-N1-runtime-file', requirement: 'N1', summary: 'Ask before any write to .nvmrc, .node-version or .tool-versions' },
   { id: 'G-N2-supply-chain', requirement: 'N2', summary: 'Trip when a supply-chain setting changes during a call; pass if GitHub\'s main has it, warn Manuel if it only matches HEAD' },
   { id: 'G-N2-unacknowledged', requirement: 'N2', summary: 'Ask before every install, a frozen one included, while Manuel has not acknowledged a supply-chain warning' },
+  { id: 'G-N2-unverified-install', requirement: 'N2', summary: 'Ask before a pnpm install, a frozen one included, whose lockfile, manifests, install scripts, patches or settings match neither GitHub\'s main nor a state Manuel approved, and name what differs; warn when they changed during a frozen install' },
   { id: 'G-N3-untracked', requirement: 'N3', summary: 'Ask before deleting or overwriting untracked or ignored files, and before applying a patch the guard cannot read' },
   { id: 'G-N3-git-clean', requirement: 'N3', summary: 'Ask before git clean' },
   { id: 'G-N3-git-add-all', requirement: 'N3', summary: 'Ask before staging everything; stage named paths' },

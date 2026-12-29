@@ -9,7 +9,7 @@ import { difference, isPnpmSettingsFile, normKey, settingsChange } from './setti
 
 /** The package.json fields that pick pnpm's and Node's versions. An edit to them asks, with the dependencies. */
 export const VERSION_FIELDS: readonly string[] = ['packageManager', 'engines', 'devEngines'];
-const DEP_FIELDS = [
+export const DEP_FIELDS: readonly string[] = [
   'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies',
   'bundledDependencies', 'dependenciesMeta', 'peerDependenciesMeta', ...VERSION_FIELDS, 'catalog',
 ];

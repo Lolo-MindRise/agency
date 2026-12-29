@@ -12,6 +12,8 @@ export interface Finding {
   to?: 'claude';
   /** What a warning is about, so that it is listed once until Manuel acknowledges it. */
   change?: Change;
+  /** The message keeps to a limit of its own and says what it leaves out, so it is never cut. */
+  whole?: true;
 }
 
 export interface Change {

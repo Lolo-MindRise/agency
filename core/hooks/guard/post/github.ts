@@ -70,8 +70,7 @@ export class GitHub {
    */
   *versions(branch: string, rel: string): Generator<Buffer | null> {
     if (this.url === null) return;
-    const recent = this.recent()?.heads[branch];
-    const known = recent !== undefined && Date.now() - recent.time < RECENT_MS ? recent.commit : null;
+    const known = this.known(branch);
     if (known !== null) {
       const content = this.read(known, rel);
       if (content !== undefined) yield content;
@@ -83,6 +82,30 @@ export class GitHub {
       if (content === undefined) this.failed.add(branch);
       else yield content;
     }
+  }
+
+  /**
+   * The same for many files: for each of the two commits, a way to read its files. `mine` is
+   * the file as it is here; when the commit has exactly that, it is not read again. The
+   * reader gives null for a file that is not there and undefined for one that cannot be read.
+   */
+  *commits(branch: string): Generator<(rel: string, mine: Buffer | null) => Buffer | null | undefined> {
+    if (this.url === null) return;
+    const known = this.known(branch);
+    if (known !== null) yield (rel, mine) => this.read(known, rel, mine);
+    const now = this.head(branch);
+    if (now !== null && now !== known) yield (rel, mine) => this.read(now, rel, mine);
+  }
+
+  /** False when the guard does not know which repository to ask about. */
+  get trusted(): boolean {
+    return this.url !== null;
+  }
+
+  /** The commit that GitHub named in the last minutes. */
+  private known(branch: string): string | null {
+    const recent = this.recent()?.heads[branch];
+    return recent !== undefined && Date.now() - recent.time < RECENT_MS ? recent.commit : null;
   }
 
   /** True when versions() could not learn what the branch has. */
@@ -139,7 +162,7 @@ export class GitHub {
   }
 
   /** A file of a commit; null when the commit does not have it, undefined when it cannot be read. */
-  private read(commit: string, rel: string): Buffer | null | undefined {
+  private read(commit: string, rel: string, mine: Buffer | null = null): Buffer | null | undefined {
     let id = /^tree ([0-9a-f]+)\n/.exec(this.object(commit, commit)?.data.toString('latin1') ?? '')?.[1];
     if (id === undefined) return undefined;
     const names = rel.split('/');
@@ -153,6 +176,7 @@ export class GitHub {
       if (last ? !entry.mode.startsWith('100') : entry.mode !== '40000') return null;
       id = entry.id;
     }
+    if (mine !== null && nameOf('blob', mine, id.length) === id) return mine;
     const blob = this.object(id, commit);
     return blob?.type === 'blob' ? blob.data : undefined;
   }
@@ -175,8 +199,7 @@ export class GitHub {
     const type = head?.[1];
     if (type === undefined) return null; // "<id> missing"
     const data = out.subarray(nl + 1, nl + 1 + Number(head?.[2]));
-    const hash = createHash(id.length === 64 ? 'sha256' : 'sha1').update(`${type} ${String(data.length)}\0`).update(data).digest('hex');
-    return hash === id ? { type, data } : null;
+    return nameOf(type, data, id.length) === id ? { type, data } : null;
   }
 
   /** Fetches the commit, without its history, into a folder of the guard's own. */
@@ -197,6 +220,11 @@ export class GitHub {
     this.fetched.set(commit, made);
     return made;
   }
+}
+
+/** The id that git gives an object: a hash of its content, in a repository with ids of this length. */
+function nameOf(type: string, data: Buffer, idLength: number): string {
+  return createHash(idLength === 64 ? 'sha256' : 'sha1').update(`${type} ${String(data.length)}\0`).update(data).digest('hex');
 }
 
 /** One entry of a raw tree object: `<mode> <name>\0<id>`, repeated. */

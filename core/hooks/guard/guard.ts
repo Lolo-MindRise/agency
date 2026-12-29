@@ -8,6 +8,7 @@ import { Git } from './git.ts';
 import { badPost, type Caller, Checks, cliCommand, envOf, label, tripOnInput, TURN_ENDS } from './post/check.ts';
 import { safeName } from './post/store.ts';
 import { editedPath, READ_TOOLS, runRules } from './rules/index.ts';
+import { PERSON_MODES } from './rules/installs.ts';
 import { requirementOf } from './rules/registry.ts';
 import type { RuleCtx } from './rules/context.ts';
 import { SessionState } from './state.ts';
@@ -15,6 +16,8 @@ import type { Finding } from './types.ts';
 
 export const REPEAT_LIMIT = 3;
 const MAX_REASON = 3000;
+/** Claude Code cuts the text of a hook at 10,000 characters. */
+const MAX_ANSWER = 9500;
 
 export interface Options {
   /** Rule ids to leave out. Only the mutation test harness passes this. */
@@ -148,7 +151,21 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
   const state = new SessionState(checks.store, session);
   const earlier = reads ? [] : checks.beforeCall(caller, id, state);
   if (earlier.some((f) => f.decision === 'trip')) return earlier;
-  const ctx: RuleCtx = { env, config: loaded.config, git: new Git(processEnv), github: checks.github(loaded.config.githubRepo), state, supplyWarnings: checks.supplyWarnings(), cli: cliCommand(env.projectDir), cwd: payload.cwd as string, out: [] };
+  const { store } = checks;
+  const ctx: RuleCtx = {
+    env,
+    config: loaded.config,
+    git: new Git(processEnv),
+    github: checks.github(loaded.config.githubRepo),
+    state,
+    supplyWarnings: checks.supplyWarnings(),
+    cli: cliCommand(env.projectDir),
+    cwd: payload.cwd as string,
+    installs: { approved: (print) => store.installApproved(print), keepList: (list) => store.keepList(list) },
+    person: PERSON_MODES.has(payload.permission_mode),
+    install: null,
+    out: [],
+  };
   const lock = state.lockedBy(REPEAT_LIMIT);
   if (lock !== null && !reads) {
     ctx.out.push({
@@ -171,6 +188,7 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
         asked: findings.filter((f) => f.decision === 'ask').map((f) => f.rule),
         own: editedPath(tool, input, ctx),
         creates: [...state.creates],
+        ...(ctx.install === null ? {} : { install: ctx.install }),
       });
     }
   }
@@ -188,8 +206,11 @@ function dedupe(list: Finding[]): Finding[] {
 }
 
 function text(findings: readonly Finding[]): string {
-  const all = findings.map(label).join('\n');
-  return all.length > MAX_REASON ? `${all.slice(0, MAX_REASON)}…` : all;
+  const whole = findings.filter((f) => f.whole === true).map(label).join('\n');
+  const all = findings.filter((f) => f.whole !== true).map(label).join('\n');
+  const room = Math.max(300, Math.min(MAX_REASON, MAX_ANSWER - whole.length));
+  const cut = all.length > room ? `${all.slice(0, room)}…` : all;
+  return [cut, whole].filter((t) => t !== '').join('\n');
 }
 
 /** The parts of an answer that carry warnings: Manuel sees systemMessage, Claude additionalContext. */

@@ -148,9 +148,23 @@ export interface SettingLine {
  */
 export function supplyChainLines(text: string): SettingLine[] {
   const blocks = topBlocks(text);
+  const whole = wholeBlock(text);
+  return nestedLines([...blocks.filter(whole).map((b) => b.lines), ...supplyChainGroups(blocks.filter((b) => !whole(b)))]);
+}
+
+/** Every setting in the file that is not on the safe list, in the same form: what an install could do otherwise. */
+export function installLines(text: string): SettingLine[] {
+  const whole = wholeBlock(text);
+  return nestedLines(topBlocks(text).filter((b) => whole(b) || !SAFE_SETTINGS.has(b.key ?? '')).map((b) => b.lines));
+}
+
+/** Which entries count whole: those the guard cannot read, and those with an anchor that the file refers to. */
+function wholeBlock(text: string): (b: Block) => boolean {
   const refers = /(^|[\s:,[{-])(\*[\w-]|<<\s*:)/m.test(text);
-  const whole = (b: Block): boolean => b.key === null || (refers && b.lines.some((l) => /(^|[\s:,[{-])&[\w-]/.test(l)));
-  const groups = [...blocks.filter(whole).map((b) => b.lines), ...supplyChainGroups(blocks.filter((b) => !whole(b)))];
+  return (b) => b.key === null || (refers && b.lines.some((l) => /(^|[\s:,[{-])&[\w-]/.test(l)));
+}
+
+function nestedLines(groups: readonly string[][]): SettingLine[] {
   return groups.flatMap((lines) => {
     const key = normalLine(lines[0] ?? '').replace(/: .*$|:\s*$/, '');
     const above: { indent: number; item: boolean; text: string }[] = [];

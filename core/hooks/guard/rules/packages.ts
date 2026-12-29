@@ -109,7 +109,7 @@ const OTHER_INSTALLERS: Record<string, ReadonlySet<string> | 'any'> = {
 };
 
 /** True when `pnpm deploy` and the like run the package's own script of that name instead. */
-function scriptReplaces(inv: PnpmInv, cwd: string | null): boolean {
+export function scriptReplaces(inv: PnpmInv, cwd: string | null): boolean {
   const s = inv.sub?.text ?? '';
   if (inv.forced || PNPM_COMMANDS.get(s)?.scriptWins !== true) return false;
   // A recursive or filtered run may use the script in one package and not in another.

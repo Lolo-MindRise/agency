@@ -9,6 +9,7 @@ import { checkEdit } from './edits.ts';
 import { checkTarget, checkToolPath } from './files.ts';
 import { checkGit } from './git.ts';
 import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from './github.ts';
+import { checkInstalls } from './installs.ts';
 import { checkAlias, checkEnv, checkPackages } from './packages.ts';
 import { checkPatch } from './patch.ts';
 import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from './tokenpath.ts';
@@ -97,4 +98,5 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   }
   checkTokenListing(a, ctx);
   checkPackageRuns(a, prot, ctx);
+  checkInstalls(a, ctx);
 }

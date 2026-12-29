@@ -4,20 +4,21 @@
 //   reset                   clears the tripwire, every repeat lock and what could trip again
 //   reset --session <id>    clears only that session's repeat lock
 //   ack <id> ...            takes warnings off the list that status shows
+//   install <id>            prints all that differs from main in an install prompt; changes nothing
 //
-// Agents may run status. reset and ack are protected commands (R4): the guard denies them to
+// Agents may run status and install. reset and ack are protected commands (R4): the guard denies them to
 // agents, and the sandbox denies writes to the state folder. Manuel runs them in his own terminal.
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { CONFIG_PATH } from './config.ts';
 import { REPEAT_LIMIT } from './guard.ts';
-import { cliCommand } from './post/check.ts';
+import { cliCommand, printable } from './post/check.ts';
 import { collect, commonGitDir } from './post/snapshot.ts';
 import { stateDirOf, Store, storesFor, type Warning } from './post/store.ts';
 import { SessionState } from './state.ts';
 
-const USAGE = 'usage: cli status | cli reset [--session <id>] | cli ack <id> ...\n';
+const USAGE = 'usage: cli status | cli reset [--session <id>] | cli ack <id> ... | cli install <id>\n';
 
 /** The project this runs in: the main checkout, also from one of its worktrees. */
 function findProject(): string | null {
@@ -102,7 +103,8 @@ function main(argv: readonly string[]): number {
   const plain = command === 'status' || command === 'reset' ? flag === undefined : false;
   const one = command === 'reset' && flag === '--session' && session !== undefined && session !== '' && rest.length === 0;
   const ack = command === 'ack' && argv.length > 1;
-  if (!plain && !one && !ack) {
+  const install = command === 'install' && argv.length === 2;
+  if (!plain && !one && !ack && !install) {
     process.stderr.write(USAGE);
     return 1;
   }
@@ -112,6 +114,15 @@ function main(argv: readonly string[]): number {
     return 1;
   }
   const stores = storesFor(stateDirOf(process.env, process.env.HOME ?? homedir()), project);
+  if (install) {
+    const list = stores.map((s) => s.list(flag ?? '')).find((l) => l !== null);
+    if (list === undefined) {
+      process.stderr.write('no list with that id. An install prompt names it, and the guard keeps it for a week.\n');
+      return 1;
+    }
+    process.stdout.write(`Project: ${project}\nWhat differs from GitHub's main, as it was when the guard asked:\n${printable(list)}`);
+    return 0;
+  }
   try {
     const text = ack ? acknowledge(stores, argv.slice(1)) : command === 'status' ? report(stores) : reset(stores, project, session ?? null);
     if (text === null) {

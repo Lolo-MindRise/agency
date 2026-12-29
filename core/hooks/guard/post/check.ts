@@ -5,11 +5,13 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { CONFIG_PATH } from '../config.ts';
 import { Git } from '../git.ts';
 import { READ_TOOLS } from '../rules/index.ts';
+import { INSTALL_RULE, PERSON_MODES } from '../rules/installs.ts';
 import { requirementOf } from '../rules/registry.ts';
 import { isUnder, SessionState } from '../state.ts';
 import type { Finding, GuardEnv } from '../types.ts';
 import { compare, type Judged } from './compare.ts';
 import { GitHub } from './github.ts';
+import { printsOf, readCheckout } from './install.ts';
 import { collect, commonGitDir, LOCAL_SETTINGS, usable, type ProjectState } from './snapshot.ts';
 import { ownerGone, ownerOf, POST_TIMEOUT_MS, stateDirOf, Store, type Call } from './store.ts';
 
@@ -32,9 +34,14 @@ export function cliCommand(projectDir: string): string {
   return `node ${isUnder(cli, projectDir) ? relative(projectDir, cli) : cli}`;
 }
 
-/** A finding as text. File names come from the project, so nothing in them may steer a terminal. */
+/** Text without what can steer a terminal: names and values come from the project's files. */
+export function printable(text: string): string {
+  return text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, '?');
+}
+
+/** A finding as text. */
 export function label(f: Finding): string {
-  return `[guard ${f.rule} / ${requirementOf(f.rule)}] ${f.message}`.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, '?');
+  return printable(`[guard ${f.rule} / ${requirementOf(f.rule)}] ${f.message}`);
 }
 
 function resetHint(projectDir: string): string {
@@ -263,7 +270,8 @@ export class Checks {
     const state = new SessionState(this.store, session);
     const response = p.tool_response;
     const task = typeof response === 'object' && response !== null ? (response as Record<string, unknown>).backgroundTaskId : undefined;
-    if (task !== undefined && task !== null && task !== '') state.recordBackground(typeof task === 'string' ? task : id);
+    const background = task !== undefined && task !== null && task !== '';
+    if (background) state.recordBackground(typeof task === 'string' ? task : id);
     const call = this.store.loadCall(id);
     // A Write that failed did not create the file; a command may have, and failed later.
     if (call !== null && !(failed && call.own !== null)) for (const path of call.creates) if (existsSync(path)) state.recordCreated(path);
@@ -275,13 +283,39 @@ export class Checks {
       } else {
         const [judged] = this.judge([{ before: before.state, time: before.time, call }], (all) => all.some(trips));
         for (const a of judged?.approved ?? []) this.store.accept(a.path, a.changes);
-        findings = this.settle(judged?.findings ?? [], session, id);
+        // An install in the background has not finished: nothing to compare yet, and nothing to approve.
+        const changed = background ? null : this.changedInstall(call);
+        findings = this.settle([...(judged?.findings ?? []), ...(changed === null ? [] : [changed])], session, id);
+        const ran = !background && !failed && changed === null && !findings.some((f) => f.decision === 'trip');
+        const answered = call.asked.includes(INSTALL_RULE) && call.install?.approves === true && PERSON_MODES.has(p.permission_mode);
+        if (ran && answered && call.install !== undefined) this.store.approveInstall(call.install.print);
         this.saveSeen(session);
       }
     }
     this.store.dropCall(id);
     this.store.endPost(id);
     return findings;
+  }
+
+  /**
+   * A frozen install changes nothing that it installs from. If that is different now, it
+   * changed while the prompt waited or the install ran, and nobody knows which of the two was
+   * installed (D29).
+   */
+  private changedInstall(call: Call): Finding | null {
+    const run = call.install;
+    if (run?.frozen !== true) return null;
+    const now = readCheckout(run.top, run.root, run.also).state;
+    if (now.print === run.print) return null;
+    const prints = printsOf(now);
+    const files = [...new Set([...Object.keys(run.prints), ...Object.keys(prints)])].filter((f) => run.prints[f] !== prints[f]).sort();
+    const named = files.length > 10 ? `${files.slice(0, 10).join(', ')} and ${String(files.length - 10)} more` : files.join(', ');
+    return {
+      rule: INSTALL_RULE,
+      decision: 'warn',
+      message: `a frozen install has ended, and what it installs from is not what the guard saw before it: ${named || 'pnpm\'s lockfile folder'} changed in ${run.top}. A frozen install changes nothing there, so something else did, and that may be what was installed. It is not approved: look at it before you use node_modules`,
+      change: { path: join(run.root, 'pnpm-lock.yaml'), print: now.print },
+    };
   }
 
   /** After Esc, which fires no post event: the open calls of that prompt are compared at once (D16). */
