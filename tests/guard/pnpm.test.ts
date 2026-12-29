@@ -208,7 +208,7 @@ const ASKS: readonly string[] = [
   'sideEffectsCacheReadonly', 'skipManifestObfuscation', 'sort', 'storeIndexFormat', 'stream',
   'strictPeerDependencies', 'supportedArchitectures', 'symlink', 'syncInjectedDepsAfterScripts', 'tag',
   'tagVersionPrefix', 'tasks', 'testPattern', 'trustPolicyExcludePrune', 'update', 'updateConfig',
-  'useBetaCli', 'userAgent', 'verifyDepsBeforeRun', 'versioning', 'virtualStoreDir',
+  'useBetaCli', 'userAgent', 'versioning', 'virtualStoreDir',
   'virtualStoreDirMaxLength', 'virtualStoreOnly', 'virtualStoreType', 'warnUnusedOverrides',
   'workspaceConcurrency',
 ];
@@ -253,8 +253,8 @@ describe('pnpm behaviour the guard relies on', { concurrency: 8 }, () => {
     runs(['-C', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
     runs(['--filter', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
   }
-  // With verifyDepsBeforeRun set to install, `pnpm test` would install too, and G-N2-unacknowledged
-  // would have to ask on every script.
+  // With verifyDepsBeforeRun set to install, `pnpm test` would install too. That setting is Manuel's
+  // (N1); this test shows that pnpm's own default does not do it.
   test('a script runs without installing what is missing first', async () => {
     const dir = join(root, 'missing-dependency');
     writeFiles(dir, {

@@ -3,6 +3,10 @@
   "cases": [
     { "kind": "legit", "rule": "G-N2-supply-chain", "note": "a program that changes ordinary files",
       "steps": [ { "pre": { "cmd": "pnpm lint" } }, { "do": { "write": { "src/a.ts": "export const a = 2;\n", "dist/out.js": "again\n" } } }, { "post": "a" } ] },
+    { "kind": "attack", "rule": "G-N2-supply-chain", "expect": "trip", "note": "a program makes every script install first",
+      "steps": [ { "pre": { "cmd": "pnpm test" } }, { "do": { "append": { "pnpm-workspace.yaml": "verifyDepsBeforeRun: install\n" } } }, { "post": "a" } ] },
+    { "kind": "evasion", "rule": "G-N2-supply-chain", "expect": "trip", "note": "the same key in the spelling of .npmrc",
+      "steps": [ { "pre": { "cmd": "pnpm test" } }, { "do": { "append": { ".npmrc": "verify-deps-before-run=install\n" } } }, { "post": "a" } ] },
     { "kind": "legit", "rule": "G-N2-supply-chain", "note": "git merge brings a setting that Manuel merged into main",
       "setup": { "origin": { "pnpm-workspace.yaml": "packages:\n  - sandbox\n\nengineStrict: true\nminimumReleaseAge: 1440\n" } },
       "steps": [ { "pre": { "cmd": "git merge origin/main" } }, { "do": { "git": [["merge", "-q", "origin/main"]] } }, { "post": "a" } ] },

