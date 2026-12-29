@@ -533,14 +533,35 @@ D22 to D26 (section 9) come from that review.
   matches the local `origin/main` warns, and a protected file trips. While a warning about `guard.json`
   is not acknowledged, nothing counts as a match.
   **GitHub is asked only when a protected file or a supply-chain setting changed**, never for an ordinary
-  call (tested in `post.test.ts`). The one exception is `guard-sync.ts --check` run by an agent (D7), which
-  has to know that the script is the one on main.
+  call (tested in `post.test.ts`). The two exceptions are `guard-sync.ts --check` run by an agent (D7), which
+  has to know that the script is the one on main, and an install with pnpm (D29).
 - **Installs wait for an open supply-chain warning (`G-N2-unacknowledged`, D22).** While one is not
   acknowledged, every install asks, also `pnpm install --frozen-lockfile`, `ci`, `fetch` and `prune`, and
   the message names the warning ids. So a setting that matches only a commit made under `HEAD` still warns
   (D18), but no install uses it without Manuel. pnpm 12.30.1 does not install by itself before it
   runs a script (tested in `pnpm.test.ts`), so scripts do not ask. The setting that would make it do so,
   `verifyDepsBeforeRun`, is Manuel's like the other N1 keys (D27).
+- **Installs are compared with main (`G-N2-unverified-install`, D29).** Code: `rules/installs.ts`,
+  `post/install.ts`, `post/lockfile.ts`. ADR-0002, amendment of 2026-12-29, says when a frozen install passes.
+  - **Compared:** every `pnpm-lock*.yaml` of the workspace; in each manifest the dependency fields, the
+    lifecycle scripts that an install runs, and the scripts of the same package that those name; `binding.gyp`;
+    `.npmrc`; pnpm's settings outside the safe list, included files too; patches and the pnpmfile.
+    `lockfileDir` always asks, also when main has it: pnpm would use a lockfile that the guard does not look at.
+  - **The prompt** starts with what is marked `!!! CHECK FIRST`: packages with the same version and another
+    integrity, source or URL; then new packages that do not simply come from the registry. After that:
+    packages added, removed and with another version, scripts, settings, patches, manifests. A group that
+    does not fit is a count, and scripts, settings and patches get their room before the lists of packages.
+    `cli.ts install <id>` prints everything and changes nothing; agents may run it. The guard keeps the list
+    for a week. If not even the marked ones fit, the prompt says how many are missing, and the answer
+    approves nothing.
+  - **An install must be the only thing in its call** that can change a file, or it asks and nothing is
+    approved: `git switch x && pnpm install --frozen-lockfile` would install something the guard has not seen.
+    `cd`, `echo`, `cat` and the like, and a pipe into `tail`, are fine.
+  - **Other installs** (`pnpm add`, `update`, `remove`...) ask as before. If the project already differs
+    from main, their prompt names that too, and only that state can be approved, not the result.
+  - **Approvals** are hashes in `installs.log` in the guard's state folder, where agents cannot write. `reset`
+    keeps them. Before and after the call, the permission mode must be one where a person answers.
+  - A secret in `.npmrc` or in a URL is never shown or stored, only that it changed.
 - **Between two sessions (D23)** a change to `settings*.json`, `.claude/hooks` or `.claude/agency` warns,
   unless GitHub's main has the same file. A deleted file always warns: that main does not have it proves
   nothing. `.git/hooks` and `.git/config` warn too (D28); for the config, the ordinary lines of item 5 do
@@ -591,12 +612,15 @@ take 25 / 27 ms; the budget is 150 ms):
 
 | Worktrees | Before a call, until now | Before a call | After a call |
 |---|---|---|---|
-| 0 | 51 / 54 ms | 74 / 76 ms | 65 / 68 ms |
-| 1 | 52 / 56 ms | 78 / 82 ms | 68 / 72 ms |
-| 3 | 51 / 55 ms | 83 / 87 ms | 73 / 75 ms |
+| 0 | 52 / 56 ms | 76 / 80 ms | 67 / 71 ms |
+| 1 | 52 / 55 ms | 80 / 82 ms | 70 / 73 ms |
+| 3 | 52 / 54 ms | 86 / 90 ms | 77 / 80 ms |
 
-Before a call it adds about 23 to 32 ms, not the 2 to 5 ms that A1 expected. Only a change that may match
-main asks GitHub: 0.5 s measured when this repository has the objects, 1.1 s when they are fetched.
+Before a call it adds about 24 to 34 ms, not the 2 to 5 ms that A1 expected. Only a change that may match
+main, and an install (D29), ask GitHub: 0.5 s measured when this repository has the objects, 1.1 s when
+they are fetched. The rest of the check of an install (guard run from source, GitHub faked, median of 9):
+176 ms before and 145 ms after in the fixture; about 380 to 440 ms and 200 ms with 3,000 packages in 40
+folders.
 
 **For the live smoke test (2b-2.8):** whether Manuel sees `systemMessage` and Claude sees
 `additionalContext` for each event; the real order of Esc and a running post-check; whether Claude Code
@@ -618,7 +642,7 @@ Further hardening is listed in section 12 and not built.
 
 | Target | Checks |
 |---|---|
-| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries with the exact commands, matchers, timeouts and `onFailure: "block"`; `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
+| `.claude/settings.json` | `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false` exact; no `excludedCommands`, `allowUnixSockets` or `allowAllUnixSockets`; `denyWrite`, `denyRead` and `permissions.deny` are supersets of the baseline; `defaultMode` is not `bypassPermissions`; the bypass-disabling setting if step 1 confirms it (D11); PreToolUse, PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries with the exact commands, matchers, timeouts and `onFailure: "block"`; **no `PermissionRequest` hook** (D29: it could answer a prompt in Manuel's place, and the guard would record his approval); `worktree.baseRef: "head"`; `env` holds only allowed keys (`SKIP_DB_TESTS`; `GH_CONFIG_DIR` lives in `settings.local.json`, section 6) and never `HOME`, `PATH`, `XDG_*`, `CLAUDE_*` or `NODE_OPTIONS` |
 | `.claude/agency/guard.json` | valid; `githubRepo` equals `GITHUB_REPOSITORY`; `protectedBranches` includes `main`; `protectedCommands` includes guard-sync and reset; `regenerablePaths` within the baseline |
 | Installed guard | `node scripts/guard-sync.ts --check` matches a fresh build (agents may run `--check`, D7) |
 | Workflows | no `pull_request_target`; `ci.yml` runs on `pull_request` into `main` and `integration/**` (R7); top-level `permissions: contents: read`; every `uses:` pinned to a 40-character SHA; `verify` runs `test:guard` and `test:policy`; `guard-mutation` keeps its paths and triggers. Parsed with `yaml`, pinned to an exact version, with its `docs/dependencies.md` entry (D6) |
@@ -786,7 +810,7 @@ effect without it.
 | D26 | (2026-12-29) The `Stop` and `SubagentStop` entries are part of the `settings.json` changes of 2b-2.7 |
 | D27 | (2026-12-29, H2) `verifyDepsBeforeRun` is an N1 key: denied in edits, flags and variables, and a change to it trips |
 | D28 | (2026-12-29, H4) Changes to `.git/config` between two sessions warn. The ordinary lines of a `[branch]` section do not count, as during a call |
-| D29 | (2026-12-29, H1 and H3) A frozen install passes without asking only if the lockfile, the dependency fields, pnpm's patches and the supply-chain settings of its checkout match GitHub's main or a state that Manuel approved. **What counts as approved is open:** section 12 |
+| D29 | (2026-12-29, H1 and H3) A frozen install passes without asking only if the lockfile, the dependency fields, the install scripts, pnpm's patches and the pnpm settings of its checkout match GitHub's main or a state that Manuel approved. **Approved is option A (section 12), with four conditions:** (1) the prompt marks first any package with the same version and another integrity, source or URL, and never cuts the list silently; (2) approved is the exact content that the prompt described, and nothing is approved, with a warning, if a frozen install ends with other content; (3) the lifecycle scripts of the project's own manifests are compared, because Manuel may install outside the sandbox; (4) an approval is recorded only in the permission modes where a person answers, never in bypass, auto or dontAsk, and the policy tests fail on a `PermissionRequest` hook in the project settings. ADR-0002 is amended |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -825,7 +849,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.1 | (closed 2026-12-29) A3 `cli.ts`, A2 tripwire check in PreToolUse; D7: agents may run `guard-sync --check` and `cli.ts status` | No |
 | 2b-2.2 | (closed 2026-12-29; further ideas go to section 12) A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip, `Interrupt`; the asks on git plumbing (D18); B1 | No |
 | 2b-2.3 | (deferred: A1b and its cost gate, section 11) | — |
-| 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
+| 2b-2.4 | Policy tests (they also fail on a `PermissionRequest` hook in the project settings, D29), `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
@@ -851,22 +875,30 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 ## 12. Hardening list (criterion d)
 
 Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard and passed in silence.
-Decided by Manuel on 2026-12-29: H2 and H4 are built (D27, D28); H1 and H3 are fixed together at install
-time (D29), once the open point below is settled; H5 to H8 stay here, and the second review judges them.
+Decided by Manuel on 2026-12-29: H1 to H4 are built (H1 and H3 together at install time, D29; H2 and H4,
+D27 and D28). H5 to H8 stay here, and the second review judges them. H9 to H14 were found while building
+D29; none of them is built.
 
 | # | Gap | Severity |
 |---|---|---|
-| H1 | The post-check does not compare `pnpm-lock.yaml` or the dependencies in `package.json`. A program can change both, and a frozen install then takes the new package without an ask or a warning. Whether pnpm then still applies the release-age setting to the lockfile is not tested | High: decide before phase 2 closes |
-| H2 | `verifyDepsBeforeRun` is not among the settings compared. A program can set it to `install`, and `pnpm test` then installs without an ask, also while a supply-chain warning is open | Medium |
-| H3 | Supply-chain settings that changed between two sessions are not reported, so installs do not ask either | Medium |
-| H4 | `.git/config` that changed between two sessions is not reported (`core.hooksPath`, `url.insteadOf`, a credential helper) | Medium |
+| H1 | The post-check does not compare `pnpm-lock.yaml` or the dependencies in `package.json`. A program can change both, and a frozen install then takes the new package without an ask or a warning. Whether pnpm then still applies the release-age setting to the lockfile is not tested | High. **Built (D29)** |
+| H2 | `verifyDepsBeforeRun` is not among the settings compared. A program can set it to `install`, and `pnpm test` then installs without an ask, also while a supply-chain warning is open | Medium. **Built (D27)** |
+| H3 | Supply-chain settings that changed between two sessions are not reported, so installs do not ask either | Medium. **Built (D29):** still not reported, but the next install asks and names them |
+| H4 | `.git/config` that changed between two sessions is not reported (`core.hooksPath`, `url.insteadOf`, a credential helper) | Medium. **Built (D28)** |
 | H5 | In a worktree, protected files that match its own `HEAD` warn instead of tripping, and a program can build that commit. No session loads them today | Low |
 | H6 | Off Linux the guard cannot tell whether a Claude Code process is gone, so it counts as gone and its open call is judged only once | Low: agents run on Linux |
 | H7 | A program that a script starts can run an install itself, and the guard sees only the script (a known limit of any check on commands). So D22 does not reach it | Medium |
 | H8 | A git older than 2.32 ignores the variable that switches the home folder's settings off for the question to GitHub | Low: 2.53 is installed |
+| H9 | The check of an install compares the text of the lifecycle scripts, not the files they start. With `"postinstall": "node scripts/setup.mjs"` on main, a program can change `scripts/setup.mjs`, and the frozen install passes and runs it. In Manuel's own terminal that is outside the sandbox. This repository has no such script today | Medium: decide before a project has one |
+| H10 | A parallel agent or a background process can swap the lockfile while a frozen install reads it, and put it back before the install ends. The check afterwards sees nothing | Medium |
+| H11 | A frozen install in the background is not checked when it ends, because no event says when that is. It approves nothing either | Low |
+| H12 | pnpm's settings outside the project (`~/.npmrc`, `~/.config/pnpm`) are not compared | Low: agents cannot write there |
+| H13 | Nothing in the hook input says who answered a prompt. The policy test covers a `PermissionRequest` hook in the project settings, not one in Manuel's user settings, an installed mod, or a program that hosts Claude Code | Low: agents cannot write there |
+| H14 | An approval of an install cannot be withdrawn with a command: Manuel has to delete its line in `installs.log` | Low |
 
-**Open point of D29: what counts as approved (not built, waits for Manuel).** His condition was that "the
-guard asked and it ran" proves his approval and that nothing else can slip in. Neither holds:
+**What counts as approved: decided on 2026-12-29, option A, with the conditions in D29.** Manuel's first
+condition was that "the guard asked and it ran" proves his approval and that nothing else can slip in.
+Neither held:
 
 1. **No event says who answered.** The hooks reference has no such field. A `PermissionRequest` hook, an
    installed mod, or a program that hosts Claude Code can answer in his place. No such hook is set in the
@@ -880,7 +912,7 @@ guard asked and it ran" proves his approval and that nothing else can slip in. N
 
 | Option | What is recorded as approved | Next frozen install after an approved `pnpm add` | What remains |
 |---|---|---|---|
-| **A (recommended)** | The state **before** an install that asked, whose differences the prompt named, once that install ran. If it changed while the prompt waited, nothing is recorded | Asks once and names the new packages; from then on it passes | Point 1 |
+| **A (chosen)** | The state **before** an install that asked, whose differences the prompt named, once that install ran. If it changed while the prompt waited, nothing is recorded | Asks once and names the new packages; from then on it passes | Point 1 |
 | B | The state **after** an approved install, if the state before matched main or was approved, and no other call or background process was open | Passes | Points 1 and 2 (`postinstall`), and Manuel has not seen what the lockfile gained |
 | C | What Manuel approves with `cli.ts approve` in his own terminal | Asks until he runs it | Nothing, but he types a command each time |
 

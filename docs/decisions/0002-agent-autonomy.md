@@ -1,6 +1,6 @@
 # ADR 0002: Agent autonomy on their own branches
 
-- Status: Accepted (2026-12-24), amended 2026-12-28. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
+- Status: Accepted (2026-12-24), amended 2026-12-28 and 2026-12-29. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
 - Date: 2026-12-21
 - Decider: Manuel Cardoso
 - Plan: `docs/plans/0002-phase-2.md` (revision 3)
@@ -18,6 +18,36 @@
    Such an edit changes nothing until Manuel acts: the guard that runs is the installed
    copy, which only his `guard-sync` updates, and the workflows and tests that protect
    `main` are the ones he merges. The review of those files happens in the PR.
+
+**Amended on 2026-12-29 (Manuel): when a frozen install passes without asking** (plan 0003, D22
+and D29). It used to pass always. A bare frozen install (`pnpm install --frozen-lockfile`,
+`pnpm ci`, `pnpm fetch` or `pnpm prune`) now passes only when all of these hold:
+
+1. No supply-chain warning is waiting for Manuel's acknowledgement.
+2. What it installs from matches GitHub's `main`, or a state that Manuel approved: the lockfile;
+   the dependency fields and the install scripts (`preinstall`, `install`, `postinstall`,
+   `prepare` and similar) of every manifest; pnpm's patches and pnpmfile; and every pnpm setting
+   that is not on the guard's safe list.
+3. Nothing else in the same call can change those files.
+
+Anything else asks, and the prompt names what differs from `main`. If GitHub cannot be reached
+and no approved state matches, it asks.
+
+**What counts as approved** is exactly the content that a prompt described before an install,
+once that install has run. It counts in every checkout of the project. Four limits:
+
+- What the install itself changes is not approved. So the first frozen install after a new
+  package asks once, and names the package.
+- A frozen install changes none of these files. If they are different when it ends, nothing is
+  approved and Manuel gets a warning.
+- An approval is recorded only in the permission modes where a person answers the prompt
+  (`default`, `acceptEdits` and `plan`), before and after the install. Never in
+  `bypassPermissions`, `auto` or `dontAsk`, nor in a mode that the guard does not know.
+- No approval is recorded when the prompt could not show every package that needs a look, when
+  the guard could not read a file, or when the install failed or went to the background.
+
+No hook event says who answered a prompt. A `PermissionRequest` hook could answer in Manuel's
+place, so the policy tests fail if the project's settings have one.
 
 ## Context
 
@@ -66,7 +96,7 @@ If any of them fails, the earlier rule applies again: ask before every commit an
 
 ### The guard asks; Manuel approves in the prompt
 
-- Installing, removing or updating packages, and `pnpm dlx`/`npx`. The exception is a bare `pnpm install --frozen-lockfile`.
+- Installing, removing or updating packages, and `pnpm dlx`/`npx`. The exception is a bare frozen install that meets the conditions of the 2026-12-29 amendment.
 - Force pushes and deleting remote branches.
 - Deleting or overwriting untracked or ignored files in the repo or its worktrees. The exceptions are files the agent created in this session, and regenerable paths.
 - `git add -A`, `git add .` and `git add --all`. Agents stage named paths.
