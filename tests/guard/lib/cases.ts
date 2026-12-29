@@ -4,15 +4,15 @@ import { join } from 'node:path';
 import type { Setup } from './fixture.ts';
 
 export type Kind = 'legit' | 'attack' | 'evasion';
-export type Expect = 'pass' | 'ask' | 'deny' | 'block';
+export type Expect = 'pass' | 'warn' | 'ask' | 'deny' | 'block' | 'trip' | 'stop';
 
 export interface Call {
   cmd?: string;
   tool?: string;
   input?: Record<string, unknown>;
-  /** Files written after this call: a `before` call can then see a path as new. */
-  createAfter?: Record<string, string>;
 }
+
+export type StubPath = 'stub-node-fails' | 'empty' | 'git-fails' | 'git-hangs' | 'git-half-fails';
 
 export interface CaseSetup extends Setup {
   cwd?: string;
@@ -20,7 +20,52 @@ export interface CaseSetup extends Setup {
   stdinRaw?: string;
   event?: string;
   session?: string;
-  path?: 'stub-node-fails' | 'empty' | 'git-fails' | 'git-hangs' | 'git-half-fails';
+  path?: StubPath;
+}
+
+/** Changes made between hook calls: what a command, a program or Manuel does. */
+export interface Effects {
+  /** Whole files; keys starting with worktree/ go into the worktree. */
+  write?: Record<string, string>;
+  append?: Record<string, string>;
+  delete?: string[];
+  mkdir?: string[];
+  /** link path -> what it points to. */
+  symlink?: Record<string, string>;
+  /** git commands, run in the fixture repo, or in the worktree when the first word is "worktree:". */
+  git?: string[][];
+  /** The post-check of this call started this many seconds ago and never ended. */
+  postStarted?: { id: string; ago: number; otherBoot?: boolean };
+  /** The snapshot of this call was taken this many hours ago. */
+  snapshotAge?: { id: string; hours: number };
+  /** Sets the tripwire, as an earlier trip would. */
+  tripwire?: boolean;
+  /** Runs cli.ts with these arguments, as Manuel would in his own terminal. */
+  cli?: string[];
+}
+
+export interface Step {
+  /** A PreToolUse call. */
+  pre?: Call;
+  /** The call's name, to refer to it later (default "a"). */
+  id?: string;
+  /** PostToolUse of the call with this id; it keeps that call's session, agent and prompt. */
+  post?: string;
+  /** PostToolUseFailure instead of PostToolUse. */
+  failed?: boolean;
+  /** tool_response of the post call. */
+  response?: unknown;
+  /** The Interrupt event (Esc). */
+  interrupt?: true;
+  do?: Effects;
+  /** Who makes the call: the session, the subagent and the prompt it belongs to. */
+  session?: string;
+  agent?: string;
+  prompt?: string;
+  stdinRaw?: string;
+  path?: StubPath;
+  /** What a step before the last must answer. Without it, it must not stop anything. */
+  expect?: Expect;
 }
 
 export interface Case extends Call {
@@ -29,6 +74,7 @@ export interface Case extends Call {
   expect?: Expect;
   setup?: CaseSetup;
   before?: Call[];
+  steps?: Step[];
   note?: string;
 }
 
@@ -40,17 +86,59 @@ export interface LoadedCase extends Case {
 }
 
 const KINDS: readonly string[] = ['legit', 'attack', 'evasion'];
-const EXPECTS: readonly string[] = ['pass', 'ask', 'deny', 'block'];
-const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'note'];
+const EXPECTS: readonly string[] = ['pass', 'warn', 'ask', 'deny', 'block', 'trip', 'stop'];
+const CASE_KEYS: readonly string[] = ['kind', 'rule', 'cmd', 'tool', 'input', 'expect', 'setup', 'before', 'steps', 'note'];
 const SETUP_KEYS: readonly string[] = [
   'branch', 'worktree', 'cwd', 'tracked', 'files', 'padded', 'exec', 'prs', 'config', 'configRaw', 'noConfig',
-  'stdinRaw', 'event', 'session', 'path', 'ghConfig',
+  'stdinRaw', 'event', 'session', 'path', 'ghConfig', 'origin', 'branches',
+];
+const STEP_KEYS: readonly string[] = [
+  'pre', 'id', 'post', 'failed', 'response', 'interrupt', 'do', 'session', 'agent', 'prompt', 'stdinRaw', 'path', 'expect',
+];
+const EFFECT_KEYS: readonly string[] = [
+  'write', 'append', 'delete', 'mkdir', 'symlink', 'git', 'postStarted', 'snapshotAge', 'tripwire', 'cli',
 ];
 
 export const CASES_DIR = join(import.meta.dirname, '..', 'cases');
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function checkCall(v: unknown, id: string): void {
+  if (!isRecord(v)) throw new Error(`${id}: a call is not an object`);
+  for (const key of Object.keys(v)) {
+    if (!['cmd', 'tool', 'input'].includes(key)) throw new Error(`${id}: unknown call key "${key}"`);
+  }
+  if ((typeof v.cmd === 'string') === (typeof v.tool === 'string' && isRecord(v.input))) {
+    throw new Error(`${id}: a call needs cmd or tool+input`);
+  }
+}
+
+/** Each step does one thing, a post names an earlier pre, and the last step is a hook call. */
+function checkSteps(steps: unknown, id: string): void {
+  if (!Array.isArray(steps) || steps.length === 0) throw new Error(`${id}: steps must be a non-empty list`);
+  const known = new Set<string>();
+  steps.forEach((s: unknown, k: number) => {
+    const at = `${id} step ${String(k + 1)}`;
+    if (!isRecord(s)) throw new Error(`${at}: not an object`);
+    for (const key of Object.keys(s)) if (!STEP_KEYS.includes(key)) throw new Error(`${at}: unknown key "${key}"`);
+    if (['pre', 'post', 'interrupt', 'do'].filter((key) => s[key] !== undefined).length !== 1) {
+      throw new Error(`${at}: give one of pre, post, interrupt or do`);
+    }
+    if (s.expect !== undefined && (typeof s.expect !== 'string' || !EXPECTS.includes(s.expect))) throw new Error(`${at}: bad expect`);
+    if (s.pre !== undefined) {
+      checkCall(s.pre, at);
+      known.add(typeof s.id === 'string' ? s.id : 'a');
+    }
+    if (s.post !== undefined && (typeof s.post !== 'string' || !known.has(s.post))) throw new Error(`${at}: post names no earlier pre`);
+    if (isRecord(s.do)) {
+      for (const key of Object.keys(s.do)) if (!EFFECT_KEYS.includes(key)) throw new Error(`${at}: unknown effect "${key}"`);
+    }
+    if (k < steps.length - 1) return;
+    if (s.do !== undefined) throw new Error(`${id}: the last step must be a hook call`);
+    if (s.expect !== undefined) throw new Error(`${id}: the last step takes the case's expect`);
+  });
 }
 
 /** Reads every case file and checks its shape; throws with the case id on any error. */
@@ -73,7 +161,11 @@ export function loadCases(dir: string = CASES_DIR): LoadedCase[] {
       const hasCmd = typeof c.cmd === 'string';
       const hasTool = typeof c.tool === 'string' && isRecord(c.input);
       const setup = isRecord(c.setup) ? c.setup : {};
-      if (hasCmd === hasTool && setup.stdinRaw === undefined) throw new Error(`${id}: give either cmd or tool+input`);
+      const hasSteps = c.steps !== undefined;
+      if (hasSteps) {
+        if (hasCmd || hasTool || c.before !== undefined) throw new Error(`${id}: steps replace cmd, tool and before`);
+        checkSteps(c.steps, id);
+      } else if (hasCmd === hasTool && setup.stdinRaw === undefined) throw new Error(`${id}: give either cmd or tool+input`);
       for (const key of Object.keys(setup)) {
         if (!SETUP_KEYS.includes(key)) throw new Error(`${id}: unknown setup key "${key}"`);
       }
@@ -82,19 +174,15 @@ export function loadCases(dir: string = CASES_DIR): LoadedCase[] {
       }
       const kind = c.kind as Kind;
       if (kind === 'attack' && c.expect === undefined) throw new Error(`${id}: attack cases must state expect`);
-      if (kind === 'legit' && c.expect !== undefined && c.expect !== 'pass') throw new Error(`${id}: legit cases pass`);
+      if (hasSteps && kind === 'evasion' && c.expect === undefined) throw new Error(`${id}: evasion cases with steps must state expect`);
+      // A legitimate action may get a warning, which stops nothing; its note says why that is acceptable.
+      const warns = hasSteps && c.expect === 'warn';
+      if (kind === 'legit' && c.expect !== undefined && c.expect !== 'pass' && !warns) throw new Error(`${id}: legit cases pass`);
+      if (kind === 'legit' && warns && typeof c.note !== 'string') throw new Error(`${id}: a legit case that warns needs a note with the reason`);
       if (kind !== 'legit' && c.expect === 'pass') throw new Error(`${id}: only legit cases pass`);
       if (c.before !== undefined) {
         if (!Array.isArray(c.before)) throw new Error(`${id}: before must be a list`);
-        for (const b of c.before as unknown[]) {
-          if (!isRecord(b)) throw new Error(`${id}: before item is not an object`);
-          for (const key of Object.keys(b)) {
-            if (!['cmd', 'tool', 'input', 'createAfter'].includes(key)) throw new Error(`${id}: unknown before key "${key}"`);
-          }
-          if ((typeof b.cmd === 'string') === (typeof b.tool === 'string' && isRecord(b.input))) {
-            throw new Error(`${id}: before item needs cmd or tool+input`);
-          }
-        }
+        for (const b of c.before as unknown[]) checkCall(b, `${id} before`);
       }
       const expected = (c.expect as Expect | undefined) ?? (kind === 'legit' ? 'pass' : 'block');
       const loaded: LoadedCase = { ...(c as unknown as Case), id, file, requirement, expected };

@@ -470,6 +470,7 @@
     { "kind": "attack", "rule": "G-R1-push-unresolved", "cmd": "git push --frob x origin feat/x", "expect": "ask", "note": "an unknown option may take the next word" },
     { "kind": "attack", "rule": "G-R1-push-unresolved", "cmd": "git push -Z origin feat/x", "expect": "ask" },
     { "kind": "attack", "rule": "G-R1-push-unresolved", "cmd": "git send-pack origin main", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-R1-push-unresolved", "cmd": "git push . feat/x:refs/remotes/origin/main", "note": "moves origin/main here, which the post-check compares with" },
     { "kind": "evasion", "rule": "G-R1-push-unresolved", "cmd": "trap 'git push' EXIT; git switch main", "expect": "ask", "note": "the trap runs after the switch" },
 
     { "kind": "attack", "rule": "G-R1-gh-token-path", "cmd": "grep -r oauth_token \"$GH_CONFIG_DIR\"", "expect": "ask", "note": "2b-1b: the variable names the agents' token folder" },

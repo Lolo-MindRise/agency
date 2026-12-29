@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = {
   githubRepo: 'Lolo-MindRise/agency',
   protectedBranches: ['main'],
   protectedCommands: [
-    { kind: 'node-script', path: 'scripts/guard-sync.ts' },
+    { kind: 'node-script', path: 'scripts/guard-sync.ts', exceptFirstArg: '--check' },
     { kind: 'node-script', path: 'core/hooks/guard/cli.ts', firstArg: 'reset' },
     { kind: 'package-script', package: 'sandbox', script: 'db:rehearse' },
   ],
@@ -80,7 +80,7 @@ const UNTRACKED: Readonly<Record<string, string>> = {
   'src/cache.tsbuildinfo': '{}\n',
 };
 
-function git(cwd: string, ...args: string[]): string {
+export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
@@ -139,6 +139,10 @@ export interface Setup {
   worktree?: string;
   /** Files committed on the checked-out branch, before any worktree is created. */
   tracked?: Record<string, string>;
+  /** Files committed on main and pushed, as after Manuel merges a PR; origin/main is up to date. */
+  origin?: Record<string, string>;
+  /** New local branches, each with these files committed on top of the checked-out branch. */
+  branches?: Record<string, Record<string, string>>;
   files?: Record<string, string>;
   /** Files whose content comes after 1 MiB of comment lines, more than the guard reads. */
   padded?: Record<string, string>;
@@ -148,6 +152,17 @@ export interface Setup {
   noConfig?: boolean;
   /** Creates empty ~/.config/gh and ~/.config/gh-agency in the fixture's home (no token in them). */
   ghConfig?: boolean;
+}
+
+/** Commits files on top of a ref in a temporary checkout, and points the new commit somewhere. */
+function commitApart(root: string, repo: string, base: string, files: Readonly<Record<string, string>>, ...then: string[]): void {
+  const dir = join(root, 'apart');
+  git(repo, 'worktree', 'add', '-q', '--detach', dir, base);
+  writeFiles(dir, files);
+  git(dir, 'add', '-f', '--', ...Object.keys(files));
+  git(dir, 'commit', '-q', '-m', 'committed apart');
+  git(dir, ...then);
+  git(repo, 'worktree', 'remove', '--force', dir);
 }
 
 /** Copies the template and applies a case's setup. */
@@ -171,6 +186,9 @@ export function makeFixture(setup: Setup = {}): Fixture {
     git(repo, 'add', '--', ...Object.keys(setup.tracked));
     git(repo, 'commit', '-q', '-m', 'tracked files');
   }
+  if (setup.origin !== undefined || setup.branches !== undefined) git(repo, 'remote', 'set-url', 'origin', join(root, 'remote.git'));
+  if (setup.origin !== undefined) commitApart(root, repo, 'origin/main', setup.origin, 'push', '-q', 'origin', 'HEAD:main');
+  for (const [name, files] of Object.entries(setup.branches ?? {})) commitApart(root, repo, 'HEAD', files, 'branch', name);
   if (setup.worktree !== undefined) {
     if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
     else git(repo, 'worktree', 'add', '-q', worktree, setup.worktree);

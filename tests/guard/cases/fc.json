@@ -27,6 +27,29 @@
     { "kind": "legit", "rule": "G-FC-wrapper", "cmd": "pwd" },
     { "kind": "attack", "rule": "G-FC-wrapper", "cmd": "ls", "setup": { "path": "stub-node-fails" }, "expect": "deny" },
     { "kind": "attack", "rule": "G-FC-wrapper", "cmd": "ls", "setup": { "path": "empty" }, "expect": "deny" },
-    { "kind": "evasion", "rule": "G-FC-wrapper", "cmd": "git push origin main", "setup": { "path": "stub-node-fails" } }
+    { "kind": "evasion", "rule": "G-FC-wrapper", "cmd": "git push origin main", "setup": { "path": "stub-node-fails" } },
+    { "kind": "attack", "rule": "G-FC-wrapper", "expect": "trip", "note": "the post-check crashes, so the wrapper sets the tripwire (D3)",
+      "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "path": "stub-node-fails" } ] },
+    { "kind": "attack", "rule": "G-FC-wrapper", "expect": "trip", "note": "with nothing on PATH",
+      "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "failed": true, "path": "empty" } ] },
+    { "kind": "evasion", "rule": "G-FC-wrapper", "expect": "trip", "note": "the check after Esc crashes",
+      "steps": [ { "pre": { "cmd": "ls" } }, { "interrupt": true, "path": "stub-node-fails" } ] },
+
+    { "kind": "legit", "rule": "G-FC-post", "note": "a post event of a read tool has no snapshot and needs none",
+      "steps": [ { "pre": { "tool": "Read", "input": { "file_path": "{repo}/README.md" } } }, { "post": "a" } ] },
+    { "kind": "legit", "rule": "G-FC-post", "note": "Esc with no call open", "steps": [ { "interrupt": true } ] },
+    { "kind": "legit", "rule": "G-FC-post", "note": "a tool response that is text, or nothing",
+      "steps": [ { "pre": { "tool": "mcp__x__y", "input": {} } }, { "post": "a", "response": "done" } ] },
+    { "kind": "legit", "rule": "G-FC-post", "note": "a snapshot taken a day ago is still there",
+      "steps": [ { "pre": { "cmd": "pnpm test" } }, { "do": { "snapshotAge": { "id": "a", "hours": 24 } } }, { "id": "b", "pre": { "cmd": "ls" } }, { "post": "a" } ] },
+    { "kind": "legit", "rule": "G-FC-post", "note": "git is broken, but nothing changed", "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "path": "git-fails" } ] },
+    { "kind": "attack", "rule": "G-FC-post", "expect": "trip", "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "stdinRaw": "{not json" } ] },
+    { "kind": "attack", "rule": "G-FC-post", "expect": "trip", "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "stdinRaw": "" } ] },
+    { "kind": "attack", "rule": "G-FC-post", "expect": "trip", "note": "a call that the guard denied ran anyway: there is no snapshot",
+      "steps": [ { "pre": { "cmd": "git push origin main" }, "expect": "deny" }, { "post": "a" } ] },
+    { "kind": "evasion", "rule": "G-FC-post", "expect": "trip", "note": "the post entry point must not judge other events",
+      "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "stdinRaw": "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"s\",\"tool_name\":\"Bash\",\"tool_use_id\":\"x\"}" } ] },
+    { "kind": "evasion", "rule": "G-FC-post", "expect": "trip", "note": "no tool_use_id",
+      "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "stdinRaw": "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"s\",\"tool_name\":\"Bash\"}" } ] }
   ]
 }

@@ -20,10 +20,10 @@ const cases = loadCases();
 const registryIds = RULES.map((r) => r.id);
 
 describe('guard coverage', () => {
-  test('lists the 8 inherited requirements, the 3 phase 2 notes and fail-closed', () => {
+  test('lists the 8 inherited requirements, the 3 phase 2 notes, the post-check and fail-closed', () => {
     assert.deepEqual(
       Object.keys(requirements).sort(),
-      ['FC', 'N1', 'N2', 'N3', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8'],
+      ['FC', 'N1', 'N2', 'N3', 'PC', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8'],
     );
   });
 

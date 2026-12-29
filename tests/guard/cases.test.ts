@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { buildGuard } from '../../scripts/guard-build.ts';
 import { HOME_MATRIX_RULES } from './lib/cases.ts';
 import { makeFixture, removeTemplate } from './lib/fixture.ts';
-import { guardEnv } from './lib/run-guard.ts';
+import { guardEnv, runGuard } from './lib/run-guard.ts';
 import { describeCall, loadCases, runCase, verdict } from './lib/verdict.ts';
 
 const cases = loadCases();
@@ -56,7 +56,7 @@ describe('guard speed', () => {
   test('median decision time of the built guard for legitimate calls is under 150 ms (serial sample)', async (t) => {
     buildGuard(built);
     const sh = join(built, 'guard.sh');
-    const sample = cases.filter((c) => c.kind === 'legit' && c.before === undefined).slice(0, 30);
+    const sample = cases.filter((c) => c.kind === 'legit' && c.before === undefined && c.steps === undefined).slice(0, 30);
     assert.ok(sample.length > 0, 'no legitimate cases to time');
     const times: number[] = [];
     for (const c of sample) {
@@ -69,5 +69,28 @@ describe('guard speed', () => {
     // Logged on every run, so CI shows the number on green runs too.
     t.diagnostic(`guard speed: median ${median.toFixed(1)} ms, p90 ${(times[Math.floor(times.length * 0.9)] ?? Infinity).toFixed(1)} ms over ${String(times.length)} calls (limit 150 ms)`);
     assert.ok(median < 150, `median ${median.toFixed(1)} ms over ${String(times.length)} calls`);
+  });
+
+  test('median time of the post-check, with the installed guard and one worktree, is under 150 ms', async (t) => {
+    const fx = makeFixture({ worktree: 'new' });
+    try {
+      // The snapshot reads the project's installed guard, so the fixture needs a real one.
+      const dir = join(fx.repo, '.claude', 'hooks', 'agency-guard');
+      buildGuard(dir);
+      const times: number[] = [];
+      for (let k = 0; k < 20; k++) {
+        const hook = { event: 'PreToolUse', toolUseId: `toolu_speed_${String(k)}` } as const;
+        assert.equal((await runGuard({ cmd: 'ls' }, {}, fx, undefined, join(dir, 'guard.sh'), hook)).decision, 'pass');
+        const r = await runGuard({ cmd: 'ls' }, {}, fx, undefined, join(dir, 'guard.sh'), { ...hook, event: 'PostToolUse' });
+        assert.equal(r.decision, 'pass', r.reason);
+        times.push(r.ms);
+      }
+      times.sort((a, b) => a - b);
+      const median = times[10] ?? Infinity;
+      t.diagnostic(`post-check speed: median ${median.toFixed(1)} ms, p90 ${(times[18] ?? Infinity).toFixed(1)} ms over ${String(times.length)} calls (limit 150 ms)`);
+      assert.ok(median < 150, `median ${median.toFixed(1)} ms`);
+    } finally {
+      fx.cleanup();
+    }
   });
 });

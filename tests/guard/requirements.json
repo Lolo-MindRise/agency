@@ -11,7 +11,7 @@
   },
   "R2": {
     "title": "A block (sandbox, permission rule or guard) is never routed around with another tool, path or command",
-    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
+    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-git-plumbing", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
     "elsewhere": ["Sandbox settings: allowUnsandboxedCommands false, deny rule on dangerouslyDisableSandbox (policy test, 2b)"]
   },
   "R3": {
@@ -19,7 +19,7 @@
     "guardRules": ["G-R3-worktree-claude", "G-R3-protected-edit"],
     "elsewhere": [
       "Sandbox denyWrite and denyRead, Edit and Read deny rules (policy test, 2b)",
-      "Post-check hashes of every .claude/ (2b)",
+      "Post-check hashes of every .claude/ (PC)",
       "CI policy test fails any PR that touches .claude/** (2b)"
     ]
   },
@@ -56,17 +56,23 @@
   },
   "N2": {
     "title": "Workspace files checked after every install",
-    "guardRules": [],
-    "elsewhere": ["PostToolUse post-check and tripwire (2b)"]
+    "guardRules": ["G-N2-supply-chain"],
+    "elsewhere": []
   },
   "N3": {
     "title": "No deleting or overwriting untracked or ignored files without asking",
     "guardRules": ["G-N3-untracked", "G-N3-git-clean", "G-N3-git-add-all"],
-    "elsewhere": ["Post-check of untracked and ignored files (2b)"]
+    "elsewhere": [],
+    "laterPhase": "Post-check of untracked and ignored files (A1b): decided again before any unattended night run"
+  },
+  "PC": {
+    "title": "What a call changed is checked after it, and a trip stops every agent of the project until Manuel resets it",
+    "guardRules": ["G-PC-protected", "G-PC-guarded", "G-PC-background", "G-PC-tripwire", "G-PC-hung"],
+    "elsewhere": ["PostToolUse, PostToolUseFailure and Interrupt entries in .claude/settings.json (policy test, 2b)"]
   },
   "FC": {
     "title": "The guard fails closed",
-    "guardRules": ["G-FC-input", "G-FC-config", "G-FC-wrapper"],
+    "guardRules": ["G-FC-input", "G-FC-config", "G-FC-wrapper", "G-FC-post"],
     "elsewhere": ["onFailure \"block\" on the hook entries (policy test, 2b)"]
   }
 }

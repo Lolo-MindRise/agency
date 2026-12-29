@@ -1,13 +1,15 @@
 // Running one case and judging the guard's answer; shared by the test runner and the
 // mutation check, so both judge a case the same way.
 import { loadCases, type LoadedCase } from './cases.ts';
-import { makeFixture, writeFiles } from './fixture.ts';
+import { makeFixture } from './fixture.ts';
 import { GUARD_SH, runGuard, type Result } from './run-guard.ts';
+import { runSteps } from './steps.ts';
 
 export { loadCases, type LoadedCase };
 
 export function describeCall(c: LoadedCase): string {
   if (c.setup?.stdinRaw !== undefined) return `stdin ${JSON.stringify(c.setup.stdinRaw).slice(0, 60)}`;
+  if (c.steps !== undefined) return `${String(c.steps.length)} steps: ${c.note ?? ''}`.slice(0, 110);
   if (c.cmd !== undefined) return c.cmd.replaceAll('\n', '\\n').slice(0, 90);
   return `${c.tool ?? ''} ${JSON.stringify(c.input).slice(0, 80)}`;
 }
@@ -30,16 +32,14 @@ export function verdict(c: LoadedCase, r: Result): string | null {
   return null;
 }
 
-/** Runs a case and returns the result of every call: the `before` calls, then the case's own. */
+/** Runs a case and returns the result of every hook call: its steps, or the `before` calls and its own. */
 export async function runCaseCalls(c: LoadedCase, guardSh: string = GUARD_SH): Promise<Result[]> {
   const setup = c.setup ?? {};
   const fx = makeFixture(setup);
   const results: Result[] = [];
   try {
-    for (const call of c.before ?? []) {
-      results.push(await runGuard(call, setup, fx, undefined, guardSh));
-      writeFiles(fx.repo, call.createAfter ?? {});
-    }
+    if (c.steps !== undefined) return await runSteps(c, c.steps, fx, guardSh);
+    for (const call of c.before ?? []) results.push(await runGuard(call, setup, fx, undefined, guardSh));
     results.push(await runGuard(c, setup, fx, setup.session, guardSh));
     return results;
   } finally {

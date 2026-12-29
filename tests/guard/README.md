@@ -1,6 +1,7 @@
 # Guard test suite
 
-Tests for the PreToolUse guard in `core/hooks/`. Plan: `docs/plans/0002-phase-2.md`.
+Tests for the guard in `core/hooks/`: its check before each call and its post-check. Plans:
+`docs/plans/0002-phase-2.md` and `docs/plans/0003-phase-2b.md`.
 Run with `pnpm test:guard` (`node --test tests/guard/`; Node 26, no dependencies).
 The mutation check is `pnpm test:guard:mutation`; CI runs it only when the guard or
 these tests change (`.github/workflows/guard-mutation.yml`).
@@ -8,7 +9,7 @@ these tests change (`.github/workflows/guard-mutation.yml`).
 ## What runs
 
 - `cases.test.ts` runs every case in `cases/*.json` against the real entry point
-  (`sh core/hooks/guard.sh pre`). Each case gets its own copy of a fixture repo (see
+  (`sh core/hooks/guard.sh pre`, and `post` in the cases made of steps). Each case gets its own copy of a fixture repo (see
   `lib/fixture.ts`) and its own state folder (`XDG_STATE_HOME`). The test `PATH` puts
   `fixtures/bin` first, so `gh` is a fake that answers PR queries without network.
 - `pnpm.test.ts` compares the guard's pnpm tables with the help of the pinned pnpm (commands,
@@ -24,19 +25,33 @@ these tests change (`.github/workflows/guard-mutation.yml`).
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;
   - every guard rule has at least one `legit`, one `attack` and one `evasion` case;
   - every case names a rule that exists.
-- The speed test builds the guard as projects run it (`scripts/guard-build.ts`, plain
-  JavaScript) and checks that the median decision time for legitimate calls is under
-  150 ms. It also checks that the built guard judges those calls the same way.
+- `post.test.ts` has what the corpus cannot say about the post-check: the commands that the
+  guard's messages name exist and work, `cli.ts`, hooks that really run at the same time, the
+  tripwire that the wrapper writes, and what a snapshot stores.
+- The speed tests build the guard as projects run it (`scripts/guard-build.ts`, plain
+  JavaScript) and check that the median time for legitimate calls is under 150 ms, before the
+  call and after it. They also check that the built guard judges those calls the same way.
 
 ## Decision contract
 
-The guard never returns `allow`. For each tool call it does one of three things:
+The guard never returns `allow`. Before a tool call it does one of these:
 
 - **pass:** exit 0 with empty stdout. The normal permission flow continues.
 - **ask / deny:** exit 0, and stdout carries
   `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"|"deny","permissionDecisionReason":"[guard <rule> / <requirement>] ..."}}`.
 - **wrapper failure:** exit 2, with a message on stderr. Claude Code blocks the call, and
   the runner counts it as `deny`.
+
+Before or after a call it can also do these:
+
+- **warn:** stops nothing. Manuel reads `systemMessage`; Claude reads `additionalContext`,
+  which only `G-PC-guarded` uses.
+- **trip:** it writes the project's tripwire first, and then answers. Before a call that is a
+  deny with `continue: false`; after a call, `decision: "block"` and `continue: false` with
+  the same text in `reason` and `stopReason`; after Esc (`Interrupt`), only a message. If the
+  post-check itself fails, the wrapper writes the tripwire and exits 2. The runner reports a
+  trip only if both the tripwire on disk and the answer are right.
+- **stop:** after a call, `continue: false` because the tripwire was already set.
 
 ## Case format
 
@@ -49,11 +64,10 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
   "cmd": "git push origin main",     // shorthand for tool Bash, input { command }
   "tool": "Edit",                    // otherwise: tool name and raw tool_input
   "input": { "file_path": "{repo}/pnpm-lock.yaml", "old_string": "a", "new_string": "b" },
-  "expect": "pass" | "ask" | "deny" | "block",
+  "expect": "pass" | "warn" | "ask" | "deny" | "block" | "trip" | "stop",
   "setup": { ... },                  // optional, see below
-  "before": [ { "cmd": "...", "createAfter": { "out.log": "" } } ],
-                                     // optional calls made first, in the same session;
-                                     // createAfter writes files once that call is judged
+  "before": [ { "cmd": "..." } ],    // optional calls made first, in the same session
+  "steps": [ ... ],                  // instead of cmd, tool and before, see below
   "note": "why this case exists"      // optional
 }
 ```
@@ -63,6 +77,27 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
   checks that the reason names `rule`, `block` cases included. If another rule catches the
   call, the case belongs to that rule.
 - **Placeholders** in strings: `{repo}`, `{worktree}` (the fixture worktree), `{home}`.
+- **A `legit` case passes.** Only one with `steps` may expect `warn`, and its `note` must say
+  why: each warning in ordinary work is Manuel's to accept.
+
+### `steps`
+
+A list of hook calls and of what happens between them, in order. Nothing of a command really
+runs: a `do` step makes its effects. Each step has one of:
+
+- `"pre": { "cmd": "..." }` or `{ "tool": "...", "input": { ... } }`: the call before it runs.
+  `id` names it (default `a`); `session`, `agent` and `prompt` say who makes it.
+- `"post": "a"`: the event after that call. `failed: true` sends PostToolUseFailure;
+  `response` sets `tool_response` (`{ "backgroundTaskId": "b1" }`).
+- `"interrupt": true`: Esc.
+- `"do": { ... }`: `write`, `append`, `delete`, `mkdir`, `symlink`; `git` (commands, in the
+  worktree when the first word is `worktree:`); `cli` (runs `cli.ts`, as Manuel would);
+  `tripwire: true`; `postStarted` (a post-check that began `ago` seconds ago and has not
+  ended); `snapshotAge` (makes a snapshot older).
+
+`expect` in a step says what a call before the last must answer; without it, it must not stop
+anything. The last step takes the case's own `expect`. An `evasion` with steps must state it.
+A step can also have `stdinRaw` and `path`, as in `setup`.
 
 ### `setup` keys
 
@@ -73,6 +108,10 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 - `cwd`: `repo` (default), `worktree`, or a path below either (`repo/src`, `worktree/src`).
 - `tracked`: `{ "path": "content" }`, committed on the checked-out branch before the call, so
   the untracked-file rule does not also catch the case.
+- `origin`: `{ "path": "content" }`, committed on `main` and pushed, as after Manuel merges a
+  PR. The checked-out branch does not have it.
+- `branches`: `{ "name": { "path": "content" } }`, new branches with one commit each on top of
+  the checked-out one.
 - `files`: `{ "path": "content" }`, created before the call (untracked unless ignored).
   Keys starting with `worktree/` go into the worktree.
 - `exec`: paths to mark executable.
@@ -95,12 +134,12 @@ Each file holds `{ "requirement": "R1", "cases": [ ... ] }`. A case:
 
 `node tests/guard/mutation.ts [--full] [rule ...]` (`pnpm test:guard:mutation`) builds the
 guard once and, for each rule, runs a copy of the built guard with that rule switched off
-(`main({ disabled })`; for `G-FC-wrapper`, a wrapper that does not fail closed). A rule
+(`main(mode, { disabled })`; for `G-FC-wrapper`, a wrapper that does not fail closed). A rule
 whose removal leaves every case green has no case that really tests it, and the script
 exits 1.
 
 - **Default mode: selected cases.**
-  - A traced baseline run records, for every call of every case (`before` calls included), the rules that fired.
+  - A traced baseline run records, for every call of every case (`before` calls and steps included), the rules that fired.
   - A rule counts as fired when it produced a finding. When the guard threw, or a call left no trace, every rule counts, because the guard fails closed.
   - Switching a rule off only removes that rule's findings, so each mutant runs only the cases its rule fired on. The output shows how many (`ran N/total`).
 - **`--full`:** every case for every rule. It fails if a mutant fails a case outside its rule's selection, which would mean the default mode missed it.

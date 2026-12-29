@@ -7,8 +7,8 @@
 //
 // Case selection (default mode). Switching a rule off only removes that rule's
 // findings, so it can only change a case on which the rule fired. A baseline run traces,
-// for every call of every case (`before` calls included), the rules that produced a
-// finding. A rule counts as fired on a case when:
+// for every hook call of every case (`before` calls and steps included), the rules that
+// produced a finding. A rule counts as fired on a case when:
 //   - it produced a finding in any call of the case;
 //   - the guard threw in any call (it fails closed, so every rule counts);
 //   - a call left no trace and named no rule (every rule counts).
@@ -54,17 +54,16 @@ function makeTracer(dir: string, guardJs: string): string {
   return hooksDir(
     dir,
     `import { readFileSync } from 'node:fs';
-import { evaluate, render } from ${JSON.stringify(guardJs)};
-let findings;
+import { respond } from ${JSON.stringify(guardJs)};
+let answer;
 try {
-  findings = evaluate(readFileSync(0, 'utf8'), process.env);
+  answer = respond(process.argv[2], readFileSync(0, 'utf8'), process.env);
 } catch (e) {
   process.stderr.write(${JSON.stringify(TRACE)} + JSON.stringify({ threw: true }) + '\\n');
   throw e;
 }
-process.stderr.write(${JSON.stringify(TRACE)} + JSON.stringify({ rules: [...new Set(findings.map((f) => f.rule))] }) + '\\n');
-const out = render(findings);
-if (out !== '') process.stdout.write(out + '\\n');
+process.stderr.write(${JSON.stringify(TRACE)} + JSON.stringify({ rules: [...new Set(answer.findings.map((f) => f.rule))] }) + '\\n');
+if (answer.out !== '') process.stdout.write(answer.out + '\\n');
 `,
   );
 }
@@ -78,7 +77,7 @@ function makeMutant(dir: string, rule: string, builtDir: string, guardJs: string
     writeFileSync(sh, `#!/bin/sh\nnode ${JSON.stringify(join(builtDir, 'guard', 'main.js'))} "$@"\n`);
     return sh;
   }
-  return hooksDir(dir, `import { main } from ${JSON.stringify(guardJs)};\nmain({ disabled: new Set([${JSON.stringify(rule)}]) });\n`);
+  return hooksDir(dir, `import { main } from ${JSON.stringify(guardJs)};\nmain(process.argv[2], { disabled: new Set([${JSON.stringify(rule)}]) });\n`);
 }
 
 /** The rules that fired in one call, or ALL when the call threw or left no trace. */
