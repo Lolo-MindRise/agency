@@ -4,12 +4,13 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { npmrcLines, SUPPLY_CHAIN_FIELDS, VERSION_FIELDS } from '../rules/edits.ts';
+import { loadConfig } from '../config.ts';
+import { npmrcLines,SUPPLY_CHAIN_FIELDS, VERSION_FIELDS } from '../rules/edits.ts';
 import { includedFiles, supplyChainLines, WORKSPACE_FILES } from '../rules/settings.ts';
 import { workspaceDirs } from '../shell/pm.ts';
 
 /** Raise it when the format changes: a state of another version is not compared. */
-const VERSION = 1;
+const VERSION = 2;
 
 export type SupplyKind = 'yaml' | 'npmrc' | 'manifest' | 'whole';
 
@@ -21,24 +22,27 @@ export interface Supply {
   broken?: 'kept' | 'unknown';
 }
 
-/** settings.local.json, split so that a new allow rule can be told from any other change. */
-export interface LocalSettings {
-  allow: string[];
-  /** A hash of everything else in it. */
-  rest: string;
+/** Where main is: the repository and the plain protected branches that guard.json names. */
+export interface Upstream {
+  repo: string;
+  branches: string[];
 }
 
 export interface ProjectState {
   v: number;
+  /** Null when guard.json cannot be read. */
+  upstream: Upstream | null;
   /** The main checkout first, then the worktrees. */
   roots: string[];
   /** path -> fingerprint, for the files that nothing but Manuel changes. */
   protected: Record<string, string>;
   guarded: Record<string, string>;
   supply: Record<string, Supply>;
-  local: Record<string, LocalSettings>;
+  /** Each settings.local.json as entries like those of Supply; null when it is not valid. */
+  local: Record<string, string[] | null>;
 }
 
+export const LOCAL_SETTINGS = 'settings.local.json';
 const RUNTIME = ['.nvmrc', '.node-version', '.tool-versions'];
 const GUARDED_DIRS = [join('.github', 'workflows'), join('tests', 'policy')];
 const GUARDED_FILES = ['approved-exceptions.json', ...RUNTIME];
@@ -199,21 +203,38 @@ function stable(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 
-export function localSettings(text: string): LocalSettings | null {
+const entry = (key: string, value: string): string => `${key.replaceAll('\t', ' ').slice(0, 200)}\t${hash(value)}`;
+
+/**
+ * The settings in a settings.local.json, each with a text that names it: a permission rule in
+ * full, and only the name of a variable or a hook, whose value can be a secret. A hook event
+ * is one setting, because its parts mean something only together. Null when it is not valid.
+ */
+export function localLines(text: string): { entry: string; label: string }[] | null {
+  let v: unknown;
   try {
-    const v = JSON.parse(text.trim() === '' ? '{}' : text) as unknown;
-    if (!isRecord(v)) return null;
-    const { permissions, ...others } = v;
-    if (permissions !== undefined && !isRecord(permissions)) return null;
-    const { allow, ...rules } = permissions ?? {};
-    if (allow !== undefined && !(Array.isArray(allow) && allow.every((a) => typeof a === 'string'))) return null;
-    return { allow: (allow ?? []) as string[], rest: hash(stable(Object.keys(rules).length === 0 ? others : { ...others, permissions: rules })) };
+    v = JSON.parse(text.trim() === '' ? '{}' : text);
   } catch {
     return null;
   }
+  if (!isRecord(v)) return null;
+  const out: { entry: string; label: string }[] = [];
+  const add = (key: string, value: unknown): void => {
+    const shown = key.startsWith('permissions.') && typeof value === 'string' ? ` ${JSON.stringify(value).slice(0, 200)}` : '';
+    out.push({ entry: entry(key, stable(value)), label: key.slice(0, 200) + shown });
+  };
+  for (const [k, value] of Object.entries(v)) {
+    if (!['permissions', 'env', 'hooks', 'sandbox'].includes(k) || !isRecord(value)) {
+      add(k, value);
+      continue;
+    }
+    for (const [name, x] of Object.entries(value)) {
+      if (k === 'permissions' && Array.isArray(x)) for (const rule of x as unknown[]) add(`${k}.${name}`, rule);
+      else add(`${k}.${name}`, x);
+    }
+  }
+  return out;
 }
-
-const entry = (key: string, value: string): string => `${key.replaceAll('\t', ' ').slice(0, 200)}\t${hash(value)}`;
 
 /** The setting an entry belongs to, for messages. */
 export function settingOf(e: string): string {
@@ -293,10 +314,10 @@ function addCheckout(root: string, main: boolean, state: ProjectState, before: P
     for (const f of list(claude)) if (/^settings.*\.json$/.test(f)) walk(join(claude, f), state.protected);
     for (const d of ['hooks', 'agency']) walk(join(claude, d), state.protected);
   } else walk(claude, state.protected, NOT_COMPARED);
-  const local = join(claude, 'settings.local.json');
+  const local = join(claude, LOCAL_SETTINGS);
   if (state.protected[local] !== undefined) {
-    const parsed = localSettings(read(local) ?? '');
-    if (parsed !== null) state.local[local] = parsed;
+    const text = read(local);
+    state.local[local] = text === null ? null : (localLines(text)?.map((l) => l.entry).sort() ?? null);
   }
   for (const d of GUARDED_DIRS) walk(join(root, d), state.guarded);
   for (const f of GUARDED_FILES) walk(join(root, f), state.guarded);
@@ -320,7 +341,9 @@ export function collect(projectDir: string, before: ProjectState | null = null):
   const worktrees = new Set(worktreesOf(projectDir));
   // A worktree that git no longer lists but that is still there is still compared.
   for (const r of before?.roots.slice(1) ?? []) if (isCheckout(r)) worktrees.add(r);
-  const state: ProjectState = { v: VERSION, roots: [projectDir, ...[...worktrees].sort()], protected: {}, guarded: {}, supply: {}, local: {} };
+  const loaded = loadConfig(projectDir);
+  const upstream = loaded.ok ? { repo: loaded.config.githubRepo, branches: loaded.config.protectedBranches.filter((b) => !/[*?]/.test(b)) } : null;
+  const state: ProjectState = { v: VERSION, upstream, roots: [projectDir, ...[...worktrees].sort()], protected: {}, guarded: {}, supply: {}, local: {} };
   const git = commonGitDir(projectDir);
   for (const f of ['config', 'config.worktree']) {
     const text = read(join(git, f));

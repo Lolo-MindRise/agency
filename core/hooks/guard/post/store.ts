@@ -10,12 +10,15 @@
 //   <state>/agency-guard/<hash>/posts/           a mark per running post-check
 //   <state>/agency-guard/<hash>/accepted.log     changes that Manuel approved during a call
 //   <state>/agency-guard/<hash>/reset.json       the last reset, with the state at that time
-//   <state>/agency-guard/<hash>/warnings.log     warnings for Manuel since then
+//   <state>/agency-guard/<hash>/warnings.log     warnings, and which ones Manuel acknowledged
+//   <state>/agency-guard/<hash>/github.json      the commits GitHub named in the last minutes
+//   <state>/agency-guard/<hash>/fetched/         commits fetched to look into, for one hook call
 import { createHash } from 'node:crypto';
 import {
   appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import type { Change } from '../types.ts';
 import type { ProjectState } from './snapshot.ts';
 
 /** The timeout of the post hook in settings.json. A post-check older than this was cancelled. */
@@ -40,6 +43,18 @@ export interface Call {
   creates: string[];
   /** The name of the project state before the call. */
   state: string;
+  /** The Claude Code process that made it, as ownerOf() names it. */
+  owner: string | null;
+  /** Set once the call is known to be over without a post event, and nothing it changed was left to report. */
+  ended?: true;
+}
+
+export interface Warning {
+  id: string;
+  time: string;
+  message: string;
+  /** guard.json changed, and GitHub's main does not have that version. */
+  config?: true;
 }
 
 export interface Trip {
@@ -82,6 +97,36 @@ function bootId(): string {
   } catch {
     return ''; // not Linux: a clock that went backwards still shows a restart
   }
+}
+
+/** Name, parent and start time of a process; null when it is gone, or when this is not Linux. */
+function processInfo(pid: number): { name: string; parent: number; start: string } | null {
+  try {
+    const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+    const close = stat.lastIndexOf(')');
+    const fields = stat.slice(close + 2).split(' ');
+    return { name: stat.slice(stat.indexOf('(') + 1, close), parent: Number(fields[1]), start: fields[19] ?? '' };
+  } catch {
+    return null;
+  }
+}
+
+/** The process that called this hook, past the shells in between: its id and start time. */
+export function ownerOf(): string | null {
+  let pid = process.ppid;
+  for (let k = 0; k < 6; k++) {
+    const p = processInfo(pid);
+    if (p === null) return null;
+    if (!/^(ba|da)?sh$/.test(p.name)) return `${String(pid)} ${p.start}`;
+    pid = p.parent;
+  }
+  return null;
+}
+
+/** Whether the Claude Code that made a call has ended. When nobody can tell, it counts as ended. */
+export function ownerGone(call: Call): boolean {
+  const [pid, start] = (call.owner ?? '').split(' ');
+  return start === undefined || processInfo(Number(pid))?.start !== start;
 }
 
 function names(dir: string): string[] {
@@ -244,6 +289,17 @@ export class Store {
     return readJson(join(this.dir, 'sessions', `${safeName(session)}.seen.json`)) as { time: number; state: string } | null;
   }
 
+  /** The state that any session saw last. */
+  lastSeen(): { time: number; state: string } | null {
+    let last: { time: number; state: string } | null = null;
+    for (const f of names(join(this.dir, 'sessions'))) {
+      if (!f.endsWith('.seen.json')) continue;
+      const s = readJson(join(this.dir, 'sessions', f)) as { time: number; state: string } | null;
+      if (s !== null && s.time > (last?.time ?? 0)) last = s;
+    }
+    return last;
+  }
+
   saveSeen(session: string, state: string): void {
     writeWhole(join(this.dir, 'sessions', `${safeName(session)}.seen.json`), { time: Date.now(), state });
   }
@@ -295,12 +351,30 @@ export class Store {
     return readLog(join(this.dir, 'accepted.log')) as unknown as Accepted[];
   }
 
-  warn(message: string): void {
-    appendLog(join(this.dir, 'warnings.log'), { time: new Date().toISOString(), message });
+  private get warningLog(): string {
+    return join(this.dir, 'warnings.log');
   }
 
-  warnings(): { time: string; message: string }[] {
-    return readLog(join(this.dir, 'warnings.log')) as unknown as { time: string; message: string }[];
+  /** Lists a warning until Manuel acknowledges it. The same change of the same file is listed once. */
+  warn(rule: string, message: string, change: Change, config: boolean): void {
+    const id = createHash('sha256').update([rule, change.path, change.print].join('\0')).digest('hex').slice(0, 10);
+    if (this.warnings().some((w) => w.id === id)) return;
+    appendLog(this.warningLog, { id, time: new Date().toISOString(), message, ...(config ? { config: true } : {}) });
+  }
+
+  /** The warnings that Manuel has not acknowledged, oldest first. */
+  warnings(): Warning[] {
+    const open = new Map<string, Warning>();
+    for (const r of readLog(this.warningLog)) {
+      if (typeof r.ack === 'string') open.delete(r.ack);
+      else if (typeof r.id === 'string') open.set(r.id, r as unknown as Warning);
+    }
+    return [...open.values()];
+  }
+
+  /** Only cli.ts ack calls it. The log is never rewritten: a hook may be adding to it. */
+  acknowledge(id: string): void {
+    appendLog(this.warningLog, { ack: id, time: new Date().toISOString() });
   }
 
   lastReset(): { time: number; state: string } | null {
@@ -310,23 +384,27 @@ export class Store {
   /**
    * Clears the tripwire and everything that could trip again on what Manuel has looked at.
    * The state goes first: a call still running is then compared with it, not with its snapshot.
+   * Warnings stay: only an acknowledgement clears them.
    */
   reset(state: ProjectState): void {
     this.prepare();
     writeWhole(join(this.dir, 'reset.json'), { time: Date.now(), state: this.saveState(state) });
     for (const f of names(join(this.dir, 'posts'))) rmSync(join(this.dir, 'posts', f), { force: true });
     for (const f of names(join(this.dir, 'sessions'))) if (f.endsWith('.seen.json')) rmSync(join(this.dir, 'sessions', f), { force: true });
-    for (const f of ['accepted.log', 'warnings.log']) rmSync(join(this.dir, f), { force: true });
+    rmSync(join(this.dir, 'accepted.log'), { force: true });
     for (const f of this.tripFiles) rmSync(f, { force: true });
   }
 
   /** Deletes what no call can still need. */
   cleanUp(): void {
-    for (const [name, keep] of [['calls', KEEP_CALLS_MS], ['states', KEEP_CALLS_MS + DAY_MS], ['sessions', KEEP_SESSIONS_MS]] as const) {
+    for (const [name, keep] of [['calls', KEEP_CALLS_MS], ['states', KEEP_CALLS_MS + DAY_MS], ['sessions', KEEP_SESSIONS_MS], ['fetched', DAY_MS]] as const) {
       for (const f of names(join(this.dir, name))) {
         const path = join(this.dir, name, f);
         try {
-          if (Date.now() - statSync(path).mtimeMs > keep) rmSync(path, { force: true });
+          if (Date.now() - statSync(path).mtimeMs <= keep) continue;
+          // A session that starts after a long break is compared with the last state.
+          if (name === 'states' && f === this.lastSeen()?.state) continue;
+          rmSync(path, { recursive: true, force: true });
         } catch {
           // another call deleted it
         }

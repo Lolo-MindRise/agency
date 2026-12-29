@@ -1,21 +1,23 @@
 // The guard's command line, for Manuel and for looking at its state.
 //
-//   status                  the tripwire, repeat locks, open calls and recent warnings; changes nothing
+//   status                  the tripwire, repeat locks, open calls and warnings; changes nothing
 //   reset                   clears the tripwire, every repeat lock and what could trip again
 //   reset --session <id>    clears only that session's repeat lock
+//   ack <id> ...            takes warnings off the list that status shows
 //
-// Agents may run status. reset is a protected command (R4): the guard denies it to them, and
-// the sandbox denies writes to the state folder. Manuel runs it in his own terminal.
+// Agents may run status. reset and ack are protected commands (R4): the guard denies them to
+// agents, and the sandbox denies writes to the state folder. Manuel runs them in his own terminal.
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { CONFIG_PATH } from './config.ts';
 import { REPEAT_LIMIT } from './guard.ts';
+import { cliCommand } from './post/check.ts';
 import { collect, commonGitDir } from './post/snapshot.ts';
-import { stateDirOf, Store, storesFor } from './post/store.ts';
+import { stateDirOf, Store, storesFor, type Warning } from './post/store.ts';
 import { SessionState } from './state.ts';
 
-const USAGE = 'usage: cli status | cli reset [--session <id>]\n';
+const USAGE = 'usage: cli status | cli reset [--session <id>] | cli ack <id> ...\n';
 
 /** The project this runs in: the main checkout, also from one of its worktrees. */
 function findProject(): string | null {
@@ -61,9 +63,22 @@ function report(stores: readonly Store[]): string {
   const hung = marks.filter((m) => Store.hung(m) === true);
   out.push(`Post-checks: ${String(marks.length - hung.length)} running, ${String(hung.length)} past their timeout`);
   const warnings = stores.flatMap((s) => s.warnings());
-  out.push(warnings.length === 0 ? 'Warnings since the last reset: none' : `Warnings since the last reset: ${String(warnings.length)}, the last ones:`);
-  for (const w of warnings.slice(-10)) out.push(`  ${w.time} ${w.message.replaceAll('\n', ' ')}`);
+  out.push(warnings.length === 0 ? 'Warnings: none' : `Warnings that Manuel has not acknowledged: ${String(warnings.length)}`);
+  for (const w of warnings) out.push(line(w));
+  if (warnings.length > 0) out.push(`To acknowledge them: \`${cliCommand(first.projectDir)} ack ${[...new Set(warnings.map((w) => w.id))].join(' ')}\``);
   return `${out.join('\n')}\n`;
+}
+
+function line(w: Warning): string {
+  return `  ${w.id} ${w.time} ${w.message.replaceAll('\n', ' ')}`;
+}
+
+/** Takes warnings off the list. By id, so that one that has come since Manuel looked stays. */
+function acknowledge(stores: readonly Store[], ids: readonly string[]): string | null {
+  const hits = stores.flatMap((s) => s.warnings().filter((w) => ids.includes(w.id)).map((w) => ({ s, w })));
+  if (!ids.every((id) => hits.some((h) => h.w.id === id))) return null;
+  for (const { s, w } of hits) s.acknowledge(w.id);
+  return `Acknowledged:\n${hits.map((h) => line(h.w)).join('\n')}\n`;
 }
 
 function reset(stores: readonly Store[], project: string, session: string | null): string {
@@ -79,14 +94,15 @@ function reset(stores: readonly Store[], project: string, session: string | null
     for (const l of locks(s)) new SessionState(s, l.session).unlock();
     s.reset(state);
   }
-  return `${before}\nCleared: the tripwire, the repeat locks and the warnings. Calls still running are compared with the project as it is now.\n`;
+  return `${before}\nCleared: the tripwire and the repeat locks. Warnings stay until they are acknowledged. Calls still running are compared with the project as it is now.\n`;
 }
 
 function main(argv: readonly string[]): number {
   const [command, flag, session, ...rest] = argv;
   const plain = command === 'status' || command === 'reset' ? flag === undefined : false;
   const one = command === 'reset' && flag === '--session' && session !== undefined && session !== '' && rest.length === 0;
-  if (!plain && !one) {
+  const ack = command === 'ack' && argv.length > 1;
+  if (!plain && !one && !ack) {
     process.stderr.write(USAGE);
     return 1;
   }
@@ -97,7 +113,12 @@ function main(argv: readonly string[]): number {
   }
   const stores = storesFor(stateDirOf(process.env, process.env.HOME ?? homedir()), project);
   try {
-    process.stdout.write(`Project: ${project}\n${command === 'status' ? report(stores) : reset(stores, project, session ?? null)}`);
+    const text = ack ? acknowledge(stores, argv.slice(1)) : command === 'status' ? report(stores) : reset(stores, project, session ?? null);
+    if (text === null) {
+      process.stderr.write('no warning with one of these ids; nothing changed. The status command lists them.\n');
+      return 1;
+    }
+    process.stdout.write(`Project: ${project}\n${text}`);
     return 0;
   } catch (e) {
     process.stderr.write(`the guard's state could not be changed (${(e as Error).message}). Run this in your own terminal: the sandbox cannot write there.\n`);

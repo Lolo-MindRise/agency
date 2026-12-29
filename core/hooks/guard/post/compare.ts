@@ -7,9 +7,10 @@ import type { Git } from '../git.ts';
 import { VERSION_FIELDS } from '../rules/edits.ts';
 import { difference } from '../rules/settings.ts';
 import { isUnder } from '../state.ts';
-import type { Finding } from '../types.ts';
+import type { Change, Finding } from '../types.ts';
+import type { GitHub } from './github.ts';
 import {
-  commonGitDir, entriesOf, hash, isCheckout, localSettings, sameContent, settingOf, type ProjectState, type Supply,
+  commonGitDir, entriesOf, hash, isCheckout, LOCAL_SETTINGS, localLines, sameContent, settingOf, type ProjectState, type Supply,
 } from './snapshot.ts';
 import type { Call, Store } from './store.ts';
 
@@ -20,9 +21,10 @@ const APPROVAL_MS = 3_600_000;
 
 export interface Between {
   store: Store;
+  /** What the repository says of itself. A program can change that, so it is only good for a warning. */
   git: Git;
-  /** Protected branches without wildcards, as origin has them. */
-  branches: readonly string[];
+  /** What GitHub has: the only thing that a change can match without one. */
+  github: GitHub;
   /** The call that ran in between, or null between calls. */
   call: Call | null;
   /** When `before` was read. */
@@ -45,19 +47,16 @@ export function compare(before: ProjectState, after: ProjectState, how: Between)
   const main = after.roots[0] ?? '';
   const out: Judged = { findings: [], approved: [] };
   const name = (p: string): string => (isUnder(p, main) ? relative(main, p) : p);
-  const add = (rule: string, decision: 'warn' | 'trip', message: string): void => {
-    out.findings.push({ rule, decision, message });
+  const add = (rule: string, decision: 'warn' | 'trip', message: string, change: Change): void => {
+    out.findings.push({ rule, decision, message, change });
   };
+  const branches = before.upstream?.branches ?? [];
   /** False for a worktree that was created or removed in between: none of its files changed. */
   const inBoth = (root: string): boolean => root === main || (before.roots.includes(root) && isCheckout(root));
   const changedIn = (a: Record<string, unknown>, b: Record<string, unknown>): string[] =>
     [...new Set([...Object.keys(a), ...Object.keys(b)])]
       .filter((p) => JSON.stringify(a[p]) !== JSON.stringify(b[p]) && inBoth(rootOf(p, [before, after])))
       .sort();
-  const gitConfig = join(commonGitDir(main), 'config');
-  const configChanged = before.protected[gitConfig] !== after.protected[gitConfig];
-  // With another git config, "origin" can be another place.
-  const confirmed = (branch: string): boolean => !configChanged && how.git.originIsCurrent(main, branch);
 
   // 1. Protected files.
   for (const path of changedIn(before.protected, after.protected)) {
@@ -65,19 +64,23 @@ export function compare(before: ProjectState, after: ProjectState, how: Between)
     const was = before.protected[path];
     const is = after.protected[path];
     const what = `${name(path)} ${was === undefined ? 'appeared' : is === undefined ? 'disappeared' : 'changed'}`;
-    const warn = (why: string): void => add('G-PC-protected', 'warn', `${what}: ${why}.`);
+    const change: Change = { path, print: is ?? 'gone' };
+    const warn = (why: string): void => add('G-PC-protected', 'warn', `${what}: ${why}.`, change);
     const rel = relative(root, path);
     // Claude Code copies local settings into a new worktree, and a branch brings the files main has.
     if (root !== main && is !== undefined && sameAs(is, join(main, rel))) continue;
-    if (basename(path) === 'settings.local.json') {
-      const rules = newAllowRules(before, after, path);
-      if (rules !== null) {
-        if (rules.length > 0) warn(`new allow rules (${rules.join(', ').slice(0, 300)}). Claude Code adds them when Manuel answers "don't ask again"; if nobody did, remove them`);
+    // A worktree's own copy goes with the worktree; below.
+    if (basename(path) === LOCAL_SETTINGS && (root === main || is !== undefined)) {
+      const { wider, same } = localChange(before, after, path);
+      if (wider.length > 0) {
+        const list = wider.slice(0, 8).join('; ') + (wider.length > 8 ? `; and ${String(wider.length - 8)} more` : '');
+        add('G-PC-permissions', 'trip', `${what} and allows more: ${list}. If Manuel does not want that, he takes it out of the file before the reset`, change);
         continue;
       }
+      if (same) continue;
     }
     if (isUnder(path, commonGitDir(main))) {
-      add('G-PC-protected', 'trip', `${what}, and agents never change the git config or its hooks`);
+      add('G-PC-protected', 'trip', `${what}, and agents never change the git config or its hooks`, change);
       continue;
     }
     if (root !== main) {
@@ -91,14 +94,13 @@ export function compare(before: ProjectState, after: ProjectState, how: Between)
         continue;
       }
     }
-    const origin = how.branches.find((b) => {
-      const key = `refs/remotes/origin/${b}:${rel}`;
-      const blob = how.git.blobs(main, [key]).get(key) ?? null;
-      const same = is === undefined ? blob === null && how.git.inOriginHistory(main, b, rel) : blob !== null && sameContent(is, blob);
-      return same && confirmed(b);
+    // A file that is gone matches nothing: main never had many of them.
+    const branch = is === undefined ? undefined : branches.find((b) => {
+      for (const blob of how.github.versions(b, rel)) if (blob !== null && sameContent(is, blob)) return true;
+      return false;
     });
-    if (origin !== undefined) warn(`it matches origin/${origin}`);
-    else add('G-PC-protected', 'trip', `${what}, and only Manuel changes agent settings, hooks and the guard`);
+    if (branch !== undefined) add('G-PC-protected', 'warn', `${what}: it matches ${branch} on GitHub.`, { ...change, onGitHub: true });
+    else add('G-PC-protected', 'trip', `${what}, and only Manuel changes agent settings, hooks and the guard`, change);
   }
 
   // 2. Supply-chain settings.
@@ -114,6 +116,7 @@ export function compare(before: ProjectState, after: ProjectState, how: Between)
       rule: 'G-PC-guarded',
       decision: 'warn',
       to: 'claude',
+      change: { path: guarded.join('\n'), print: guarded.map((p) => after.guarded[p] ?? 'gone').join('\n') },
       message: `${names} changed ${how.call === null ? 'since the last call' : 'while this call ran'}, not by an edit of that file. If your work did not mean to change it, stop and tell Manuel.`,
     });
   }
@@ -130,33 +133,36 @@ export function compare(before: ProjectState, after: ProjectState, how: Between)
     if (left.length === 0) return;
     const keys = [...new Set(left.map((c) => settingOf(c.slice(1))))];
     const what = `${name(path)}: ${keys.slice(0, 8).join(', ')}${keys.length > 8 ? ', ...' : ''} changed`;
-    const warn = (why: string): void => add('G-N2-supply-chain', 'warn', `${what}; ${why}.`);
+    const change: Change = { path, print: changes.join('\n') };
+    const warn = (why: string): void => add('G-N2-supply-chain', 'warn', `${what}; ${why}.`, change);
     const root = rootOf(path, [before, after]);
     if (root !== main && is === undefined) {
       warn('the file is gone from a worktree, which git may be removing');
       return;
     }
     const rel = relative(root, path);
-    /** The changes that are not in this commit either. */
-    const notIn = (commit: string): string[] => {
-      const key = `${commit}:${rel}`;
-      const blob = how.git.blobs(root, [key]).get(key) ?? null;
+    /** The changes that this version of the file does not have either. */
+    const without = (blob: Buffer | null): string[] => {
       if ((blob === null) !== (is === undefined)) return left;
-      // A commit that is not there has no file either.
-      if (blob === null && !how.git.hasCommit(root, commit)) return left;
       const theirs: Supply['entries'] = blob === null ? [] : (entriesOf(kind, blob.toString('utf8')) ?? []);
       return left.filter((c) => theirs.includes(c.slice(1)) !== c.startsWith('+'));
     };
-    for (const b of how.branches) {
-      const rest = notIn(`refs/remotes/origin/${b}`);
-      if (rest.length === left.length) continue;
-      if (!confirmed(b)) {
-        if (rest.length > 0) continue;
-        warn(`it matches origin/${b} as this repository has it, but the guard could not confirm that GitHub has the same (offline, or not fetched lately)`);
-        return;
+    const notIn = (commit: string): string[] => {
+      const key = `${commit}:${rel}`;
+      const blob = how.git.blobs(root, [key]).get(key) ?? null;
+      // A commit that is not there has no file either.
+      return blob === null && !how.git.hasCommit(root, commit) ? left : without(blob);
+    };
+    for (const b of branches) {
+      for (const blob of how.github.versions(b, rel)) {
+        left = without(blob);
+        if (left.length === 0) return;
       }
-      left = rest;
-      if (left.length === 0) return;
+    }
+    const offline = branches.find((b) => how.github.unreachable(b) && notIn(`refs/remotes/origin/${b}`).length === 0);
+    if (offline !== undefined) {
+      warn(`it matches origin/${offline} as this repository has it, but GitHub did not answer, so the guard could not confirm it`);
+      return;
     }
     if (notIn('HEAD').length === 0) {
       warn('it matches HEAD but not origin/main, as after git switch, merge or restore. Check that the commit is one you know');
@@ -193,18 +199,34 @@ export function compare(before: ProjectState, after: ProjectState, how: Between)
       warn('the file could not be read before, so the guard cannot tell what is new');
       return;
     }
-    add('G-N2-supply-chain', 'trip', `${what}, and supply-chain settings are Manuel's`);
+    add('G-N2-supply-chain', 'trip', `${what}, and supply-chain settings are Manuel's`, change);
   }
 }
 
-/** The allow rules added to settings.local.json, or null when anything else in it changed. */
-function newAllowRules(before: ProjectState, after: ProjectState, path: string): string[] | null {
-  const empty = localSettings('');
-  const was = before.protected[path] === undefined ? empty : before.local[path];
-  const is = after.protected[path] === undefined ? undefined : after.local[path];
-  if (was === undefined || was === null || is === undefined || was.rest !== is.rest) return null;
-  if (was.allow.some((r) => !is.allow.includes(r))) return null;
-  return is.allow.filter((r) => !was.allow.includes(r));
+/** Settings that allow nothing. Any other one, a new one of Claude Code's included, counts as wider. */
+const NO_PERMISSION: ReadonlySet<string> = new Set(['model', 'outputStyle', 'effortLevel', 'language']);
+const NARROWER_WHEN_ADDED: ReadonlySet<string> = new Set(['permissions.deny', 'permissions.ask', ...NO_PERMISSION]);
+const NARROWER_WHEN_GONE: ReadonlySet<string> = new Set(['permissions.allow', 'permissions.additionalDirectories', ...NO_PERMISSION]);
+
+/** How settings.local.json changed: what it now allows on top of before, and whether it says the same. */
+function localChange(before: ProjectState, after: ProjectState, path: string): { wider: string[]; same: boolean } {
+  const was = before.local[path] ?? [];
+  const is = after.local[path] === undefined ? [] : after.local[path];
+  if (is === null) return { wider: ['it is not valid, so none of its deny rules counts'], same: false };
+  let labels: { entry: string; label: string }[] = [];
+  try {
+    labels = localLines(readFileSync(path, 'utf8')) ?? [];
+  } catch {
+    // Gone meanwhile: the names of the settings remain.
+  }
+  const added = is.filter((e) => !was.includes(e));
+  const gone = was.filter((e) => !is.includes(e));
+  const wider = [
+    ...added.filter((e) => !NARROWER_WHEN_ADDED.has(settingOf(e))).map((e) => labels.find((l) => l.entry === e)?.label ?? settingOf(e)),
+    ...gone.filter((e) => !NARROWER_WHEN_GONE.has(settingOf(e)) && !added.some((a) => settingOf(a) === settingOf(e) && !settingOf(e).startsWith('permissions.')))
+      .map((e) => `${settingOf(e)} (removed)`),
+  ];
+  return { wider, same: added.length === 0 && gone.length === 0 && before.local[path] !== null };
 }
 
 function sameAs(print: string, path: string): boolean {

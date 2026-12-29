@@ -10,6 +10,17 @@ export interface Finding {
   message: string;
   /** Who reads a warning; Manuel unless it says otherwise. */
   to?: 'claude';
+  /** What a warning is about, so that it is listed once until Manuel acknowledges it. */
+  change?: Change;
+}
+
+export interface Change {
+  /** The path, or paths, that changed. */
+  path: string;
+  /** What it changed to, as hashes. */
+  print: string;
+  /** GitHub's main has exactly this. */
+  onGitHub?: true;
 }
 
 /** What the guard knows about its surroundings, read once per call. */

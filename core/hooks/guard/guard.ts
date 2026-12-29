@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { loadConfig } from './config.ts';
 import { Git } from './git.ts';
-import { badPost, Checks, cliCommand, envOf, label, tripOnInput } from './post/check.ts';
+import { badPost, type Caller, Checks, cliCommand, envOf, label, tripOnInput, TURN_ENDS } from './post/check.ts';
 import { safeName } from './post/store.ts';
 import { editedPath, READ_TOOLS, runRules } from './rules/index.ts';
 import { requirementOf } from './rules/registry.ts';
@@ -104,8 +104,17 @@ function after(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): { even
   const event = typeof p.hook_event_name === 'string' ? p.hook_event_name : 'PostToolUse';
   if (why !== null) return { event: 'PostToolUse', findings: tripOnInput(env, keep, why) };
   const checks = new Checks(env, keep);
-  if (event === 'Interrupt') return { event, findings: checks.afterInterrupt(p.session_id as string, typeof p.prompt_id === 'string' ? p.prompt_id : null) };
+  const { session, agent, prompt } = callerOf(p);
+  if (event === 'Interrupt') return { event, findings: checks.afterInterrupt(session, prompt) };
+  // A SubagentStop that does not say which subagent says nothing about the main agent's calls.
+  if (event === 'SubagentStop' && agent === null) return { event, findings: [] };
+  if (event === 'Stop' || event === 'SubagentStop') return { event, findings: checks.afterTurn(session, agent) };
   return { event, findings: checks.afterCall(p) };
+}
+
+function callerOf(p: Record<string, unknown>): Caller {
+  const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  return { session: p.session_id as string, agent: str(p.agent_id), prompt: str(p.prompt_id) };
 }
 
 function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Finding[] {
@@ -133,12 +142,13 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
   if (!loaded.ok) {
     return keep([{ rule: 'G-FC-config', decision: 'deny', message: `${loaded.error}; the guard blocks every call until guard.json is fixed. Tell Manuel.` }]);
   }
-  const session = payload.session_id as string;
+  const caller = callerOf(payload);
+  const { session } = caller;
   const id = payload.tool_use_id as string;
   const state = new SessionState(checks.store, session);
-  const earlier = reads ? [] : checks.beforeCall(session, id, state);
+  const earlier = reads ? [] : checks.beforeCall(caller, id, state);
   if (earlier.some((f) => f.decision === 'trip')) return earlier;
-  const ctx: RuleCtx = { env, config: loaded.config, git: new Git(processEnv), state, cwd: payload.cwd as string, out: [] };
+  const ctx: RuleCtx = { env, config: loaded.config, git: new Git(processEnv), github: checks.github(loaded.config.githubRepo), state, cwd: payload.cwd as string, out: [] };
   const lock = state.lockedBy(REPEAT_LIMIT);
   if (lock !== null && !reads) {
     ctx.out.push({
@@ -156,9 +166,7 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
     if (denied.length === 0) {
       checks.saveCall({
         id,
-        session,
-        agent: typeof payload.agent_id === 'string' ? payload.agent_id : null,
-        prompt: typeof payload.prompt_id === 'string' ? payload.prompt_id : null,
+        ...caller,
         tool,
         asked: findings.filter((f) => f.decision === 'ask').map((f) => f.rule),
         own: editedPath(tool, input, ctx),
@@ -188,8 +196,9 @@ function text(findings: readonly Finding[]): string {
 function warnings(findings: readonly Finding[]): { systemMessage?: string; context?: string } {
   const manuel = findings.filter((f) => f.decision === 'warn' && f.to !== 'claude');
   const claude = findings.filter((f) => f.decision === 'warn' && f.to === 'claude');
+  const listed = `\nListed until Manuel acknowledges it: \`${cliCommand(process.env.CLAUDE_PROJECT_DIR ?? '')} status\`.`;
   return {
-    ...(manuel.length === 0 ? {} : { systemMessage: text(manuel) }),
+    ...(manuel.length === 0 ? {} : { systemMessage: text(manuel) + listed }),
     ...(claude.length === 0 ? {} : { context: text(claude) }),
   };
 }
@@ -213,12 +222,15 @@ function renderPre(findings: Finding[]): string {
   });
 }
 
-/** The answer after a call. Esc has already ended the turn, so Interrupt only gets a message. */
+/**
+ * The answer after a call. When the turn has already ended there is only a message to give:
+ * to block a Stop would make Claude go on.
+ */
 function renderPost(event: string, findings: Finding[]): string {
   if (findings.length === 0) return '';
   const { systemMessage, context } = warnings(findings);
   const trips = findings.filter((f) => f.decision === 'trip');
-  if (event === 'Interrupt') return JSON.stringify({ systemMessage: text([...trips, ...findings.filter((f) => f.decision === 'warn')]) });
+  if (TURN_ENDS.has(event)) return JSON.stringify({ systemMessage: text([...trips, ...findings.filter((f) => f.decision === 'warn')]) });
   const reason = text(trips.length > 0 ? trips : findings.filter((f) => f.decision === 'deny'));
   return JSON.stringify({
     ...(trips.length > 0 ? { decision: 'block', reason } : {}),

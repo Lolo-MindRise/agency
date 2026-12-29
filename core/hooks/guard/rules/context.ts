@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { dirname, relative, sep } from 'node:path';
 import { globToRegExp, matchesBranch, type GuardConfig } from '../config.ts';
 import type { Git } from '../git.ts';
+import type { GitHub } from '../post/github.ts';
 import type { Cmd } from '../shell/analyze.ts';
 import { isUnder, type SessionState } from '../state.ts';
 import type { Decision, Finding, GuardEnv } from '../types.ts';
@@ -11,6 +12,7 @@ export interface RuleCtx {
   env: GuardEnv;
   config: GuardConfig;
   git: Git;
+  github: GitHub;
   state: SessionState;
   /** The folder the tool call runs in (the hook's cwd). */
   cwd: string;

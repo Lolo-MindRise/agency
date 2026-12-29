@@ -19,8 +19,10 @@ interface ProtectedScript {
   label: string;
 }
 
-/** The guard's own cli: in a project it is this installed copy, which guard.json need not name. */
-const INSTALLED_CLI = join('.claude', 'hooks', 'agency-guard', 'guard', 'cli.js');
+/** The guard's own cli, installed and from source. guard.json need not name it. */
+const CLIS = [join('.claude', 'hooks', 'agency-guard', 'guard', 'cli.js'), join('core', 'hooks', 'guard', 'cli.ts')];
+/** What only Manuel does with it: clear the tripwire, and acknowledge a warning. */
+const CLI_COMMANDS = ['reset', 'ack'];
 const RUNNING_CLI = join(import.meta.dirname, '..', import.meta.filename.endsWith('.ts') ? 'cli.ts' : 'cli.js');
 
 interface Protected {
@@ -35,8 +37,10 @@ export function protectedSet(config: GuardConfig, projectDir: string, home: stri
   const packageScripts: Protected['packageScripts'] = [];
   // The copy in a worktree does the same: the guard's state is the project's, not the checkout's.
   const roots = [projectDir, ...worktreesOf(projectDir)];
-  for (const root of roots) scripts.push({ path: join(root, INSTALLED_CLI), firstArg: 'reset', label: `${INSTALLED_CLI} reset` });
-  scripts.push({ path: RUNNING_CLI, firstArg: 'reset', label: "the guard's cli reset" });
+  for (const firstArg of CLI_COMMANDS) {
+    for (const root of roots) for (const cli of CLIS) scripts.push({ path: join(root, cli), firstArg, label: `${cli} ${firstArg}` });
+    scripts.push({ path: RUNNING_CLI, firstArg, label: `the guard's cli ${firstArg}` });
+  }
   for (const c of config.protectedCommands) {
     if (c.kind === 'node-script') {
       const label = c.path + (c.firstArg === undefined ? '' : ` ${c.firstArg}`);
@@ -73,11 +77,11 @@ export function isAllowedScript(path: string | null, first: RWord, prot: Protect
   } catch {
     return false;
   }
-  const { projectDir } = ctx.env;
-  return ctx.config.protectedBranches.some((b) => {
-    const key = `refs/remotes/origin/${b}:${relative(projectDir, path)}`;
-    return ctx.git.blobs(projectDir, [key]).get(key)?.equals(text) === true;
-  });
+  for (const b of ctx.config.protectedBranches) {
+    if (/[*?]/.test(b)) continue;
+    for (const blob of ctx.github.versions(b, relative(ctx.env.projectDir, path))) if (blob?.equals(text) === true) return true;
+  }
+  return false;
 }
 
 /** The script file a runner command executes, with the arguments after it. */

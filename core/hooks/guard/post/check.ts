@@ -2,15 +2,16 @@
 // the snapshot before a call and the comparison after it (plan 0003, A1 and A2).
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
-import { loadConfig } from '../config.ts';
+import { CONFIG_PATH } from '../config.ts';
 import { Git } from '../git.ts';
 import { READ_TOOLS } from '../rules/index.ts';
 import { requirementOf } from '../rules/registry.ts';
 import { isUnder, SessionState } from '../state.ts';
 import type { Finding, GuardEnv } from '../types.ts';
 import { compare, type Judged } from './compare.ts';
+import { GitHub } from './github.ts';
 import { collect, usable, type ProjectState } from './snapshot.ts';
-import { POST_TIMEOUT_MS, stateDirOf, Store, type Call } from './store.ts';
+import { ownerGone, ownerOf, POST_TIMEOUT_MS, stateDirOf, Store, type Call } from './store.ts';
 
 /**
  * Tools with no snapshot. A subagent's own calls are checked, and an approved change in one
@@ -31,8 +32,9 @@ export function cliCommand(projectDir: string): string {
   return `node ${isUnder(cli, projectDir) ? relative(projectDir, cli) : cli}`;
 }
 
+/** A finding as text. File names come from the project, so nothing in them may steer a terminal. */
 export function label(f: Finding): string {
-  return `[guard ${f.rule} / ${requirementOf(f.rule)}] ${f.message}`;
+  return `[guard ${f.rule} / ${requirementOf(f.rule)}] ${f.message}`.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, '?');
 }
 
 function resetHint(projectDir: string): string {
@@ -44,23 +46,49 @@ function sleep(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function branchesOf(projectDir: string): string[] {
-  const loaded = loadConfig(projectDir);
-  const plain = loaded.ok ? loaded.config.protectedBranches.filter((b) => !/[*?]/.test(b)) : [];
-  return plain.length > 0 ? plain : ['main'];
+/** An earlier state to compare with now, and the call that ran since then, if one did. */
+interface Since {
+  before: ProjectState;
+  time: number;
+  call: Call | null;
 }
+
+/** Who makes a call: the main agent has no agent id. */
+export interface Caller {
+  session: string;
+  agent: string | null;
+  prompt: string | null;
+}
+
+const trips = (j: Judged): boolean => j.findings.some((f) => f.decision === 'trip');
 
 export class Checks {
   readonly store: Store;
   private readonly env: GuardEnv;
   private readonly keep: Keep;
+  private readonly configPath: string;
   /** The state now, once something has read it. */
   private state: ProjectState | null = null;
+  private readonly githubs = new Map<string | null, GitHub>();
 
   constructor(env: GuardEnv, keep: Keep) {
     this.env = env;
     this.keep = keep;
     this.store = new Store(env.stateDir, env.projectDir);
+    this.configPath = join(env.projectDir, CONFIG_PATH);
+  }
+
+  /**
+   * GitHub, by the repository that guard.json names. If that file changed and Manuel has not
+   * acknowledged it, the name may be somebody else's, and nothing matches.
+   */
+  github(repo: string | null): GitHub {
+    const name = this.store.warnings().some((w) => w.config === true) ? null : repo;
+    const known = this.githubs.get(name);
+    if (known !== undefined) return known;
+    const made = new GitHub(this.env.env, this.env.projectDir, name, this.store.dir);
+    this.githubs.set(name, made);
+    return made;
   }
 
   /** G-PC-tripwire: nothing but reads while the tripwire is set. */
@@ -72,27 +100,67 @@ export class Checks {
 
   /** Sets the tripwire if any finding asks for it, before anything is answered. */
   private settle(findings: Finding[], session: string, id: string): Finding[] {
-    const kept = this.keep(findings);
-    const trips = kept.filter((f) => f.decision === 'trip');
-    if (trips.length > 0) this.store.trip({ reason: trips.map(label).join('\n'), session, toolUseId: id });
-    for (const f of kept) if (f.decision === 'warn' && f.to !== 'claude') this.store.warn(label(f));
+    const config = (f: Finding): boolean => f.decision === 'warn' && f.change?.path === this.configPath && f.change.onGitHub !== true;
+    const kept = this.keep(findings).map((f) => (config(f)
+      ? { ...f, message: `${f.message.replace(/\.$/, '')}. Until Manuel acknowledges this warning, the guard does not trust the repository named there, and no change counts as matching GitHub` }
+      : f));
+    const stops = kept.filter((f) => f.decision === 'trip');
+    if (stops.length > 0) this.store.trip({ reason: stops.map(label).join('\n'), session, toolUseId: id });
+    for (const f of kept) {
+      if (f.decision !== 'warn') continue;
+      const change = f.change ?? { path: '', print: f.message };
+      this.store.warn(f.rule, label(f), change, config(f));
+    }
     return kept.map((f) => (f.decision === 'trip' ? { ...f, message: `${f.message}. ${resetHint(this.env.projectDir)}` } : f));
   }
 
-  /** Compares with an earlier state, and looks again for a second before it lets anything trip. */
-  private judge(before: ProjectState, since: number, call: Call | null, trips: (j: Judged) => boolean): Judged {
+  /** Compares now with earlier states, and looks again for a second before it lets anything trip. */
+  private judge(list: readonly Since[], bad: (judged: readonly Judged[]) => boolean): Judged[] {
     for (let k = 0; ; k++) {
-      this.state = collect(this.env.projectDir, before);
+      const now = collect(this.env.projectDir, list[0]?.before ?? null);
+      this.state = now;
       const git = new Git(this.env.env);
-      const judged = compare(before, this.state, { store: this.store, git, branches: branchesOf(this.env.projectDir), call, since });
+      const judged = list.map((s) => compare(s.before, now, { store: this.store, git, github: this.github(s.before.upstream?.repo ?? null), call: s.call, since: s.time }));
       const wait = SETTLE_MS[k];
-      if (wait === undefined || !trips(judged)) return judged;
+      if (wait === undefined || !bad(judged)) return judged;
       sleep(wait);
     }
   }
 
-  /** Before every call but reads: post-checks that hung (D16), and what changed since the last check. */
-  beforeCall(session: string, id: string, state: SessionState): Finding[] {
+  /**
+   * Trips for calls that started and have not reported their end (G-PC-unfinished). Such a
+   * call may still run, or it was cancelled, or Claude Code died: no event tells, but in every
+   * case its own post-check would trip on the same change, so there is no need to know.
+   */
+  private unfinished(calls: readonly Call[], judged: readonly Judged[]): Finding[] {
+    const out: Finding[] = [];
+    calls.forEach((c, k) => {
+      for (const f of judged[k]?.findings ?? []) {
+        if (f.decision !== 'trip' || out.some((o) => o.change?.path === f.change?.path)) continue;
+        if (f.rule === 'G-PC-permissions') out.push(f);
+        else {
+          const who = c.agent === null ? '' : ` of agent ${c.agent}`;
+          out.push({ ...f, rule: 'G-PC-unfinished', message: `${f.message}. The ${c.tool} call ${c.id}${who} started before that and has not reported its end: it still runs, or it was cancelled or cut off` });
+        }
+      }
+    });
+    return out;
+  }
+
+  /** Open calls that may have run. One that the guard asked about may have been refused, and no event says so. */
+  private mayHaveRun(): Call[] {
+    return this.store.openCalls().filter((c) => c.ended !== true && c.asked.length === 0);
+  }
+
+  private end(call: Call): void {
+    this.store.saveCall({ ...call, ended: true });
+  }
+
+  /**
+   * Before every call but reads: post-checks that hung (D16), calls that never reported their
+   * end, and what changed since the last check.
+   */
+  beforeCall({ session, agent, prompt }: Caller, id: string, state: SessionState): Finding[] {
     this.store.prepare();
     this.store.cleanUp();
     const findings: Finding[] = [];
@@ -107,26 +175,48 @@ export class Checks {
         });
       }
     }
-    const seen = this.store.seen(session);
-    const before = seen === null ? null : usable(this.store.loadState(seen.state));
-    if (seen === null || before === null) this.state = collect(this.env.projectDir);
-    else {
-      const bad = (j: Judged): boolean => state.background && j.findings.some((f) => f.decision === 'trip');
-      for (const f of this.judge(before, seen.time, null, bad).findings) {
-        if (f.decision !== 'trip') findings.push(f);
-        else if (state.background) {
-          findings.push({ rule: 'G-PC-background', decision: 'trip', message: `${f.message}. It changed between calls, and this session has started a background process, which may have done it` });
-        } else findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between calls: if Manuel did it, all is well; if not, stop and tell him` });
-      }
+    const calls: Call[] = [];
+    const list: Since[] = [];
+    for (const call of this.mayHaveRun()) {
+      const from = this.stateBefore(call);
+      if (from === null) continue; // from an older guard; its own post-check trips if it comes
+      calls.push(call);
+      list.push({ before: from.state, time: from.time, call });
     }
+    // In a new session, what was seen last by any session, or by Manuel's reset.
+    const own = this.store.seen(session);
+    const last = own ?? this.store.lastSeen() ?? this.store.lastReset();
+    const before = last === null ? null : usable(this.store.loadState(last.state));
+    if (last !== null && before !== null) list.push({ before, time: last.time, call: null });
+
+    const always = (f: Finding): boolean => f.rule === 'G-PC-permissions';
+    const judged = this.judge(list, (all) => all.some((j, k) => trips(j) && (list[k]?.call !== null || state.background || j.findings.some(always))));
+    const open = this.unfinished(calls, judged);
+    findings.push(...open);
+    for (const f of last === null || before === null ? [] : (judged.at(-1)?.findings ?? [])) {
+      if (open.some((o) => o.change?.path === f.change?.path)) continue;
+      if (always(f)) findings.push(f);
+      // Manuel can change the settings between two sessions. guard.json says what main is, so
+      // a new name in it is not trusted without a word.
+      else if (own === null && f.change?.path !== this.configPath) continue;
+      else if (f.decision !== 'trip') findings.push(f);
+      else if (state.background) {
+        findings.push({ ...f, rule: 'G-PC-background', message: `${f.message}. It changed between calls, and this session has started a background process, which may have done it` });
+      } else findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between calls: if Manuel did it, all is well; if not, stop and tell him` });
+    }
+    // The main agent has no call left from an earlier prompt, and a Claude Code that is gone has none.
+    calls.forEach((c, k) => {
+      const over = ownerGone(c) || (c.session === session && c.agent === null && agent === null && c.prompt !== prompt);
+      if (over && judged[k] !== undefined && !trips(judged[k])) this.end(c);
+    });
     return this.settle(findings, session, id);
   }
 
   /** Saves the snapshot of a call that may run. Throws when it cannot: the wrapper then blocks the call. */
-  saveCall(call: Omit<Call, 'state' | 'time'>): void {
+  saveCall(call: Omit<Call, 'state' | 'time' | 'owner'>): void {
     if (NOT_COMPARED.has(call.tool)) return;
     const state = this.store.saveState(this.state ?? collect(this.env.projectDir));
-    this.store.saveCall({ ...call, time: Date.now(), state });
+    this.store.saveCall({ ...call, time: Date.now(), state, owner: ownerOf() });
   }
 
   saveSeen(session: string): void {
@@ -164,9 +254,9 @@ export class Checks {
       if (call === null || before === null) {
         findings = this.settle([{ rule: 'G-FC-post', decision: 'trip', message: `there is no snapshot from before this ${tool} call, so nobody knows what it changed` }], session, id);
       } else {
-        const judged = this.judge(before.state, before.time, call, (j) => j.findings.some((f) => f.decision === 'trip'));
-        for (const a of judged.approved) this.store.accept(a.path, a.changes);
-        findings = this.settle(judged.findings, session, id);
+        const [judged] = this.judge([{ before: before.state, time: before.time, call }], (all) => all.some(trips));
+        for (const a of judged?.approved ?? []) this.store.accept(a.path, a.changes);
+        findings = this.settle(judged?.findings ?? [], session, id);
         this.saveSeen(session);
       }
     }
@@ -180,7 +270,7 @@ export class Checks {
     if (this.store.tripped()) return [];
     this.store.prepare();
     const findings: Finding[] = [];
-    const open = this.store.openCalls().filter((c) => c.session === session && c.prompt === prompt);
+    const open = this.store.openCalls().filter((c) => c.session === session && c.prompt === prompt && c.ended !== true);
     for (const call of open) {
       // A call that asked may never have run: Manuel can refuse it, change a setting and go on.
       // What an earlier check has already reported to him does not count again.
@@ -188,7 +278,8 @@ export class Checks {
       const before = this.stateBefore(seen !== null && seen.time > call.time ? seen : call);
       if (before === null) {
         findings.push({ rule: 'G-FC-post', decision: 'trip', message: `the snapshot from before the ${call.tool} call that was interrupted cannot be read` });
-      } else findings.push(...this.judge(before.state, before.time, call, (j) => j.findings.some((f) => f.decision === 'trip')).findings);
+      } else findings.push(...this.judge([{ before: before.state, time: before.time, call }], (all) => all.some(trips)).flatMap((j) => j.findings));
+      this.end(call);
     }
     for (const m of this.store.marks()) if (open.some((c) => c.id === m.id) && !Store.alive(m)) this.store.endPost(m.id);
     const unique = findings.filter((f, i) => findings.findIndex((g) => g.rule === f.rule && g.message === f.message) === i);
@@ -196,14 +287,38 @@ export class Checks {
     this.saveSeen(session);
     return out;
   }
+
+  /**
+   * When Claude or a subagent ends its turn (Stop, SubagentStop), none of its calls still runs.
+   * One without a post event was denied, refused or cut off. After this check it is over, so
+   * what Manuel changes next is not held against it.
+   */
+  afterTurn(session: string, agent: string | null): Finding[] {
+    if (this.store.tripped()) return [];
+    const open = this.store.openCalls().filter((c) => c.session === session && c.agent === agent && c.ended !== true);
+    if (open.length === 0) return [];
+    const ran = open.filter((c) => c.asked.length === 0).flatMap((call) => {
+      const from = this.stateBefore(call);
+      return from === null ? [] : [{ before: from.state, time: from.time, call }];
+    });
+    const judged = this.judge(ran, (all) => all.some(trips));
+    // Warnings wait for the next call, which compares with the same state as before.
+    const findings = this.unfinished(ran.map((r) => r.call), judged);
+    for (const c of open) this.end(c);
+    return this.settle(findings, session, open[0]?.id ?? '');
+  }
 }
+
+/** Events that end a turn. They name no call, and there is nothing left to stop. */
+export const TURN_ENDS: ReadonlySet<string> = new Set(['Interrupt', 'Stop', 'SubagentStop']);
 
 /** The fields the post-check relies on; returns an error message or null. */
 export function badPost(p: Record<string, unknown>): string | null {
   const event = p.hook_event_name;
-  if (event !== 'PostToolUse' && event !== 'PostToolUseFailure' && event !== 'Interrupt') return `hook_event_name is ${JSON.stringify(event)}, not a post event`;
+  const ends = typeof event === 'string' && TURN_ENDS.has(event);
+  if (event !== 'PostToolUse' && event !== 'PostToolUseFailure' && !ends) return `hook_event_name is ${JSON.stringify(event)}, not a post event`;
   if (typeof p.session_id !== 'string' || p.session_id === '') return 'session_id is missing';
-  if (event === 'Interrupt') return null;
+  if (ends) return null;
   if (typeof p.tool_name !== 'string' || p.tool_name === '') return 'tool_name is missing';
   if (typeof p.tool_use_id !== 'string' || p.tool_use_id === '') return 'tool_use_id is missing';
   return null;
