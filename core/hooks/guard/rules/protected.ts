@@ -1,20 +1,27 @@
 // Protected commands from guard.json (R4): node scripts and package scripts that only
 // Manuel runs, however they are reached.
-import { join, normalize } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, normalize, relative } from 'node:path';
 import type { Git } from '../git.ts';
+import { worktreesOf } from '../post/snapshot.ts';
 import { analyzeBash, type Analysis, type Cmd } from '../shell/analyze.ts';
 import { sourcesOf } from '../shell/effects.ts';
 import { RUNNER_VALUES } from '../shell/node.ts';
 import { workspacePackages } from '../shell/pm.ts';
-import { pathOf, type RWord } from '../shell/words.ts';
+import { exact, pathOf, type RWord } from '../shell/words.ts';
 import type { GuardConfig } from '../config.ts';
 import { add, where, type RuleCtx } from './context.ts';
 
 interface ProtectedScript {
   path: string;
   firstArg: string | undefined;
+  exceptFirstArg?: string | undefined;
   label: string;
 }
+
+/** The guard's own cli: in a project it is this installed copy, which guard.json need not name. */
+const INSTALLED_CLI = join('.claude', 'hooks', 'agency-guard', 'guard', 'cli.js');
+const RUNNING_CLI = join(import.meta.dirname, '..', import.meta.filename.endsWith('.ts') ? 'cli.ts' : 'cli.js');
 
 interface Protected {
   scripts: ProtectedScript[];
@@ -26,9 +33,14 @@ const RUNNERS = new Set(['node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'esn
 export function protectedSet(config: GuardConfig, projectDir: string, home: string, git: Git): Protected {
   const scripts: ProtectedScript[] = [];
   const packageScripts: Protected['packageScripts'] = [];
+  // The copy in a worktree does the same: the guard's state is the project's, not the checkout's.
+  const roots = [projectDir, ...worktreesOf(projectDir)];
+  for (const root of roots) scripts.push({ path: join(root, INSTALLED_CLI), firstArg: 'reset', label: `${INSTALLED_CLI} reset` });
+  scripts.push({ path: RUNNING_CLI, firstArg: 'reset', label: "the guard's cli reset" });
   for (const c of config.protectedCommands) {
     if (c.kind === 'node-script') {
-      scripts.push({ path: normalize(join(projectDir, c.path)), firstArg: c.firstArg, label: c.path + (c.firstArg === undefined ? '' : ` ${c.firstArg}`) });
+      const label = c.path + (c.firstArg === undefined ? '' : ` ${c.firstArg}`);
+      for (const root of roots) scripts.push({ path: normalize(join(root, c.path)), firstArg: c.firstArg, exceptFirstArg: c.exceptFirstArg, label });
       continue;
     }
     const pkg = workspacePackages(projectDir).find((p) => p.name === c.package);
@@ -44,6 +56,28 @@ export function protectedSet(config: GuardConfig, projectDir: string, home: stri
     }
   }
   return { scripts, packageScripts };
+}
+
+const allowedBy = (p: ProtectedScript, first: RWord | undefined): boolean =>
+  p.exceptFirstArg !== undefined && first !== undefined && exact(first) && first.text === p.exceptFirstArg;
+
+/**
+ * True for a protected script called in the way guard.json allows (guard-sync.ts --check, D7),
+ * while the file is the one Manuel merged: it starts other programs, so its text would ask.
+ */
+export function isAllowedScript(path: string | null, first: RWord, prot: Protected, ctx: RuleCtx): boolean {
+  if (path === null || !prot.scripts.some((p) => p.path === path && allowedBy(p, first))) return false;
+  let text: Buffer;
+  try {
+    text = readFileSync(path);
+  } catch {
+    return false;
+  }
+  const { projectDir } = ctx.env;
+  return ctx.config.protectedBranches.some((b) => {
+    const key = `refs/remotes/origin/${b}:${relative(projectDir, path)}`;
+    return ctx.git.blobs(projectDir, [key]).get(key)?.equals(text) === true;
+  });
 }
 
 /** The script file a runner command executes, with the arguments after it. */
@@ -82,6 +116,7 @@ export function checkProtected(cmd: Cmd, prot: Protected, ctx: RuleCtx): void {
       const maybe = !same && s.word.dynamic && s.path !== null && new RegExp(`^${s.path.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`).test(p.path);
       if (!same && !maybe) continue;
       if (p.firstArg !== undefined && !s.args.some((w) => w.text === p.firstArg || w.dynamic)) continue;
+      if (same && allowedBy(p, s.args[0])) continue;
       add(ctx, 'G-R4-protected-command', 'deny', `${p.label} is a protected command that only Manuel runs (R4)${at}.`);
     }
   }

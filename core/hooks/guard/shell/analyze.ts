@@ -368,6 +368,9 @@ function dynWord(raw: string): RWord {
   return { text: DYN, dynamic: true, glob: false, raw };
 }
 
+/** Whether a script with this first argument was reviewed, so that its text needs no check. */
+export type KnownScript = (path: string | null, firstArg: RWord) => boolean;
+
 export class Analyzer {
   readonly cmds: Cmd[] = [];
   readonly findings: Finding[] = [];
@@ -383,11 +386,14 @@ export class Analyzer {
   private readonly git: Git;
   private readonly hints: readonly string[];
 
-  constructor(home: string, projectDir: string, git: Git, hints: readonly string[]) {
+  private readonly isKnown: KnownScript;
+
+  constructor(home: string, projectDir: string, git: Git, hints: readonly string[], isKnown: KnownScript) {
     this.home = home;
     this.projectDir = projectDir;
     this.git = git;
     this.hints = hints;
+    this.isKnown = isKnown;
   }
 
   result(): Analysis {
@@ -1046,6 +1052,9 @@ export class Analyzer {
       return;
     }
     if (script !== null) {
+      // An earlier command on the line could have written the file, so only the first one counts.
+      const next = args[args.indexOf(script) + 1];
+      if (this.cmds.length <= 1 && next !== undefined && this.isKnown(pathOf(script, sc.cwd), next)) return;
       this.scriptFile(script, sc, name);
       return;
     }
@@ -1650,8 +1659,8 @@ function parseMakefile(text: string): { map: Map<string, MakeRule>; first: strin
   return { map, first };
 }
 
-export function analyzeBash(command: string, cwd: string | null, home: string, projectDir: string, git: Git, hints: readonly string[]): Analysis {
-  const a = new Analyzer(home, projectDir, git, hints);
+export function analyzeBash(command: string, cwd: string | null, home: string, projectDir: string, git: Git, hints: readonly string[], isKnown: KnownScript = () => false): Analysis {
+  const a = new Analyzer(home, projectDir, git, hints, isKnown);
   a.analyzeText(command, { cwd, depth: 0, via: '' }, { kind: 'inherit' });
   return a.result();
 }

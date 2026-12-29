@@ -25,6 +25,7 @@ export class Git {
   private readonly heads = new Map<string, string | null>();
   private readonly refsCache = new Map<string, { heads: Set<string>; tags: Set<string> }>();
   private readonly configs = new Map<string, Map<string, string[]>>();
+  private readonly current = new Map<string, boolean>();
   private worktrees: string[] | null = null;
 
   constructor(env: NodeJS.ProcessEnv) {
@@ -63,6 +64,68 @@ export class Git {
       this.failure ??= `git ${args[0] ?? ''}: ${why}`;
       return null;
     }
+  }
+
+  /**
+   * The content of files in commits, by `<commit>:<path>`; null for one that is not there.
+   * Replacement refs are ignored: `git replace` could make main's commit read as another one.
+   */
+  blobs(root: string, names: readonly string[]): Map<string, Buffer | null> {
+    const out = new Map<string, Buffer | null>(names.map((n) => [n, null]));
+    let data: Buffer;
+    try {
+      data = execFileSync('git', ['--no-replace-objects', 'cat-file', '--batch'], {
+        cwd: root,
+        env: this.env,
+        input: names.map((n) => `${n}\n`).join(''),
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+    } catch {
+      this.failure ??= 'git cat-file failed';
+      return out;
+    }
+    let at = 0;
+    for (const n of names) {
+      const nl = data.indexOf(10, at);
+      if (nl < 0) break;
+      const size = /^[0-9a-f]+ (\w+) (\d+)$/.exec(data.toString('utf8', at, nl));
+      at = nl + 1;
+      if (size === null) continue; // "<name> missing"
+      const end = at + Number(size[2]);
+      if (size[1] === 'blob') out.set(n, data.subarray(at, end));
+      at = end + 1;
+    }
+    return out;
+  }
+
+  hasCommit(root: string, name: string): boolean {
+    return this.run(root, ['rev-parse', '--verify', '-q', `${name}^{commit}`], () => true) !== null;
+  }
+
+  /** Whether origin/<branch> here is what the remote has now. It asks the remote, for at most 3 seconds. */
+  originIsCurrent(root: string, branch: string): boolean {
+    const cached = this.current.get(branch);
+    if (cached !== undefined) return cached;
+    const ask = (args: string[], timeout: number): string => {
+      try {
+        return execFileSync('git', args, { cwd: root, env: this.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout }).trim();
+      } catch {
+        return '';
+      }
+    };
+    const here = ask(['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}`], GIT_TIMEOUT_MS);
+    const there = here === '' ? '' : (ask(['ls-remote', 'origin', `refs/heads/${branch}`], 3000).split(/\s/)[0] ?? '');
+    const same = here !== '' && here === there;
+    this.current.set(branch, same);
+    return same;
+  }
+
+  /** Whether any commit of origin/<branch> has touched the path. */
+  inOriginHistory(root: string, branch: string, rel: string): boolean {
+    const out = this.run(root, ['--no-replace-objects', 'log', '-1', '--format=%H', `refs/remotes/origin/${branch}`, '--', rel], () => true);
+    return out !== null && out.trim() !== '';
   }
 
   /** The checkout (main repo or worktree) that contains dir, or null. */

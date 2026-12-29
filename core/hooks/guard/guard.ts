@@ -1,14 +1,17 @@
-// The guard: reads one PreToolUse hook call on stdin and answers pass, ask or deny.
-// It never answers allow, so the normal permission flow always runs after a pass.
+// The guard: reads one hook call on stdin. Before a call (mode pre) it answers pass, ask or
+// deny; it never answers allow, so the normal permission flow always runs after a pass.
+// After a call (mode post) it compares what changed, and can stop every agent (post/check.ts).
 import { readFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { loadConfig } from './config.ts';
 import { Git } from './git.ts';
-import { READ_TOOLS, runRules } from './rules/index.ts';
+import { badPost, Checks, cliCommand, envOf, label, tripOnInput } from './post/check.ts';
+import { safeName } from './post/store.ts';
+import { editedPath, READ_TOOLS, runRules } from './rules/index.ts';
 import { requirementOf } from './rules/registry.ts';
 import type { RuleCtx } from './rules/context.ts';
 import { SessionState } from './state.ts';
-import type { Finding, GuardEnv } from './types.ts';
+import type { Finding } from './types.ts';
 
 export const REPEAT_LIMIT = 3;
 const MAX_REASON = 3000;
@@ -32,6 +35,7 @@ function validate(p: Record<string, unknown>): string | null {
   if (typeof p.session_id !== 'string' || p.session_id === '') return 'session_id is missing';
   if (typeof p.cwd !== 'string' || !isAbsolute(p.cwd)) return 'cwd is missing or not absolute';
   if (typeof p.tool_name !== 'string' || p.tool_name === '') return 'tool_name is missing';
+  if (typeof p.tool_use_id !== 'string' || p.tool_use_id === '') return 'tool_use_id is missing';
   const input = p.tool_input;
   if (!isRecord(input)) return 'tool_input is not an object';
   const str = (k: string): boolean => typeof input[k] === 'string';
@@ -61,9 +65,50 @@ function validate(p: Record<string, unknown>): string | null {
   }
 }
 
-export function evaluate(stdin: string, processEnv: NodeJS.ProcessEnv, opts: Options = {}): Finding[] {
-  const disabled = opts.disabled ?? new Set<string>();
-  const keep = (list: Finding[]): Finding[] => list.filter((f) => !disabled.has(f.rule));
+type Keep = (list: Finding[]) => Finding[];
+
+function without(disabled: ReadonlySet<string> = new Set()): Keep {
+  return (list) => list.filter((f) => !disabled.has(f.rule));
+}
+
+export type Mode = 'pre' | 'post';
+
+export interface Answer {
+  findings: Finding[];
+  /** What the hook prints; empty for a pass. */
+  out: string;
+}
+
+/** Judges one hook call and builds its answer. */
+export function respond(mode: Mode, stdin: string, processEnv: NodeJS.ProcessEnv, opts: Options = {}): Answer {
+  if (mode === 'pre') {
+    const findings = before(stdin, processEnv, without(opts.disabled));
+    return { findings, out: renderPre(findings) };
+  }
+  const { event, findings } = after(stdin, processEnv, without(opts.disabled));
+  return { findings, out: renderPost(event, findings) };
+}
+
+function after(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): { event: string; findings: Finding[] } {
+  const env = envOf(processEnv);
+  // The wrapper turns this into a trip.
+  if (env === null) throw new Error('HOME or CLAUDE_PROJECT_DIR is not set');
+  let payload: unknown = null;
+  try {
+    payload = JSON.parse(stdin);
+  } catch {
+    // judged below
+  }
+  const p = isRecord(payload) ? payload : {};
+  const why = isRecord(payload) ? badPost(payload) : 'the hook input is not a JSON object';
+  const event = typeof p.hook_event_name === 'string' ? p.hook_event_name : 'PostToolUse';
+  if (why !== null) return { event: 'PostToolUse', findings: tripOnInput(env, keep, why) };
+  const checks = new Checks(env, keep);
+  if (event === 'Interrupt') return { event, findings: checks.afterInterrupt(p.session_id as string, typeof p.prompt_id === 'string' ? p.prompt_id : null) };
+  return { event, findings: checks.afterCall(p) };
+}
+
+function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Finding[] {
   let payload: unknown;
   try {
     payload = JSON.parse(stdin);
@@ -75,38 +120,53 @@ export function evaluate(stdin: string, processEnv: NodeJS.ProcessEnv, opts: Opt
   if (err !== null) return keep(badInput(err));
   const tool = payload.tool_name as string;
   const input = payload.tool_input as Record<string, unknown>;
-  const home = processEnv.HOME ?? '';
-  const projectDir = processEnv.CLAUDE_PROJECT_DIR ?? '';
-  if (!isAbsolute(home) || !isAbsolute(projectDir)) {
+  const env = envOf(processEnv);
+  if (env === null) {
     return keep([{ rule: 'G-FC-config', decision: 'deny', message: 'HOME or CLAUDE_PROJECT_DIR is not set; the guard cannot find its config.' }]);
   }
-  const loaded = loadConfig(projectDir);
+  const reads = READ_TOOLS.has(tool);
+  const checks = new Checks(env, keep);
+  // Neither this nor a trip counts as a repeat denial: the call itself was not judged.
+  const stopped = reads ? [] : checks.tripwire();
+  if (stopped.length > 0) return stopped;
+  const loaded = loadConfig(env.projectDir);
   if (!loaded.ok) {
     return keep([{ rule: 'G-FC-config', decision: 'deny', message: `${loaded.error}; the guard blocks every call until guard.json is fixed. Tell Manuel.` }]);
   }
-  const env: GuardEnv = {
-    home,
-    projectDir,
-    stateDir: processEnv.XDG_STATE_HOME !== undefined && isAbsolute(processEnv.XDG_STATE_HOME) ? processEnv.XDG_STATE_HOME : join(home, '.local', 'state'),
-    env: processEnv,
-  };
-  const state = new SessionState(env.stateDir, projectDir, payload.session_id as string);
+  const session = payload.session_id as string;
+  const id = payload.tool_use_id as string;
+  const state = new SessionState(checks.store, session);
+  const earlier = reads ? [] : checks.beforeCall(session, id, state);
+  if (earlier.some((f) => f.decision === 'trip')) return earlier;
   const ctx: RuleCtx = { env, config: loaded.config, git: new Git(processEnv), state, cwd: payload.cwd as string, out: [] };
   const lock = state.lockedBy(REPEAT_LIMIT);
-  if (lock !== null && !READ_TOOLS.has(tool)) {
+  if (lock !== null && !reads) {
     ctx.out.push({
       rule: 'G-R2-repeat',
       decision: 'deny',
-      message: `this session was denied ${String(REPEAT_LIMIT)} times for ${lock}; until Manuel looks at it, only reads are allowed. Stop and report what you were trying to do.`,
+      message: `this session was denied ${String(REPEAT_LIMIT)} times for ${lock}; until Manuel looks at it, only reads are allowed. Stop and report what you were trying to do. Manuel can lift it from his own terminal: \`${cliCommand(env.projectDir)} reset --session ${safeName(session)}\`.`,
     });
   }
   runRules(tool, input, ctx);
   const findings = dedupe(keep(ctx.out));
-  if (findings.some((f) => f.decision === 'deny')) {
-    for (const req of new Set(findings.filter((f) => f.decision === 'deny').map((f) => requirementOf(f.rule)))) state.addDenial(req);
+  const denied = findings.filter((f) => f.decision === 'deny');
+  for (const req of new Set(denied.map((f) => requirementOf(f.rule)))) state.addDenial(req);
+  if (!reads) {
+    checks.saveSeen(session);
+    if (denied.length === 0) {
+      checks.saveCall({
+        id,
+        session,
+        agent: typeof payload.agent_id === 'string' ? payload.agent_id : null,
+        prompt: typeof payload.prompt_id === 'string' ? payload.prompt_id : null,
+        tool,
+        asked: findings.filter((f) => f.decision === 'ask').map((f) => f.rule),
+        own: editedPath(tool, input, ctx),
+        creates: [...state.creates],
+      });
+    }
   }
-  state.save();
-  return findings;
+  return [...findings, ...earlier];
 }
 
 function dedupe(list: Finding[]): Finding[] {
@@ -119,20 +179,57 @@ function dedupe(list: Finding[]): Finding[] {
   });
 }
 
-/** The hook answer for a list of findings: empty for pass, JSON for ask or deny. */
-export function render(findings: Finding[]): string {
+function text(findings: readonly Finding[]): string {
+  const all = findings.map(label).join('\n');
+  return all.length > MAX_REASON ? `${all.slice(0, MAX_REASON)}…` : all;
+}
+
+/** The parts of an answer that carry warnings: Manuel sees systemMessage, Claude additionalContext. */
+function warnings(findings: readonly Finding[]): { systemMessage?: string; context?: string } {
+  const manuel = findings.filter((f) => f.decision === 'warn' && f.to !== 'claude');
+  const claude = findings.filter((f) => f.decision === 'warn' && f.to === 'claude');
+  return {
+    ...(manuel.length === 0 ? {} : { systemMessage: text(manuel) }),
+    ...(claude.length === 0 ? {} : { context: text(claude) }),
+  };
+}
+
+/** The answer before a call: empty for a pass; a trip or a set tripwire also ends the turn (D19). */
+function renderPre(findings: Finding[]): string {
   if (findings.length === 0) return '';
-  const decision = findings.some((f) => f.decision === 'deny') ? 'deny' : 'ask';
-  const ordered = [...findings.filter((f) => f.decision === 'deny'), ...findings.filter((f) => f.decision === 'ask')];
-  let reason = ordered.map((f) => `[guard ${f.rule} / ${requirementOf(f.rule)}] ${f.message}`).join('\n');
-  if (reason.length > MAX_REASON) reason = `${reason.slice(0, MAX_REASON)}…`;
+  const { systemMessage, context } = warnings(findings);
+  const denied = findings.filter((f) => f.decision === 'deny' || f.decision === 'trip');
+  const asked = findings.filter((f) => f.decision === 'ask');
+  const reason = text([...denied, ...asked]);
+  const stops = findings.some((f) => f.decision === 'trip' || f.rule === 'G-PC-tripwire');
   return JSON.stringify({
-    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason },
+    ...(stops ? { continue: false, stopReason: reason } : {}),
+    ...(systemMessage === undefined ? {} : { systemMessage }),
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      ...(reason === '' ? {} : { permissionDecision: denied.length > 0 ? 'deny' : 'ask', permissionDecisionReason: reason }),
+      ...(context === undefined ? {} : { additionalContext: context }),
+    },
   });
 }
 
-export function main(opts: Options = {}): void {
-  const stdin = readFileSync(0, 'utf8');
-  const out = render(evaluate(stdin, process.env, opts));
+/** The answer after a call. Esc has already ended the turn, so Interrupt only gets a message. */
+function renderPost(event: string, findings: Finding[]): string {
+  if (findings.length === 0) return '';
+  const { systemMessage, context } = warnings(findings);
+  const trips = findings.filter((f) => f.decision === 'trip');
+  if (event === 'Interrupt') return JSON.stringify({ systemMessage: text([...trips, ...findings.filter((f) => f.decision === 'warn')]) });
+  const reason = text(trips.length > 0 ? trips : findings.filter((f) => f.decision === 'deny'));
+  return JSON.stringify({
+    ...(trips.length > 0 ? { decision: 'block', reason } : {}),
+    ...(reason === '' ? {} : { continue: false, stopReason: reason }),
+    ...(systemMessage === undefined ? {} : { systemMessage }),
+    ...(context === undefined ? {} : { hookSpecificOutput: { hookEventName: event, additionalContext: context } }),
+  });
+}
+
+export function main(mode: string | undefined, opts: Options = {}): void {
+  if (mode !== 'pre' && mode !== 'post') throw new Error(`unknown mode ${mode ?? ''}`);
+  const { out } = respond(mode, readFileSync(0, 'utf8'), process.env, opts);
   if (out !== '') process.stdout.write(`${out}\n`);
 }

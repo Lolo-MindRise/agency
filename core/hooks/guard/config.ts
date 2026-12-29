@@ -6,7 +6,10 @@ import { join } from 'node:path';
 export interface NodeScriptCommand {
   kind: 'node-script';
   path: string;
+  /** Protected only with this argument: `cli.ts reset`. */
   firstArg?: string;
+  /** Protected unless this is its first argument: `guard-sync.ts --check` (D7). */
+  exceptFirstArg?: string;
 }
 
 export interface PackageScriptCommand {
@@ -69,13 +72,23 @@ function validate(raw: unknown): Result {
   for (const c of raw.protectedCommands as unknown[]) {
     if (!isRecord(c)) return { ok: false, error: 'a protectedCommands entry is not an object' };
     if (c.kind === 'node-script') {
-      const e = onlyKeys(c, ['kind', 'path', 'firstArg'], 'a node-script entry');
+      const e = onlyKeys(c, ['kind', 'path', 'firstArg', 'exceptFirstArg'], 'a node-script entry');
       if (e !== null) return { ok: false, error: e };
       if (typeof c.path !== 'string' || badRelativePath(c.path)) return { ok: false, error: 'node-script path must be a relative path' };
-      if (c.firstArg !== undefined && (typeof c.firstArg !== 'string' || c.firstArg === '')) {
+      const { firstArg, exceptFirstArg } = c;
+      if (firstArg !== undefined && (typeof firstArg !== 'string' || firstArg === '')) {
         return { ok: false, error: 'node-script firstArg must be a non-empty string' };
       }
-      commands.push(c.firstArg === undefined ? { kind: 'node-script', path: c.path } : { kind: 'node-script', path: c.path, firstArg: c.firstArg });
+      if (exceptFirstArg !== undefined && (typeof exceptFirstArg !== 'string' || exceptFirstArg === '')) {
+        return { ok: false, error: 'node-script exceptFirstArg must be a non-empty string' };
+      }
+      if (firstArg !== undefined && exceptFirstArg !== undefined) return { ok: false, error: 'a node-script entry has firstArg or exceptFirstArg, not both' };
+      commands.push({
+        kind: 'node-script',
+        path: c.path,
+        ...(firstArg === undefined ? {} : { firstArg }),
+        ...(exceptFirstArg === undefined ? {} : { exceptFirstArg }),
+      });
     } else if (c.kind === 'package-script') {
       const e = onlyKeys(c, ['kind', 'package', 'script'], 'a package-script entry');
       if (e !== null) return { ok: false, error: e };

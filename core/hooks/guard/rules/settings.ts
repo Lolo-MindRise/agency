@@ -69,25 +69,98 @@ function topBlocks(text: string): Block[] {
   return out;
 }
 
-/** Every entry, at any depth, whose key is a supply-chain setting, with the lines nested under it. */
-function supplyChainEntries(blocks: Block[]): string[] {
-  const out: string[] = [];
-  const indentOf = (l: string): number => l.length - l.trimStart().length;
+const indentOf = (l: string): number => l.length - l.trimStart().length;
+
+/** The lines of every entry, at any depth, whose key is a supply-chain setting, with those nested under it. */
+function supplyChainGroups(blocks: Block[]): string[][] {
+  const out: string[][] = [];
   for (const { key, lines } of blocks) {
     if (NAME_MAPS.has(key)) continue;
     lines.forEach((line, i) => {
       const merge = /(^|[\s{,])<<\s*:/.test(line);
       if (!merge && ![...line.matchAll(YAML_KEY)].some((m) => isSupplyChainKey(m[1] ?? ''))) return;
       const indent = indentOf(line);
-      let entry = line.trim();
+      const group = [line];
       for (const l of lines.slice(i + 1)) {
         if (indentOf(l) < indent || (indentOf(l) === indent && !l.trimStart().startsWith('-'))) break;
-        entry += `\n${l.trim()}`;
+        group.push(l);
       }
-      out.push(entry);
+      out.push(group);
     });
   }
   return out;
+}
+
+function supplyChainEntries(blocks: Block[]): string[] {
+  return supplyChainGroups(blocks).map((g) => g.map((l) => l.trim()).join('\n'));
+}
+
+/** The line without a comment at its end. */
+function withoutComment(line: string): string {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i] ?? '';
+    if (quote !== '') {
+      if (c === '\\' && quote === '"') i++;
+      else if (c === quote) quote = '';
+    } else if ((c === '"' || c === "'") && (i === 0 || /[\s,:[{]/.test(line[i - 1] ?? ''))) quote = c;
+    else if (c === '#' && (i === 0 || /\s/.test(line[i - 1] ?? ''))) return line.slice(0, i);
+  }
+  return line;
+}
+
+/** One spelling for a scalar with and without quotes, unless the quotes change what it means ("false"). */
+function scalar(text: string): string {
+  const t = text.trim();
+  const m = /^"([^"\\]*)"$|^'((?:[^']|'')*)'$/.exec(t);
+  if (m === null) return t.replace(/\s+/g, ' ');
+  const inner = m[1] ?? (m[2] ?? '').replaceAll("''", "'");
+  const plain = /^[A-Za-z0-9_./^~<=][\w@./ <>=^~*+|-]*$/.test(inner) && inner === inner.trim() &&
+    !/^(true|false|null|yes|no|on|off|y|n|~)$/i.test(inner) && Number.isNaN(Number(inner));
+  return plain ? inner : JSON.stringify(inner);
+}
+
+/** A YAML line without its layout: indentation, comments and quotes that change nothing. */
+function normalLine(line: string): string {
+  let rest = withoutComment(line).trim();
+  let dashes = '';
+  while (/^-(\s|$)/.test(rest)) {
+    dashes += '- ';
+    rest = rest.slice(1).trim();
+  }
+  const m = /^("[^"\\]*"|'[^']*'|[^\s"'[{][^:]*(?::[^\s:][^:]*)*)\s*:(?:\s+(.*))?$/.exec(rest);
+  return dashes + (m === null ? scalar(rest) : `${scalar(m[1] ?? '')}: ${scalar(m[2] ?? '')}`);
+}
+
+export interface SettingLine {
+  /** The setting it belongs to. */
+  key: string;
+  /** The line, after the lines it is nested under. */
+  line: string;
+}
+
+/**
+ * The supply-chain part of a pnpm settings file, line by line, so that two versions can be
+ * compared without their layout. It includes every entry the guard cannot read, and every
+ * anchor when the file refers to one: its value can reach any setting.
+ */
+export function supplyChainLines(text: string): SettingLine[] {
+  const blocks = topBlocks(text);
+  const refers = /(^|[\s:,[{-])(\*[\w-]|<<\s*:)/m.test(text);
+  const whole = (b: Block): boolean => b.key === null || (refers && b.lines.some((l) => /(^|[\s:,[{-])&[\w-]/.test(l)));
+  const groups = [...blocks.filter(whole).map((b) => b.lines), ...supplyChainGroups(blocks.filter((b) => !whole(b)))];
+  return groups.flatMap((lines) => {
+    const key = normalLine(lines[0] ?? '').replace(/: .*$|:\s*$/, '');
+    const above: { indent: number; item: boolean; text: string }[] = [];
+    return lines.map((l) => {
+      const indent = indentOf(l);
+      const item = /^-(\s|$)/.test(l.trimStart());
+      // A list may start in the same column as its key.
+      for (let top = above.at(-1); top !== undefined && (top.indent > indent || (top.indent === indent && (!item || top.item))); top = above.at(-1)) above.pop();
+      above.push({ indent, item, text: normalLine(l) });
+      return { key, line: above.map((a) => a.text).join(' > ') };
+    });
+  });
 }
 
 /** The items that are in one list and not in the other, counting repeats. */
@@ -114,11 +187,17 @@ export function settingsChange(old: string, next: string): SettingsChange {
   return keys.length === 0 ? { act: 'pass' } : { act: 'ask', keys: [...new Set(keys)] };
 }
 
-const WORKSPACE_FILES = ['pnpm-workspace.yaml', 'pnpm-workspace.yml'];
+export const WORKSPACE_FILES: readonly string[] = ['pnpm-workspace.yaml', 'pnpm-workspace.yml'];
 
 /** pnpm's own settings for every project: config.yaml, auth.ini and the older rc. */
 export function isPnpmGlobalFile(path: string): boolean {
   return ['config.yaml', 'auth.ini', 'rc'].includes(basename(path)) && /\/(\.config|Preferences)\/pnpm$/.test(dirname(path));
+}
+
+/** The files that `include` in a pnpm settings file names. */
+export function includedFiles(text: string, dir: string): string[] {
+  const include = topBlocks(text).filter((b) => b.key === null || b.key === 'include').flatMap((b) => b.lines).join('\n');
+  return [...include.matchAll(/"(\.\.?\/[^"]+)"|'(\.\.?\/[^']+)'|(\.\.?\/[^\s"',:{}[\]]+)/g)].map((m) => resolve(dir, m[1] ?? m[2] ?? m[3] ?? ''));
 }
 
 /** True when `include` in a pnpm-workspace.yaml above the file, or in one of the roots, names it. */
@@ -138,10 +217,7 @@ export function isIncludedSettings(path: string, roots: readonly string[]): bool
       } catch {
         continue;
       }
-      const include = topBlocks(text).filter((b) => b.key === null || b.key === 'include').flatMap((b) => b.lines).join('\n');
-      for (const m of include.matchAll(/"(\.\.?\/[^"]+)"|'(\.\.?\/[^']+)'|(\.\.?\/[^\s"',:{}[\]]+)/g)) {
-        if (resolve(dir, m[1] ?? m[2] ?? m[3] ?? '') === path) return true;
-      }
+      if (includedFiles(text, dir).includes(path)) return true;
     }
   }
   return false;

@@ -12,7 +12,7 @@ import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from './gith
 import { checkAlias, checkEnv, checkPackages } from './packages.ts';
 import { checkPatch } from './patch.ts';
 import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from './tokenpath.ts';
-import { checkPackageRuns, checkProtected, protectedSet } from './protected.ts';
+import { checkPackageRuns, checkProtected, isAllowedScript, protectedSet } from './protected.ts';
 
 export const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 const WRITE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -21,6 +21,11 @@ function toolPath(input: Record<string, unknown>, ctx: RuleCtx): string | null {
   const raw = input.file_path ?? input.notebook_path ?? input.path;
   if (typeof raw !== 'string' || raw === '') return null;
   return isAbsolute(raw) ? normalize(raw) : resolve(ctx.cwd, raw);
+}
+
+/** The file an edit tool writes, or null for any other tool. */
+export function editedPath(tool: string, input: Record<string, unknown>, ctx: RuleCtx): string | null {
+  return WRITE_TOOLS.has(tool) ? toolPath(input, ctx) : null;
 }
 
 export function runRules(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
@@ -74,7 +79,7 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   if (mentionsTokenPath(command)) {
     add(ctx, 'G-R1-gh-token-path', 'ask', `the command mentions a gh token folder (${TOKEN_DIRS_LABEL}) or hosts.yml; agents never read tokens.`);
   }
-  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
+  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints, (path, first) => isAllowedScript(path, first, prot, ctx));
   ctx.out.push(...a.findings);
   const runsPm = a.cmds.some((c) => c.name !== null && PM_NAMES.has(c.name));
   for (const cmd of a.cmds) {

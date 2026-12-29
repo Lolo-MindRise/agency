@@ -3,7 +3,7 @@
 import { basename } from 'node:path';
 import type { Analysis, Cmd } from '../shell/analyze.ts';
 import { hasOption, parseGit, PUSH_SPEC, splitArgs, type GitInv } from '../shell/gitargs.ts';
-import { DYN, pathOf, readArgs } from '../shell/words.ts';
+import { DYN, pathOf, readArgs, type RWord } from '../shell/words.ts';
 import { isUnder } from '../state.ts';
 import { add, branchAt, isProtectedBranch, where, type RuleCtx } from './context.ts';
 import { githubReposIn } from './github.ts';
@@ -27,6 +27,10 @@ export function checkGit(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
     return;
   }
   gitScope(inv, s, ctx, at);
+  const plumbing = plumbingWrite(s, inv.args);
+  if (plumbing !== null) {
+    add(ctx, 'G-R2-git-plumbing', 'ask', `git ${s} ${plumbing}. Plumbing like this can build a commit or move origin/main without touching the files, which the post-check trusts, so it needs Manuel: use git add, commit, fetch or switch${at}.`);
+  }
   switch (s) {
     case 'push':
       push(cmd, inv, ctx);
@@ -78,6 +82,79 @@ export function checkGit(cmd: Cmd, a: Analysis, ctx: RuleCtx): void {
       return;
     }
   }
+}
+
+/** Plumbing with no harmless form: what each one writes. */
+const PLUMBING: Readonly<Record<string, string>> = {
+  'commit-tree': 'makes a commit from any tree',
+  'write-tree': 'makes a tree from the index',
+  mktree: 'makes a tree from text',
+  mktag: 'makes a tag object from text',
+  'read-tree': 'replaces the index',
+  'update-ref': 'moves or deletes any ref',
+  'fast-import': 'makes commits and moves refs from a stream',
+  'unpack-objects': 'adds objects from a pack',
+  'index-pack': 'adds objects from a pack',
+  'fetch-pack': 'adds objects from another repository',
+  'checkout-index': 'writes the index over the files',
+  'merge-index': 'runs a program that changes the index',
+  'filter-branch': 'rewrites commits',
+  replay: 'makes commits and moves refs',
+};
+const REFRESH: ReadonlySet<string> = new Set(['-q', '--refresh', '--really-refresh', '--unmerged', '--ignore-missing', '--ignore-submodules']);
+
+/** What a git command writes to the objects, the index or the refs behind the files' back, or null (D18). */
+function plumbingWrite(s: string, args: readonly RWord[]): string | null {
+  const always = Object.hasOwn(PLUMBING, s) ? PLUMBING[s] : undefined;
+  if (always !== undefined) return always;
+  const first = args[0]?.text;
+  switch (s) {
+    case 'hash-object': {
+      const { options, positional } = splitArgs(args, ['-t', '--path']);
+      // A word only known at run time could be -w.
+      return hasOption(options, 'w', []) || positional.some((w) => w.dynamic && /^[-\0]/.test(w.text)) ? 'writes objects' : null;
+    }
+    case 'update-index':
+      return args.every((w) => REFRESH.has(w.text)) ? null : 'changes the index';
+    case 'symbolic-ref': {
+      const { options, positional } = splitArgs(args, ['-m']);
+      return positional.length > 1 || hasOption(options, 'd', ['--delete']) ? 'changes a ref' : null;
+    }
+    case 'replace': {
+      const { options } = splitArgs(args, ['--format']);
+      return args.length === 0 || hasOption(options, 'l', ['--list']) ? null : 'makes git read one object as another';
+    }
+    case 'refs':
+      return first === undefined || ['list', 'exists', 'verify'].includes(first) ? null : 'changes how refs are kept';
+    case 'reflog':
+      return first !== undefined && ['delete', 'expire', 'drop', 'write'].includes(first) ? 'changes the record of what refs were' : null;
+    case 'bundle':
+      return first === 'unbundle' ? 'adds objects from a bundle' : null;
+    case 'apply':
+      return hasOption(splitArgs(args).options, '', ['--cached']) ? 'changes the index and not the files' : null;
+    case 'fetch':
+    case 'pull':
+      return fetchInto(s, args);
+    default:
+      return null;
+  }
+}
+
+/** A fetch that writes something other than the remote's own branch into refs/remotes. */
+function fetchInto(s: string, args: readonly RWord[]): string | null {
+  const { options, positional } = splitArgs(args, NETWORK_VALUES[s]);
+  const map = options.findIndex((o) => o.text.startsWith('--refmap'));
+  if (map >= 0 && `${options[map]?.text ?? ''}${options[map + 1]?.text ?? ''}`.includes(':')) return '--refmap chooses which refs a branch is written to';
+  const remote = positional[0]?.text ?? '';
+  for (const spec of positional.slice(1)) {
+    const t = spec.text.replace(/^\+/, '');
+    const colon = t.indexOf(':');
+    if (colon < 0) continue;
+    const dst = t.slice(colon + 1).replace(/^remotes\//, 'refs/remotes/');
+    const src = t.slice(0, colon).replace(/^(refs\/)?heads\//, '');
+    if (dst.startsWith('refs/remotes/') && dst !== `refs/remotes/${remote}/${src}`) return `${spec.raw} writes another branch into ${dst.replaceAll(DYN, '?')}`;
+  }
+  return null;
 }
 
 /** git subcommands that reach a remote; the first positionals they take as a URL. */
