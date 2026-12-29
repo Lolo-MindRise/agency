@@ -98,12 +98,12 @@ export class Checks {
 
   /**
    * What a new session reports when it changed since the last one: the settings, the guard and
-   * the hooks that sessions of this project load, and git's hooks.
+   * the hooks that sessions of this project load, and git's config and hooks.
    */
   private loadedByAll(path: string): boolean {
     const claude = join(this.env.projectDir, '.claude');
     if (dirname(path) === claude) return basename(path) !== LOCAL_SETTINGS; // of these files only settings*.json are compared
-    return [join(claude, 'hooks'), join(claude, 'agency'), join(commonGitDir(this.env.projectDir), 'hooks')].some((d) => isUnder(path, d));
+    return [join(claude, 'hooks'), join(claude, 'agency'), commonGitDir(this.env.projectDir)].some((d) => isUnder(path, d));
   }
 
   /** G-PC-tripwire: nothing but reads while the tripwire is set. */
@@ -213,8 +213,11 @@ export class Checks {
       if (always(f)) findings.push(f);
       else if (own === null) {
         // Between two sessions Manuel pulls main and changes settings. What main has is in order.
-        if (f.rule !== 'G-PC-protected' || f.change?.onGitHub === true || !this.loadedByAll(f.change?.path ?? '')) continue;
-        findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between two sessions, and GitHub's main does not confirm it: if Manuel did it, all is well; if not, stop and tell him` });
+        const path = f.change?.path ?? '';
+        if (f.rule !== 'G-PC-protected' || f.change?.onGitHub === true || !this.loadedByAll(path)) continue;
+        // main has no git config or git hooks to compare with.
+        const main = isUnder(path, commonGitDir(this.env.projectDir)) ? '' : ", and GitHub's main does not confirm it";
+        findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between two sessions${main}: if Manuel did it, all is well; if not, stop and tell him` });
       } else if (f.decision !== 'trip') findings.push(f);
       else if (state.background) {
         findings.push({ ...f, rule: 'G-PC-background', message: `${f.message}. It changed between calls, and this session has started a background process, which may have done it` });
