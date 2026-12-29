@@ -492,17 +492,17 @@ later decision.
 
 Code: `core/hooks/guard/post/` (`store`, `snapshot`, `compare`, `check`), `cli.ts`, and a `post`
 mode in `guard.sh`. What follows differs from A1 to B1 or was left open there. **Each item that
-makes the check less strict exists because an ordinary action would otherwise trip, and waits
-for Manuel's review.**
+makes the check less strict exists because an ordinary action would otherwise trip.** Manuel reviewed
+them on 2026-12-29. Items 1, 2 and 4 changed; the new text is below.
 
 **Less strict than A1:**
 
 | # | What | Why |
 |---|---|---|
-| 1 | A call without a post event (refused, Esc, a crash) is compared at the next call by the rule for changes **between calls**: it warns, and trips only with a background process | Nothing says whether the call ran. Manuel can refuse it and change a setting himself |
-| 2 | A protected file that now matches `origin/main` warns. GitHub has to confirm that commit | Manuel pulls main in his terminal while a call runs |
+| 1 | **Only a call that the guard asked about** and that has no post event is compared by the rule for changes **between calls**: it warns, and trips only with a background process. Every other call without a post event trips (below) | Manuel can refuse it and change a setting himself, and no event tells that from a call that he approved and that was then cut off |
+| 2 | A protected file that now matches main **on GitHub** warns (below) | Manuel pulls main in his terminal while a call runs |
 | 3 | In a worktree, a `.claude` file that matches the main checkout passes; one that matches the worktree's `HEAD`, or that disappears, warns | `git switch` and `merge` in a worktree, and git creating or removing one. No session loads those files |
-| 4 | New `permissions.allow` rules in `settings.local.json`, and nothing else in it, warn and are named | Claude Code writes them when Manuel answers "don't ask again" |
+| 4 | (withdrawn on 2026-12-29: any setting in `settings.local.json` that allows more trips, below) | Manuel never uses "don't ask again" |
 | 5 | `.git/config`: ordinary lines of a `[branch]` section, and a `core.hooksPath` that names the default folder, do not count | Manuel sets upstreams, and editors write there, while agents work |
 | 6 | Empty files, `/dev/null` and empty folders count as absent | The sandbox puts them at protected paths while a command runs |
 | 7 | `packageManager`, `engines`, `devEngines`: an Edit that the guard asked about passes; a command it asked about warns; so does the same change coming back later | Approved work, also when another call overlaps it, and `git stash pop` |
@@ -512,16 +512,51 @@ for Manuel's review.**
 
 **Stricter, or not in A1:**
 
-- A supply-chain change that matches `origin/main` passes only if `git ls-remote` (3 seconds at most)
-  shows the same commit on GitHub; otherwise it warns. A program could move `origin/main` here.
+- **`settings.local.json` (`G-PC-permissions`).** A change that allows more trips, whoever wrote it: during
+  a call, between calls and between sessions. More means: a new allow rule or folder; any change of mode,
+  sandbox, hooks or variables; a deny or ask rule that is gone; a file that is not valid. **A setting
+  that the guard does not know counts as more.** Only `model`, `outputStyle`, `effortLevel` and `language`
+  do not count. The message names each rule, and only the name of a variable or a hook.
+- **Calls without a post event (`G-PC-unfinished`).** Every call compares the project with the state
+  before each call that is still open, in any session. If something protected changed since, it trips.
+  The open call may still be running; then its own post-check would have tripped on the same change, so the
+  guard does not need to know. A call is over, and what Manuel changes later is not held against it, once a
+  check found nothing and one of these holds: its Claude Code process is gone; the main agent is at another
+  prompt; the turn ended (Interrupt, Stop, SubagentStop). `Stop` and `SubagentStop` are new events for
+  `guard.sh post`, and need their entries in 2b-2.7.
+- **A match with main (`post/github.ts`).** Nothing in `.git` proves it, because a program can write there.
+  The guard takes the repository's name from `guard.json` as it was before the change, asks GitHub over a
+  fixed HTTPS address which commit main is at, with every git setting and variable switched off, and
+  computes the hash of each object from that commit down to the file. What it lacks it fetches into its
+  own folder. The network gets 11 seconds in all. If GitHub does not answer, a supply-chain change that
+  matches the local `origin/main` warns, and a protected file trips. While a warning about `guard.json`
+  is not acknowledged, nothing counts as a match.
+- **Warnings stay (`cli.ts ack <id> ...`).** `status` lists every warning, also those that only Claude was
+  told, until Manuel acknowledges it. `reset` does not clear them. `ack` is protected like `reset`.
 - Replacement refs (`git replace`) are ignored. `package.yaml`, `package.json5`, `devEngines` and files
   that `include` names are compared too.
 - Before anything trips, the guard looks again after 0.1, 0.3 and 0.6 seconds: git may be halfway.
 - After `reset`, calls still running are compared with the project as Manuel left it.
 - **D7:** `guard-sync.ts --check` needs a new key in `guard.json`, `"exceptFirstArg": "--check"`. It passes
-  only while the script is the version on `origin/main`: the script starts other programs, so an
+  only while the script is the version that GitHub's main has: the script starts other programs, so an
   agent's own version asks.
-- `cli reset` is protected in every project and every worktree, without an entry in `guard.json`.
+- `cli reset` and `cli ack` are protected in every project and every worktree, without an entry in
+  `guard.json`.
+
+**How a call can end without a post event** (the hooks reference, and the spike for Esc and denials):
+
+| How | Can an agent cause it without Esc? | What happens |
+|---|---|---|
+| A background subagent is stopped with TaskStop during its call | Yes | Trips at the next call |
+| Claude Code is killed, crashes or runs out of memory | Yes | Trips at the first call of the next session |
+| The session ends, is cleared or resumed during a call | Only indirectly | Trips at the next call |
+| One of several parallel calls fails and the others are cancelled. The documentation does not say whether they get an event | Yes | Trips at the next call |
+| An API error ends the turn during a call | Not on purpose | Trips at the next call |
+| A subagent is ended by `continue: false` | Yes | The tripwire is already set |
+| The post hook dies: before its mark, or after it | Yes, by using up the memory | Trips as unfinished, or as hung (D16) |
+| Claude Code's auto mode, a deny rule or another hook denies the call, so it never ran | Yes | Looks the same as the cases above. `Stop` closes it. Before that, a change by Manuel trips |
+| **Manuel refuses a call that the guard asked about, or approves it and it is then cut off** | The cutting off, yes | **The two look the same: warns** (item 1) |
+| Esc | No | `Interrupt` compares at once, and trips (D16) |
 
 **What still trips, by design.** Manuel should avoid these while agents work, or run `reset` after them:
 
@@ -529,23 +564,38 @@ for Manuel's review.**
   checkout to a branch with others, **while a call runs or waits for his permission**;
 - the same between calls, or a supply-chain setting, when the session has started a background
   process (also earlier, in a session that was resumed);
+- anything that makes `settings.local.json` allow more, at any time, "don't ask again" included;
+- changing a protected file after refusing, in Claude Code's own prompt, a call that the guard had let
+  through, before Claude ends its turn;
+- pulling a main that deletes a protected file, or pulling protected files while GitHub does not answer,
+  while a call runs;
 - an approved install in which pnpm itself writes `minimumReleaseAgeExclude` or `allowBuilds`;
 - closing the terminal in the instant (about 70 ms) that a post-check runs.
 
 **Cost** (median / p90 of 40 calls, built guard in a copy like this repository; `sh` and Node alone
-take 24 / 28 ms; the budget is 150 ms):
+take 26 / 29 ms; the budget is 150 ms):
 
 | Worktrees | Before a call, until now | Before a call | After a call |
 |---|---|---|---|
-| 0 | 51 / 53 ms | 70 / 74 ms | 62 / 65 ms |
-| 1 | 51 / 53 ms | 74 / 78 ms | 66 / 69 ms |
-| 3 | 53 / 55 ms | 81 / 85 ms | 73 / 76 ms |
+| 0 | 54 / 60 ms | 77 / 88 ms | 67 / 73 ms |
+| 1 | 55 / 57 ms | 82 / 89 ms | 73 / 77 ms |
+| 3 | 54 / 57 ms | 86 / 91 ms | 76 / 82 ms |
 
-Before a call it adds about 20 to 28 ms, not the 2 to 5 ms that A1 expected.
+Before a call it adds about 23 to 32 ms, not the 2 to 5 ms that A1 expected. Only a change that may match
+main asks GitHub: 0.5 s measured when this repository has the objects, 1.1 s when they are fetched.
 
 **For the live smoke test (2b-2.8):** whether Manuel sees `systemMessage` and Claude sees
 `additionalContext` for each event; the real order of Esc and a running post-check; whether Claude Code
-writes to `.git/config` when it creates an agent's worktree.
+writes to `.git/config` when it creates an agent's worktree; which events fire when TaskStop stops a
+subagent, when a parallel call is cancelled, and when Manuel refuses a call (`Interrupt` with reason
+`permission_denied` may tell that from a call that was cut off).
+
+**Limits that stay:** a program can still build a commit under `HEAD` or `MERGE_HEAD`, and a supply-chain
+change that matches it warns instead of tripping (D18; the same for a worktree's protected files and its
+`HEAD`); a change to `settings.json` or the hooks between two sessions is not reported (only
+`settings.local.json` and `guard.json` are); off Linux nobody can tell whether a Claude Code process is
+gone, so it counts as gone; a private repository cannot be asked without a credential, so there every
+match counts as "GitHub did not answer".
 
 ### B3. `.env` created mid-session
 
@@ -758,7 +808,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.4 | Policy tests, `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
 | 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
-| 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure and Interrupt entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
+| 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
 | 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed), B3, the token checks | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
