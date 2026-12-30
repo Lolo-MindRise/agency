@@ -32,8 +32,8 @@ const SPAWN = new RegExp([
     '\\bpopen\\s*\\(', '\\bBun\\.(spawn|spawnSync|\\$)', '\\bDeno\\.(Command|run)\\b', '\\bIO\\.popen\\b',
     '\\bOpen3\\b', '\\bqx\\b', '\\bshell_exec\\b', '\\bpassthru\\b', '\\bproc_open\\b',
 ].join('|'));
-/** Commands the guard watches, as words in such code. */
-const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|pn|pnx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
+/** Commands the guard watches, as words in such code. The claude command, but not a .claude folder. */
+const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|pn|pnx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b|(?<![.\w-])claude(-code)?(?![\w/-])/;
 /** File deletes and overwrites in inline code. */
 /** Script text that names GitHub and makes a network call (checked together). */
 const GITHUB_TEXT = /github\.com/i;
@@ -159,7 +159,7 @@ const SCRIPT = {
     flags: ['-a', '--append', '-e', '--return', '-f', '--flush', '--force', '-q', '--quiet', ...HV],
 };
 /** Programs that run another one in a way the guard does not follow. */
-const LAUNCHERS = new Set([
+export const LAUNCHERS = new Set([
     'chroot', 'unshare', 'nsenter', 'setpriv', 'prlimit', 'choom', 'uclampset', 'run0', 'systemd-run', 'systemd-inhibit',
     'dbus-run-session', 'dbus-launch', 'fakeroot', 'fakechroot', 'runcon', 'bwrap', 'firejail', 'start-stop-daemon', 'run-parts',
     'screen', 'tmux', 'dtach', 'at', 'batch', 'sg', 'pkexec', 'numactl', 'valgrind', 'xvfb-run', 'entr', 'expect', 'ssh-agent',
@@ -435,6 +435,9 @@ export class Analyzer {
             if (name === 'env' && inner.seen.some((s) => s.opt === '-f' || s.opt === '--file')) {
                 this.opaque('env -f sets variables from a file the guard does not read');
             }
+            // command -v and -V print where a program is, and run nothing.
+            if (name === 'command' && inner.seen.some((s) => s.opt === '-v' || s.opt === '-V'))
+                return;
             if (inner.argv.length > 0) {
                 this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd, textCwd: inner.textCwd });
             }

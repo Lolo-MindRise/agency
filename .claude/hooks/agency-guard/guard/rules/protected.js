@@ -83,7 +83,7 @@ export function isAllowedScript(path, args, options, prot, ctx) {
     return false;
 }
 /** The script file a runner command executes, with the arguments after it. */
-function scriptOf(cmd) {
+export function scriptOf(cmd) {
     const head = cmd.argv[0];
     if (head === undefined || cmd.name === null)
         return null;

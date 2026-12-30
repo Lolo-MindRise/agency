@@ -4,6 +4,8 @@ import { TOKEN_DIRS_LABEL } from "../ghpaths.js";
 import { analyzeBash } from "../shell/analyze.js";
 import { targetsOf } from "../shell/effects.js";
 import { PM_NAMES } from "../shell/pm.js";
+import { toolInfo } from "../tools.js";
+import { checkClaude } from "./claude.js";
 import { add } from "./context.js";
 import { checkEdit } from "./edits.js";
 import { checkTarget, checkToolPath } from "./files.js";
@@ -14,8 +16,6 @@ import { checkAlias, checkEnv, checkPackages } from "./packages.js";
 import { checkPatch } from "./patch.js";
 import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from "./tokenpath.js";
 import { checkPackageRuns, checkProtected, isAllowedScript, protectedSet } from "./protected.js";
-export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
-const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 function toolPath(input, ctx) {
     const raw = input.file_path ?? input.notebook_path ?? input.path;
     if (typeof raw !== 'string' || raw === '')
@@ -24,7 +24,7 @@ function toolPath(input, ctx) {
 }
 /** The file an edit tool writes, or null for any other tool. */
 export function editedPath(tool, input, ctx) {
-    return WRITE_TOOLS.has(tool) ? toolPath(input, ctx) : null;
+    return toolInfo(tool).does === 'edit' ? toolPath(input, ctx) : null;
 }
 export function runRules(tool, input, ctx) {
     judge(tool, input, ctx);
@@ -33,39 +33,57 @@ export function runRules(tool, input, ctx) {
         add(ctx, 'G-R2-opaque', 'ask', `the guard's own git call gave no answer (${ctx.git.failure}), so it cannot tell which branch or files this reaches.`);
     }
 }
+/** What the table of tools says about this one decides which rules run. A tool that is not in it asks. */
 function judge(tool, input, ctx) {
-    if (tool !== 'Bash') {
+    const info = toolInfo(tool);
+    const ask = (why) => add(ctx, 'G-R2-tool', 'ask', `${tool}: ${why}; this needs Manuel.`);
+    if (info.does !== 'shell') {
         const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
         if (raw !== null) {
             add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: ${TOKEN_DIRS_LABEL} hold gh tokens, and agents never read tokens.`);
         }
     }
-    if (tool === 'Bash') {
-        bash(input, ctx);
-        return;
-    }
-    if (WRITE_TOOLS.has(tool)) {
-        const path = toolPath(input, ctx);
-        if (path === null)
+    switch (info.does) {
+        case 'shell':
+            // Monitor can open a WebSocket instead of running a command.
+            if (input.ws !== undefined)
+                ask('it opens a WebSocket, and the guard cannot see what comes in or goes out');
+            shell(tool, input, ctx);
             return;
-        checkToolPath(tool, path, ctx);
-        checkEdit(tool, input, path, ctx);
-        return;
-    }
-    if (READ_TOOLS.has(tool)) {
-        const path = toolPath(input, ctx);
-        if (path !== null && isSecretPath(path, ctx)) {
-            add(ctx, 'G-R1-credentials', 'deny', `${tool} on ${path}: that file holds credentials; agents never read tokens.`);
+        case 'edit': {
+            const path = toolPath(input, ctx);
+            if (path === null)
+                return;
+            checkToolPath(tool, path, ctx);
+            checkEdit(tool, input, path, ctx);
+            return;
         }
-        return;
+        case 'read': {
+            const path = toolPath(input, ctx);
+            if (path !== null && isSecretPath(path, ctx)) {
+                add(ctx, 'G-R1-credentials', 'deny', `${tool} on ${path}: that file holds credentials; agents never read tokens.`);
+            }
+            return;
+        }
+        case 'agent':
+            if (input.isolation !== undefined && input.isolation !== 'worktree') {
+                ask(`isolation ${JSON.stringify(input.isolation)} runs the agent where this guard may not see its calls`);
+            }
+            return;
+        case 'pass':
+            return;
+        case 'ask':
+            if (tool.startsWith('mcp__'))
+                checkMcp(tool, input, ctx);
+            ask(info.why ?? 'the guard does not read what it does');
+            return;
     }
-    if (tool.startsWith('mcp__'))
-        checkMcp(tool, input, ctx);
 }
-function bash(input, ctx) {
+/** The rules for a shell command, for every tool that runs one. */
+function shell(tool, input, ctx) {
     for (const [k, v] of Object.entries(input)) {
         if (k.toLowerCase() === 'dangerouslydisablesandbox' && v !== false && v !== undefined) {
-            add(ctx, 'G-R2-unsandboxed', 'deny', 'this asks to run Bash outside the sandbox; commands always run sandboxed. If the sandbox blocks something, stop and report it.');
+            add(ctx, 'G-R2-unsandboxed', 'deny', `this asks to run ${tool} outside the sandbox; commands always run sandboxed. If the sandbox blocks something, stop and report it.`);
         }
     }
     const command = input.command;
@@ -91,6 +109,7 @@ function bash(input, ctx) {
         checkHttp(cmd, ctx);
         checkPackages(cmd, ctx);
         checkProtected(cmd, prot, ctx);
+        checkClaude(cmd, ctx);
         for (const t of targetsOf(cmd))
             checkTarget(t, cmd, ctx);
         checkPatch(cmd, a, ctx);
