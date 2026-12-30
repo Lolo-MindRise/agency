@@ -52,6 +52,7 @@ const FLAGS = new Set([...PNPM_FLAGS, ...PNPM_UNLISTED.flags]);
 /** Flags that change which packages a command runs in. */
 const SELECTING_FLAGS = new Set(['--recursive', '--parallel', '--workspace-root', '--include-workspace-root', '--ignore-workspace']);
 const PASS = { act: 'pass' };
+const FROZEN = { act: 'pass', install: true };
 const installs = (why) => ({ act: 'ask', why, install: true });
 const changes = (why) => ({ act: 'ask', why, install: false });
 const settings = (why) => ({ act: 'deny', rule: 'settings', why });
@@ -84,7 +85,7 @@ function install(inv) {
     const isCi = PNPM_COMMANDS.get(name)?.names[0] === 'ci';
     const frozen = isCi || inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value === null);
     const melted = inv.opts.some((o) => o.key === '--frozen-lockfile' && o.value !== null);
-    return frozen && !melted ? PASS : installs(`pnpm ${name} without --frozen-lockfile can change the lockfile`);
+    return frozen && !melted ? FROZEN : installs(`pnpm ${name} without --frozen-lockfile can change the lockfile`);
 }
 function audit(inv) {
     const o = inv.opts.find((x) => ['--fix', '--ignore', '--ignore-unfixable', '--interactive', '-i'].includes(x.key));
@@ -143,8 +144,8 @@ const COMMANDS = [
     // Local files that git or a frozen install can bring back.
     { names: ['install', 'i'], kind: 'plain', verdict: install },
     { names: ['ci', 'clean-install', 'ic', 'install-clean'], kind: 'plain', verdict: install },
-    { names: ['fetch'], kind: 'plain' },
-    { names: ['prune'], kind: 'plain' },
+    { names: ['fetch'], kind: 'plain', verdict: FROZEN },
+    { names: ['prune'], kind: 'plain', verdict: FROZEN },
     { names: ['clean'], kind: 'plain', scriptWins: true, verdict: clean },
     { names: ['purge'], kind: 'plain', scriptWins: true, verdict: clean },
     { names: ['init'], kind: 'plain' },
@@ -214,7 +215,7 @@ const COMMANDS = [
         names: ['lane'], kind: 'plain',
         verdict: (inv) => (inv.positional.length > 1 ? changes('pnpm lane moves packages to another release lane') : PASS),
     },
-    { names: ['pipeline'], kind: 'plain', verdict: changes('pnpm pipeline installs and runs a list of scripts the guard does not follow') },
+    { names: ['pipeline'], kind: 'plain', verdict: installs('pnpm pipeline installs and runs a list of scripts the guard does not follow') },
     { names: ['edit'], kind: 'plain', verdict: changes('pnpm edit starts an editor on an installed package') },
     // Supply-chain settings (N1).
     {

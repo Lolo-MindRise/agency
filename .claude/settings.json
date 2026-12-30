@@ -46,6 +46,7 @@
   },
   "permissions": {
     "defaultMode": "default",
+    "disableBypassPermissionsMode": "disable",
     "deny": [
       "Bash(dangerouslyDisableSandbox:true)",
       "Edit(**/.claude/settings.json)",
@@ -144,6 +145,65 @@
             "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh pre",
             "timeout": 20,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(?!(?:Read|Grep|Glob)$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh post",
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "^(?!(?:Read|Grep|Glob)$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh post",
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+            "timeout": 20
           }
         ]
       }

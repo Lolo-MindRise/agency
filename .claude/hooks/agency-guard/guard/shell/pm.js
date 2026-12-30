@@ -178,7 +178,8 @@ function workspacePatterns(root) {
                 continue;
             }
             if (inPackages) {
-                const m = /^\s+-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/.exec(line);
+                // YAML lets the list start in the same column as its key.
+                const m = /^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/.exec(line);
                 if (m !== null && m[1] !== undefined)
                     out.push(m[1]);
                 else if (/^\S/.test(line))
@@ -192,6 +193,13 @@ function workspacePatterns(root) {
     return out;
 }
 function expand(root, pattern) {
+    return expandAll(root, pattern).filter((d) => existsSync(join(d, 'package.json')));
+}
+/** Every folder a workspace pattern names, with or without a package.json that can be read. */
+export function workspaceDirs(root) {
+    return [...new Set([root, ...workspacePatterns(root).flatMap((p) => expandAll(root, p))])];
+}
+function expandAll(root, pattern) {
     if (pattern.startsWith('!'))
         return [];
     const segs = pattern.replace(/\/+$/, '').split('/');
@@ -210,7 +218,7 @@ function expand(root, pattern) {
         }
         dirs = next;
     }
-    return dirs.filter((d) => existsSync(join(d, 'package.json')));
+    return dirs;
 }
 function subdirs(dir, depth) {
     const out = [];

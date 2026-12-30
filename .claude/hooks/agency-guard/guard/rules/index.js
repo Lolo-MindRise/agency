@@ -9,10 +9,11 @@ import { checkEdit } from "./edits.js";
 import { checkTarget, checkToolPath } from "./files.js";
 import { checkGit } from "./git.js";
 import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from "./github.js";
+import { checkInstalls } from "./installs.js";
 import { checkAlias, checkEnv, checkPackages } from "./packages.js";
 import { checkPatch } from "./patch.js";
 import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from "./tokenpath.js";
-import { checkPackageRuns, checkProtected, protectedSet } from "./protected.js";
+import { checkPackageRuns, checkProtected, isAllowedScript, protectedSet } from "./protected.js";
 export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 function toolPath(input, ctx) {
@@ -20,6 +21,10 @@ function toolPath(input, ctx) {
     if (typeof raw !== 'string' || raw === '')
         return null;
     return isAbsolute(raw) ? normalize(raw) : resolve(ctx.cwd, raw);
+}
+/** The file an edit tool writes, or null for any other tool. */
+export function editedPath(tool, input, ctx) {
+    return WRITE_TOOLS.has(tool) ? toolPath(input, ctx) : null;
 }
 export function runRules(tool, input, ctx) {
     judge(tool, input, ctx);
@@ -73,7 +78,7 @@ function bash(input, ctx) {
     if (mentionsTokenPath(command)) {
         add(ctx, 'G-R1-gh-token-path', 'ask', `the command mentions a gh token folder (${TOKEN_DIRS_LABEL}) or hosts.yml; agents never read tokens.`);
     }
-    const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
+    const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints, (path, args, options) => isAllowedScript(path, args, options, prot, ctx));
     ctx.out.push(...a.findings);
     const runsPm = a.cmds.some((c) => c.name !== null && PM_NAMES.has(c.name));
     for (const cmd of a.cmds) {
@@ -92,4 +97,5 @@ function bash(input, ctx) {
     }
     checkTokenListing(a, ctx);
     checkPackageRuns(a, prot, ctx);
+    checkInstalls(a, ctx);
 }

@@ -18,6 +18,8 @@ export const SUPPLY_CHAIN_KEYS = new Set([
     // Checks on versions and on the lockfile.
     'minimumreleaseagestrict', 'minimumreleaseageignoremissingtime', 'referencetime', 'trustlockfile', 'blockexoticsubdeps',
     'lockfile', 'frozenlockfile', 'strictstorepkgcontentcheck', 'audit',
+    // It can make every script install first, and the guard would see only the script.
+    'verifydepsbeforerun',
     // Where packages, tools and built files come from, and how the connection is checked.
     'namedregistries', 'pnprserver', 'nodedownloadmirrors', 'ghreleasetools', 'sideeffectscache', 'strictssl', 'ca', 'cafile',
     'httpsproxy', 'httpproxy', 'proxy', 'noproxy',
@@ -58,10 +60,10 @@ function topBlocks(text) {
     }
     return out;
 }
-/** Every entry, at any depth, whose key is a supply-chain setting, with the lines nested under it. */
-function supplyChainEntries(blocks) {
+const indentOf = (l) => l.length - l.trimStart().length;
+/** The lines of every entry, at any depth, whose key is a supply-chain setting, with those nested under it. */
+function supplyChainGroups(blocks) {
     const out = [];
-    const indentOf = (l) => l.length - l.trimStart().length;
     for (const { key, lines } of blocks) {
         if (NAME_MAPS.has(key))
             continue;
@@ -70,16 +72,94 @@ function supplyChainEntries(blocks) {
             if (!merge && ![...line.matchAll(YAML_KEY)].some((m) => isSupplyChainKey(m[1] ?? '')))
                 return;
             const indent = indentOf(line);
-            let entry = line.trim();
+            const group = [line];
             for (const l of lines.slice(i + 1)) {
                 if (indentOf(l) < indent || (indentOf(l) === indent && !l.trimStart().startsWith('-')))
                     break;
-                entry += `\n${l.trim()}`;
+                group.push(l);
             }
-            out.push(entry);
+            out.push(group);
         });
     }
     return out;
+}
+function supplyChainEntries(blocks) {
+    return supplyChainGroups(blocks).map((g) => g.map((l) => l.trim()).join('\n'));
+}
+/** The line without a comment at its end. */
+function withoutComment(line) {
+    let quote = '';
+    for (let i = 0; i < line.length; i++) {
+        const c = line[i] ?? '';
+        if (quote !== '') {
+            if (c === '\\' && quote === '"')
+                i++;
+            else if (c === quote)
+                quote = '';
+        }
+        else if ((c === '"' || c === "'") && (i === 0 || /[\s,:[{]/.test(line[i - 1] ?? '')))
+            quote = c;
+        else if (c === '#' && (i === 0 || /\s/.test(line[i - 1] ?? '')))
+            return line.slice(0, i);
+    }
+    return line;
+}
+/** One spelling for a scalar with and without quotes, unless the quotes change what it means ("false"). */
+function scalar(text) {
+    const t = text.trim();
+    const m = /^"([^"\\]*)"$|^'((?:[^']|'')*)'$/.exec(t);
+    if (m === null)
+        return t.replace(/\s+/g, ' ');
+    const inner = m[1] ?? (m[2] ?? '').replaceAll("''", "'");
+    const plain = /^[A-Za-z0-9_./^~<=][\w@./ <>=^~*+|-]*$/.test(inner) && inner === inner.trim() &&
+        !/^(true|false|null|yes|no|on|off|y|n|~)$/i.test(inner) && Number.isNaN(Number(inner));
+    return plain ? inner : JSON.stringify(inner);
+}
+/** A YAML line without its layout: indentation, comments and quotes that change nothing. */
+function normalLine(line) {
+    let rest = withoutComment(line).trim();
+    let dashes = '';
+    while (/^-(\s|$)/.test(rest)) {
+        dashes += '- ';
+        rest = rest.slice(1).trim();
+    }
+    const m = /^("[^"\\]*"|'[^']*'|[^\s"'[{][^:]*(?::[^\s:][^:]*)*)\s*:(?:\s+(.*))?$/.exec(rest);
+    return dashes + (m === null ? scalar(rest) : `${scalar(m[1] ?? '')}: ${scalar(m[2] ?? '')}`);
+}
+/**
+ * The supply-chain part of a pnpm settings file, line by line, so that two versions can be
+ * compared without their layout. It includes every entry the guard cannot read, and every
+ * anchor when the file refers to one: its value can reach any setting.
+ */
+export function supplyChainLines(text) {
+    const blocks = topBlocks(text);
+    const whole = wholeBlock(text);
+    return nestedLines([...blocks.filter(whole).map((b) => b.lines), ...supplyChainGroups(blocks.filter((b) => !whole(b)))]);
+}
+/** Every setting in the file that is not on the safe list, in the same form: what an install could do otherwise. */
+export function installLines(text) {
+    const whole = wholeBlock(text);
+    return nestedLines(topBlocks(text).filter((b) => whole(b) || !SAFE_SETTINGS.has(b.key ?? '')).map((b) => b.lines));
+}
+/** Which entries count whole: those the guard cannot read, and those with an anchor that the file refers to. */
+function wholeBlock(text) {
+    const refers = /(^|[\s:,[{-])(\*[\w-]|<<\s*:)/m.test(text);
+    return (b) => b.key === null || (refers && b.lines.some((l) => /(^|[\s:,[{-])&[\w-]/.test(l)));
+}
+function nestedLines(groups) {
+    return groups.flatMap((lines) => {
+        const key = normalLine(lines[0] ?? '').replace(/: .*$|:\s*$/, '');
+        const above = [];
+        return lines.map((l) => {
+            const indent = indentOf(l);
+            const item = /^-(\s|$)/.test(l.trimStart());
+            // A list may start in the same column as its key.
+            for (let top = above.at(-1); top !== undefined && (top.indent > indent || (top.indent === indent && (!item || top.item))); top = above.at(-1))
+                above.pop();
+            above.push({ indent, item, text: normalLine(l) });
+            return { key, line: above.map((a) => a.text).join(' > ') };
+        });
+    });
 }
 /** The items that are in one list and not in the other, counting repeats. */
 export function difference(a, b) {
@@ -102,10 +182,15 @@ export function settingsChange(old, next) {
     const keys = difference(unsafe(before), unsafe(after)).map((s) => JSON.parse(s)[0] ?? 'an entry the guard cannot read');
     return keys.length === 0 ? { act: 'pass' } : { act: 'ask', keys: [...new Set(keys)] };
 }
-const WORKSPACE_FILES = ['pnpm-workspace.yaml', 'pnpm-workspace.yml'];
+export const WORKSPACE_FILES = ['pnpm-workspace.yaml', 'pnpm-workspace.yml'];
 /** pnpm's own settings for every project: config.yaml, auth.ini and the older rc. */
 export function isPnpmGlobalFile(path) {
     return ['config.yaml', 'auth.ini', 'rc'].includes(basename(path)) && /\/(\.config|Preferences)\/pnpm$/.test(dirname(path));
+}
+/** The files that `include` in a pnpm settings file names. */
+export function includedFiles(text, dir) {
+    const include = topBlocks(text).filter((b) => b.key === null || b.key === 'include').flatMap((b) => b.lines).join('\n');
+    return [...include.matchAll(/"(\.\.?\/[^"]+)"|'(\.\.?\/[^']+)'|(\.\.?\/[^\s"',:{}[\]]+)/g)].map((m) => resolve(dir, m[1] ?? m[2] ?? m[3] ?? ''));
 }
 /** True when `include` in a pnpm-workspace.yaml above the file, or in one of the roots, names it. */
 export function isIncludedSettings(path, roots) {
@@ -126,11 +211,8 @@ export function isIncludedSettings(path, roots) {
             catch {
                 continue;
             }
-            const include = topBlocks(text).filter((b) => b.key === null || b.key === 'include').flatMap((b) => b.lines).join('\n');
-            for (const m of include.matchAll(/"(\.\.?\/[^"]+)"|'(\.\.?\/[^']+)'|(\.\.?\/[^\s"',:{}[\]]+)/g)) {
-                if (resolve(dir, m[1] ?? m[2] ?? m[3] ?? '') === path)
-                    return true;
-            }
+            if (includedFiles(text, dir).includes(path))
+                return true;
         }
     }
     return false;

@@ -224,7 +224,7 @@ class Parser {
         if (c === '(') {
             if (this.ch(1) === '(') {
                 const w = this.readArith(2);
-                return this.withRedirs({ t: 'compound', kind: 'arith', bodies: [], words: [w], redirs: [] });
+                return this.withRedirs({ t: 'compound', kind: 'arith', bodies: [], words: [w], redirs: [], sets: w.raw });
             }
             this.i++;
             const body = this.parseSeq(() => this.ch() === ')');
@@ -296,11 +296,14 @@ class Parser {
         this.i += this.isWord('for') ? 3 : 6;
         this.skipBlanks(false);
         const words = [];
+        let sets;
         if (this.starts('((')) {
-            words.push(this.readArith(2));
+            const w = this.readArith(2);
+            words.push(w);
+            sets = w.raw;
         }
         else {
-            this.readWord();
+            sets = this.readWord().raw;
             this.skipBlanks(true);
             if (this.isWord('in')) {
                 this.i += 2;
@@ -322,7 +325,7 @@ class Parser {
         this.expectWord('do');
         const body = this.parseSeq(() => this.isWord('done'));
         this.expectWord('done');
-        return this.withRedirs({ t: 'compound', kind: 'for', bodies: [body], words, redirs: [] });
+        return this.withRedirs({ t: 'compound', kind: 'for', bodies: [body], words, redirs: [], sets });
     }
     parseCase() {
         this.i += 4;

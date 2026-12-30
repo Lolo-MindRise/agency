@@ -1,68 +1,68 @@
-// Per-session state, outside the repo: denial counts (G-R2-repeat) and the files the
-// agent created in this session (G-N3-untracked). The sandbox keeps Bash from writing
-// here; the guard itself runs as a hook, outside the sandbox.
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+// Per-session state, outside the repo: denial counts (G-R2-repeat), the files the agent
+// created in this session (G-N3-untracked) and whether it started a background process
+// (G-PC-background). It is a log that hooks only append to: parallel agents share the
+// session, and rewriting one file would lose what another hook has just recorded.
+import { join, dirname, sep } from 'node:path';
+import { appendLog, readLog, safeName } from "./post/store.js";
 export class SessionState {
     file;
-    denials = {};
+    denials = new Map();
     created = new Set();
-    dirty = false;
-    constructor(stateDir, projectDir, sessionId) {
-        const project = createHash('sha256').update(projectDir).digest('hex').slice(0, 16);
-        const session = sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120) || 'unknown';
-        this.file = join(stateDir, 'agency-guard', project, `${session}.json`);
-        try {
-            const raw = JSON.parse(readFileSync(this.file, 'utf8'));
-            if (typeof raw.denials === 'object' && raw.denials !== null) {
-                for (const [k, v] of Object.entries(raw.denials))
-                    if (typeof v === 'number')
-                        this.denials[k] = v;
-            }
-            if (Array.isArray(raw.created))
-                for (const p of raw.created)
-                    if (typeof p === 'string')
-                        this.created.add(p);
-        }
-        catch {
-            // no state yet, or unreadable: start empty
+    /** What this call would create. The post-check records it once it exists (B1). */
+    creates = new Set();
+    /** True once the session has started a process that outlives its call. */
+    background = false;
+    constructor(store, sessionId) {
+        this.file = join(store.dir, 'sessions', `${safeName(sessionId)}.log`);
+        for (const r of readLog(this.file)) {
+            if (typeof r.deny === 'string')
+                this.denials.set(r.deny, (this.denials.get(r.deny) ?? 0) + 1);
+            else if (typeof r.created === 'string')
+                this.created.add(r.created);
+            else if (r.background !== undefined)
+                this.background = true;
+            else if (r.unlock === true)
+                this.denials.clear();
         }
     }
     lockedBy(limit) {
-        for (const [req, n] of Object.entries(this.denials))
+        for (const [req, n] of this.denials)
             if (n >= limit)
                 return req;
         return null;
     }
     addDenial(requirement) {
-        this.denials[requirement] = (this.denials[requirement] ?? 0) + 1;
-        this.dirty = true;
+        this.record({ deny: requirement });
     }
+    /** Notes that this call would create the path. */
     addCreated(path) {
-        if (!this.created.has(path)) {
-            this.created.add(path);
-            this.dirty = true;
-        }
+        this.creates.add(path);
+    }
+    /** Records a path that the agent has created. */
+    recordCreated(path) {
+        if (!this.created.has(path))
+            this.record({ created: path });
+    }
+    /** Throws when it cannot: without this record, what the process changes later would only warn. */
+    recordBackground(id) {
+        appendLog(this.file, { background: id });
+    }
+    /** Ends the repeat lock; only cli.ts reset calls it. */
+    unlock() {
+        appendLog(this.file, { unlock: true });
     }
     /** True if the agent created this path, or a folder above it, in this session. */
     wasCreated(path) {
         for (let p = path;; p = dirname(p)) {
-            if (this.created.has(p))
+            if (this.created.has(p) || this.creates.has(p))
                 return true;
             if (dirname(p) === p)
                 return false;
         }
     }
-    save() {
-        if (!this.dirty)
-            return;
+    record(r) {
         try {
-            mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-            const tmp = `${this.file}.${String(process.pid)}.tmp`;
-            const data = { denials: this.denials, created: [...this.created].slice(-5000) };
-            writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
-            renameSync(tmp, this.file);
+            appendLog(this.file, r);
         }
         catch {
             // Best effort: each call is still judged on its own; only the session memory is lost.
