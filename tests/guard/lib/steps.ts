@@ -95,7 +95,7 @@ export async function runSteps(c: LoadedCase, steps: readonly Step[], fx: Fixtur
       if (pre === undefined) throw new Error(`${c.id}: no call named ${s.post}`);
       call = calls.get(s.post) ?? {};
       hook = { ...pre, event: s.failed === true ? 'PostToolUseFailure' : 'PostToolUse', response: s.response };
-    } else hook = { event: s.stop !== true ? 'Interrupt' : s.agent === undefined ? 'Stop' : 'SubagentStop', toolUseId: '', ...who };
+    } else hook = { event: s.stop !== true ? 'Interrupt' : s.agent === undefined ? 'Stop' : 'SubagentStop', toolUseId: '', refused: s.interrupt === 'refused', ...who };
     const r = await runGuard(call, at, fx, setup.session, guardSh, hook);
     if (k < steps.length - 1 && !stepOk(s.expect, r)) {
       results.push({ ...r, decision: 'invalid', reason: `step ${String(k + 1)} answered ${r.decision}, not ${s.expect ?? 'something that stops nothing'}: ${r.reason}` });

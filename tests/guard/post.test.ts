@@ -38,6 +38,12 @@ function commandsIn(reason: string): string[] {
   return [...reason.matchAll(/`(node [^`]+)`/g)].map((m) => m[1] ?? '');
 }
 
+/** "Only read" made agents try ls, which is denied: a message that stops them names the tools that still work. */
+function namesReadTools(reason: string): void {
+  assert.match(reason, /only the Read, Grep and Glob tools/, reason);
+  assert.doesNotMatch(reason, /only read|only reads/, reason);
+}
+
 describe('messages name commands that exist', () => {
   // The guard as projects have it: built, inside the project's .claude folder.
   const installed = (fx: Fixture): string => {
@@ -52,6 +58,7 @@ describe('messages name commands that exist', () => {
       const sh = wrapper(fx);
       for (const cmd of PUSHES) assert.equal((await runGuard({ cmd }, {}, fx, undefined, sh)).decision, 'deny');
       const locked = await runGuard({ cmd: 'ls' }, {}, fx, undefined, sh);
+      namesReadTools(locked.reason);
       const [reset, ...others] = commandsIn(locked.reason);
       assert.ok(reset !== undefined && others.length === 0, locked.reason);
       execFileSync('/bin/sh', ['-c', reset], { cwd: fx.repo, env: guardEnv({}, fx) });
@@ -67,7 +74,10 @@ describe('messages name commands that exist', () => {
       assert.equal(trip.decision, 'trip', trip.reason);
       const denied = await runGuard({ cmd: 'ls' }, {}, fx, undefined, sh);
       assert.equal(denied.decision, 'deny');
-      for (const r of [trip, denied]) assert.equal(commandsIn(r.reason).length, 2, r.reason);
+      for (const r of [trip, denied]) {
+        assert.equal(commandsIn(r.reason).length, 2, r.reason);
+        namesReadTools(r.reason);
+      }
       const [status, reset] = commandsIn(denied.reason);
       const env = guardEnv({}, fx);
       const run = (c = ''): string => execFileSync('/bin/sh', ['-c', c], { cwd: fx.repo, env, encoding: 'utf8' });
@@ -78,15 +88,17 @@ describe('messages name commands that exist', () => {
     }));
   }
 
-  test('an agent may run status with the installed cli while GitHub\'s main has the same one', async () => {
+  test('an agent may run status and install with the installed cli while GitHub\'s main has the same one', async () => {
     for (const merged of [true, false]) {
       await withFixture(async (fx) => {
         const sh = installed(fx);
         const rel = '.claude/hooks/agency-guard/guard/cli.js';
         if (merged) pushToGitHub(fx, { [rel]: readFileSync(join(fx.repo, rel), 'utf8') });
-        const r = await runGuard({ cmd: `node ${rel} status` }, {}, fx, undefined, sh);
-        assert.equal(r.decision, merged ? 'pass' : 'ask', r.reason);
-        assert.match(r.reason, merged ? /^$/ : /G-R1-gh-token-path/);
+        for (const args of ['status', 'install 0123456789']) {
+          const r = await runGuard({ cmd: `node ${rel} ${args}` }, {}, fx, undefined, sh);
+          assert.equal(r.decision, merged ? 'pass' : 'ask', r.reason);
+          assert.match(r.reason, merged ? /^$/ : /G-R1-gh-token-path/);
+        }
       });
     }
   });
@@ -134,8 +146,46 @@ describe('cli', () => {
     assert.doesNotMatch(says({ '.claude/settings.json': '{ "env": { "GH_CONFIG_DIR": "a\\u001b[2K" } }\n' }), /\u001b/);
   }));
 
-  // An agent may run status although cli.ts names the token variable (D7), so it must only compare the value.
-  test('status opens nothing in a token folder, and starts no program', () => withFixture((fx) => {
+  test('status counts a call as open until its turn has ended and it was compared, and then not', () => withFixture(async (fx) => {
+    const open = (): string => /^Open calls with a snapshot: (\d+)/m.exec(cli(fx, ['status']).out)?.[1] ?? 'no line';
+    const files = (): number => readdirSync(join(new Store(fx.state, fx.repo).dir, 'calls')).length;
+    const pre = (toolUseId: string, cmd: string, who: Partial<HookCall> = {}): Promise<Result> => runGuard({ cmd }, {}, fx, undefined, undefined, { event: 'PreToolUse', toolUseId, ...who });
+    const end = async (hook: Omit<HookCall, 'toolUseId'>): Promise<void> => {
+      const r = await runGuard({}, {}, fx, undefined, undefined, { toolUseId: '', ...hook });
+      assert.equal(r.decision, 'pass', r.reason);
+    };
+    await pre('toolu_refused', 'pnpm add left-pad');
+    assert.equal(open(), '1', 'it waits for an answer');
+    await end({ event: 'Interrupt', refused: true });
+    assert.equal(open(), '0', 'refused');
+    await pre('toolu_cut', 'pnpm test');
+    await end({ event: 'Interrupt' });
+    assert.equal(open(), '0', 'Esc');
+    await pre('toolu_denied', 'pnpm test');
+    await end({ event: 'Stop' });
+    assert.equal(open(), '0', 'denied by Claude Code itself, and the turn ended');
+    await pre('toolu_sub', 'pnpm add left-pad', { agent: 'one' });
+    await end({ event: 'Stop' });
+    assert.equal(open(), '1', 'the main turn ended, the subagent goes on');
+    await end({ event: 'SubagentStop', agent: 'one' });
+    assert.equal(open(), '0', 'the subagent ended');
+    // A post event may still come late, so the snapshots stay for a day.
+    const ids = ['toolu_refused', 'toolu_cut', 'toolu_denied', 'toolu_sub'];
+    assert.equal(files(), ids.length);
+    for (const id of ids) new Store(fx.state, fx.repo).backdateCall(id, 25 * 3_600_000);
+    await next(fx);
+    assert.equal(files(), 0);
+    // A guard with another format of the snapshots leaves calls that nobody can compare.
+    await pre('toolu_older', 'pnpm test', { prompt: 'earlier' });
+    const older = join(new Store(fx.state, fx.repo).dir, 'calls', 'toolu_older.json');
+    writeFileSync(older, readFileSync(older, 'utf8').replace(/"state":"[^"]*"/, '"state":"unreadable"'));
+    assert.equal(open(), '1');
+    await next(fx);
+    assert.equal(open(), '0', 'its prompt is over');
+  }));
+
+  // An agent may run both although cli.ts names the token variable (D7), so they must only compare the value.
+  test('status and install open nothing in a token folder, and start no program', () => withFixture((fx) => {
     const log = join(fx.root, 'touched.log');
     // Loaded before the cli: writes down the first argument of every call to node:fs and node:child_process.
     const spy = `
@@ -151,12 +201,19 @@ describe('cli', () => {
       }
       syncBuiltinESMExports();`;
     const real = join(fx.home, '.config', 'gh-agency');
+    const store = new Store(fx.state, fx.repo);
+    store.prepare();
+    const id = store.keepList('zod 4.1.0\n');
     for (const folder of ['/run/agency-gh', real]) {
       writeFiles(fx.repo, { '.claude/settings.json': JSON.stringify({ env: { GH_CONFIG_DIR: folder } }) });
       const env = { ...guardEnv({}, fx), CLAUDECODE: '1', GH_CONFIG_DIR: folder };
-      const r = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(spy)}`, CLI, 'status'], { cwd: fx.repo, env, encoding: 'utf8' });
-      assert.equal(r.status, 0, r.stderr);
-      assert.match(r.stdout, folder === real ? /WRONG.*this session has/ : /as it must be \(this session/);
+      const run = (...args: string[]): string => {
+        const r = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(spy)}`, CLI, ...args], { cwd: fx.repo, env, encoding: 'utf8' });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout;
+      };
+      assert.match(run('status'), folder === real ? /WRONG.*this session has/ : /as it must be \(this session/);
+      assert.match(run('install', id), /zod 4\.1\.0/);
     }
     const touched = readFileSync(log, 'utf8').trim().split('\n');
     assert.ok(touched.includes(`file ${join(fx.repo, '.claude', 'settings.json')}`), 'the spy sees what status reads');
@@ -422,6 +479,7 @@ describe('the wrapper', () => {
     const r = spawnSync('/bin/sh', [GUARD_SH, 'turn-end'], { env: { ...guardEnv({}, fx), PATH: fx.bin }, input: '{}', encoding: 'utf8' });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /G-FC-wrapper/);
+    namesReadTools(r.stderr);
     assert.ok(store.tripped());
   }));
 

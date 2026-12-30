@@ -102,6 +102,8 @@ export interface HookCall {
   agent?: string;
   prompt?: string;
   response?: unknown;
+  /** An Interrupt because Manuel refused a call, not because he stopped a running one. */
+  refused?: boolean;
 }
 
 interface Answer {
@@ -137,7 +139,7 @@ export async function runGuard(
     hook_event_name: setup.event ?? hook.event,
     ...(hook.agent === undefined ? {} : { agent_id: hook.agent, agent_type: 'general-purpose' }),
     ...(ENDS.includes(hook.event)
-      ? hook.event === 'Interrupt' ? { source: 'user', reason: 'stop', via: 'terminal' } : { stop_hook_active: false }
+      ? hook.event === 'Interrupt' ? { source: 'user', reason: hook.refused === true ? 'permission_denied' : 'stop', via: 'terminal' } : { stop_hook_active: false }
       : { tool_name: toolName, tool_input: toolInput, tool_use_id: hook.toolUseId }),
     ...(hook.event === 'PostToolUse' ? { tool_response: hook.response ?? { stdout: '', stderr: '', interrupted: false } } : {}),
     ...(hook.event === 'PostToolUseFailure' ? { error: 'Exit code 1', is_interrupt: false } : {}),

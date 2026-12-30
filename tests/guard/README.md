@@ -96,7 +96,8 @@ runs: a `do` step makes its effects. Each step has one of:
   `id` names it (default `a`); `session`, `agent` and `prompt` say who makes it.
 - `"post": "a"`: the event after that call. `failed: true` sends PostToolUseFailure;
   `response` sets `tool_response` (`{ "backgroundTaskId": "b1" }`).
-- `"interrupt": true`: Esc.
+- `"interrupt": true`: Esc on a running call (`reason: stop`). `"interrupt": "refused"`: Manuel says no to a
+  prompt of the main agent (`reason: permission_denied`). A refusal in a subagent has no event, so no step.
 - `"stop": true`: Claude ends its turn (`Stop`), or the subagent that `agent` names (`SubagentStop`).
 - `"do": { ... }`: `write`, `append`, `delete`, `mkdir`, `symlink`; `git` (commands, in the
   worktree when the first word is `worktree:`); `cli` (runs `cli.ts`, as Manuel would);

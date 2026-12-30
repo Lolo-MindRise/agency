@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { loadConfig } from './config.ts';
 import { Git } from './git.ts';
-import { badPost, type Caller, Checks, cliCommand, envOf, label, tripOnInput, TURN_ENDS } from './post/check.ts';
+import { badPost, type Caller, Checks, cliCommand, envOf, label, ONLY_READS, tripOnInput, TURN_ENDS } from './post/check.ts';
 import { safeName } from './post/store.ts';
 import { editedPath, READ_TOOLS, runRules } from './rules/index.ts';
 import { PERSON_MODES } from './rules/installs.ts';
@@ -108,7 +108,7 @@ function after(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): { even
   if (why !== null) return { event: 'PostToolUse', findings: tripOnInput(env, keep, why) };
   const checks = new Checks(env, keep);
   const { session, agent, prompt } = callerOf(p);
-  if (event === 'Interrupt') return { event, findings: checks.afterInterrupt(session, prompt) };
+  if (event === 'Interrupt') return { event, findings: checks.afterInterrupt(session, prompt, p.reason === 'permission_denied') };
   // A SubagentStop that does not say which subagent says nothing about the main agent's calls.
   if (event === 'SubagentStop' && agent === null) return { event, findings: [] };
   if (event === 'Stop' || event === 'SubagentStop') return { event, findings: checks.afterTurn(session, agent) };
@@ -171,7 +171,7 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
     ctx.out.push({
       rule: 'G-R2-repeat',
       decision: 'deny',
-      message: `this session was denied ${String(REPEAT_LIMIT)} times for ${lock}; until Manuel looks at it, only reads are allowed. Stop and report what you were trying to do. Manuel can lift it from his own terminal: \`${cliCommand(env.projectDir)} reset --session ${safeName(session)}\`.`,
+      message: `this session was denied ${String(REPEAT_LIMIT)} times for ${lock}; until Manuel looks at it, ${ONLY_READS}. Stop and report what you were trying to do. Manuel can lift it from his own terminal: \`${cliCommand(env.projectDir)} reset --session ${safeName(session)}\`.`,
     });
   }
   runRules(tool, input, ctx);

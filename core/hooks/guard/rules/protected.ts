@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, normalize, relative } from 'node:path';
 import type { Git } from '../git.ts';
 import { worktreesOf } from '../post/snapshot.ts';
+import { LIST_ID } from '../post/store.ts';
 import { analyzeBash, type Analysis, type Cmd } from '../shell/analyze.ts';
 import { sourcesOf } from '../shell/effects.ts';
 import { RUNNER_VALUES } from '../shell/node.ts';
@@ -66,17 +67,17 @@ const allowedBy = (p: ProtectedScript, first: RWord | undefined): boolean =>
   p.exceptFirstArg !== undefined && first !== undefined && exact(first) && first.text === p.exceptFirstArg;
 
 /**
- * True for the two commands of D7 whose text would ask, while the file is the one Manuel merged:
+ * True for the commands of D7 whose text would ask, while the file is the one Manuel merged:
  * a protected script called in the way guard.json allows (guard-sync.ts --check, which starts other
- * programs), and exactly `node <the guard's cli> status`, which names the agents' token variable
- * because it compares its value.
+ * programs), and exactly `node <the guard's cli> status` or `install <id>`. They change nothing, and
+ * the cli names the agents' token variable only because status compares its value.
  */
 export function isAllowedScript(path: string | null, args: readonly RWord[], options: readonly RWord[], prot: Protected, ctx: RuleCtx): boolean {
   if (path === null) return false;
-  const [first] = args;
-  const status = options.length === 0 && args.length === 1 && first !== undefined && exact(first) && first.text === 'status' &&
-    CLIS.some((c) => path === join(ctx.env.projectDir, c));
-  if (!status && !prot.scripts.some((p) => p.path === path && allowedBy(p, first))) return false;
+  const [first, id] = args;
+  const looks = args.every(exact) && (first?.text === 'status' ? args.length === 1 : first?.text === 'install' && args.length === 2 && LIST_ID.test(id?.text ?? ''));
+  const cli = looks && options.length === 0 && CLIS.some((c) => path === join(ctx.env.projectDir, c));
+  if (!cli && !prot.scripts.some((p) => p.path === path && allowedBy(p, first))) return false;
   let text: Buffer;
   try {
     text = readFileSync(path);

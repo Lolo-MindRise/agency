@@ -14,7 +14,7 @@ fail() {
   case "${mode:-}" in
     post | turn-end)
       trip "[guard G-FC-wrapper / FC] $1, so nobody knows what the last call changed."
-      echo "[guard G-FC-wrapper / FC] $1. The post-check could not run, so every agent of this project may only read until Manuel looks at it. Stop and tell him." >&2
+      echo "[guard G-FC-wrapper / FC] $1. The post-check could not run. Until Manuel looks at it, only the Read, Grep and Glob tools work (no command, not even ls) in every agent of this project. Stop and tell him." >&2
       ;;
     *) echo "[guard G-FC-wrapper / FC] $1. The call is blocked; tell Manuel." >&2 ;;
   esac

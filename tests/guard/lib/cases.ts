@@ -67,8 +67,8 @@ export interface Step {
   failed?: boolean;
   /** tool_response of the post call. */
   response?: unknown;
-  /** The Interrupt event (Esc). */
-  interrupt?: true;
+  /** The Interrupt event: Esc on a running call, or "refused", when Manuel says no to a prompt. */
+  interrupt?: true | 'refused';
   /** Claude, or the subagent that `agent` names, has finished its turn: Stop or SubagentStop. */
   stop?: true;
   do?: Effects;
@@ -143,6 +143,7 @@ function checkSteps(steps: unknown, id: string): void {
       throw new Error(`${at}: give one of pre, post, interrupt, stop or do`);
     }
     if (s.expect !== undefined && (typeof s.expect !== 'string' || !EXPECTS.includes(s.expect))) throw new Error(`${at}: bad expect`);
+    if (![undefined, true, 'refused'].includes(s.interrupt as true | 'refused' | undefined)) throw new Error(`${at}: interrupt is true or "refused"`);
     if (s.pre !== undefined) {
       checkCall(s.pre, at);
       known.add(typeof s.id === 'string' ? s.id : 'a');
