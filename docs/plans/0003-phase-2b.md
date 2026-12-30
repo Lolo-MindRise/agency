@@ -744,9 +744,50 @@ reported it:
 - **Could not run:** step 62, because `TaskCreate` is not available in this version of Claude Code.
 - **Monitor:** its `PostToolUse` has no `backgroundTaskId`. The guard does not need it (D31).
 
-**The review was repeated the same day: criterion (c) is met** (section 11). Its residual risks are H22 to H26
-(section 12). On renamed copies of `claude` it corrects the limit above: running one asks (`G-R2-opaque`). The SDK
-called from a script file passes.
+**The review was repeated the same day and gave MET. That no longer holds:** see the next part, and section 11. Its
+residual risks are H22 to H26 (section 12). On renamed copies of `claude` it corrects the limit above: running one asks
+(`G-R2-opaque`). The SDK called from a script file passes.
+
+### What CI found after the verdict (2026-12-30)
+
+**pnpm 12.30.1 installs what is missing before it runs a script or `pnpm exec`.** That is its default. So with a new
+dependency in `package.json`, `pnpm lint` installed it, changed the lockfile and ran the project's own `postinstall`,
+and the guard passed the call: it asks on `pnpm install`, and saw only a script. D27 protected the setting
+`verifyDepsBeforeRun` against changes, on the belief that the default installs nothing.
+
+**Why nobody saw it here.** A test did check that belief (`tests/guard/pnpm.test.ts`), and passed for the wrong reason:
+
+- The test runs pnpm with an environment of its own, without `XDG_RUNTIME_DIR`. pnpm then put its locks where the agents'
+  sandbox does not let it write, so its install failed. pnpm only warned about that and ran the script, which is what the
+  test expected.
+- A real agent call has that variable and a lock folder where it may write, so nothing there stops the install. (Shown
+  with pnpm in throwaway projects, not in a live session.)
+- The first CI run of this branch came with the PR, after the review. CI has no such sandbox, so the test failed.
+- The report of the second review does not mention a script with a dependency missing, and this test was green.
+
+**Fixed (D35):**
+
+- **`verifyDepsBeforeRun: error`** in `pnpm-workspace.yaml`, which Manuel adds. pnpm then stops with
+  `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` and `Run "pnpm install"`. Tried next to `false`: both work after a frozen install, in
+  a worktree, with `CI=true`, with nested pnpm calls, and after files were touched or a script changed. `error` was
+  chosen because a missing dependency is noticed. A new worktree needs its frozen install before any script.
+- **A policy test requires that value**, and `approved-exceptions.json` has it.
+- **The guard asks (`G-R5-install`) when pnpm would not use that file** and runs a script or a program:
+
+  | What makes pnpm skip or replace the root's file (each tried on 12.30.1) | Guard |
+  |---|---|
+  | `--ignore-workspace` | Asks |
+  | A package that `packages:` does not list, with `-C`, `--dir` or `cd` | Asks |
+  | A folder outside the project, or one only known at run time | Asks |
+  | A `pnpm-workspace.yaml` in a package, when pnpm starts there | Asks |
+  | `--config.…`, `PNPM_CONFIG_…`, `npm_config_…` | Denied already. For `ignore-workspace` pnpm does not even read them |
+  | `updateConfig` in a `.pnpmfile.cjs` or `.pnpmfile.mjs` | A write to one asked already, and the post-check compares them |
+  | `.npmrc`, `package.json`, `pnpm-workspace.yml`, `~/.config/pnpm/config.yaml` | Nothing to do: they do not change this setting |
+
+- **The tests:** the same assertion with this setting, a second case that shows the install without it, and the table
+  above. A run of pnpm that the system blocks now fails the test, whatever it expects. With that, no other pnpm test
+  turned out to pass for the wrong reason.
+- **For every test from now on:** a test that expects something not to happen also needs a case where it does happen.
 
 ### B3. `.env` created mid-session
 
@@ -956,6 +997,7 @@ effect without it.
 | D32 | (2026-12-30) Starting Claude Code from an agent is denied, except `--version` and `--help` |
 | D33 | (2026-12-30) **The proof against GitHub's main (`post/github.ts`) and the install approvals (D29) are frozen:** no new features. Their worth is reviewed after phase 3 |
 | D34 | (2026-12-30) H7, H9, H10 and what remains of H16 must close before any parallel or unattended run (section 12) |
+| D35 | (2026-12-30) `verifyDepsBeforeRun: error` in `pnpm-workspace.yaml`, required by a policy test: pnpm's default installs before every script. The guard asks when a pnpm command that runs a script or a program would not use that file. Before the first pilot, the guard must not depend on the setting (H29) |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -999,7 +1041,8 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | (done 2026-12-30 by Manuel, `d82bcf5`) **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
 | 2b-2.8 | (passed 2026-12-30, results in section 4. So did the short list at the end of the runbook, repeated after the guard-sync of its fixes) Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
-| 2b-2.8b | (done 2026-12-30) The fixes of the second review: D30 to D32, section 4. Then, by Manuel: guard-sync, the credential files in `settings.json`, and part 14 of the runbook (results in section 4). The repeated review met criterion (c) | For the last three |
+| 2b-2.8b | (done 2026-12-30) The fixes of the second review: D30 to D32, section 4. Then, by Manuel: guard-sync, the credential files in `settings.json`, and part 14 of the runbook (results in section 4). The repeated review gave MET, and CI then found an unapproved install | For the last three |
+| 2b-2.8c | D35, section 4 "What CI found after the verdict". Then, by Manuel: guard-sync and the setting in `pnpm-workspace.yaml`. Then the review again, for unapproved installs | For guard-sync and the setting |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ### Step 2b-2.7: what Manuel applies
@@ -1142,10 +1185,10 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 
 - **Criterion (c), 2026-12-30: not met yet.** The second review found F1 (High). It is fixed (section 4, "After the
   second independent review"), but the fix is not installed, and the criterion asks for the review to be repeated.
-- **Criterion (c), 2026-12-30, after the repeat: met** (tip `d7d9d9d`). No finding is Critical or High: there is no
-  way for an agent, or a program it runs in the sandbox, to reach `main`, Manuel's tokens or the App key, the
-  supply-chain settings or an unapproved install, or the agents' permissions, hooks, guard or tripwire. The residual
-  risks are Medium or Low (H22 to H26). The report is kept outside the repository.
+- **Criterion (c), 2026-12-30: not met until the repeat review.** The repeat of that day (tip `d7d9d9d`) gave MET, with
+  Medium and Low residual risks only (H22 to H26; the report is kept outside the repository). The first CI run of the PR
+  then found an unapproved install that nobody had seen (section 4, "What CI found after the verdict"). It is fixed
+  there (D35). The review is repeated for unapproved installs before the PR is merged.
 - **A1b (untracked-file detection) is deferred.** It is decided again before any unattended
   night run, at the close of phase 4.
 - **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
@@ -1203,6 +1246,7 @@ in any case. It asks for none of the rest before phase 2 closes.
 | H26 | (Repeat review, R5) The background mark is per session, so a background process of one session is not compared at the end of a turn of another session that runs at the same time. Matters for parallel runs | Low: one interactive session today |
 | H27 | A change to `settings.local.json` that only adds sandbox denies (`sandbox.filesystem.denyRead` or `denyWrite`) trips as if it allowed more. Read in the code (`post/compare.ts`) | Low |
 | H28 | The sandbox hides paths of the home folder one by one, so a folder created there later can be read by default. Deny the whole home folder and allow only what is needed. That needs `allowRead`, which the policy tests reject today, so the change is Manuel's, with the baseline. **Before any parallel or unattended run** | Medium |
+| H29 | The guard does not check that `verifyDepsBeforeRun` is set. This repository has it, and a policy test here requires it; another project has neither, and there `pnpm test` can install without an ask. **Before the first pilot,** the guard must treat pnpm scripts and `pnpm exec` as installs when the setting is missing or has another value than `error` or `false` | High in a project without the setting; none here |
 
 **H19: why naming a test file asks and its folder does not (2026-12-30).** The guard reads the text of a program
 only when the command names exactly one file (`testTargets` in `shell/analyze.ts`). For a folder or a pattern it checks

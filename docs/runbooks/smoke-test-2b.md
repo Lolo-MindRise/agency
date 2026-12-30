@@ -346,6 +346,11 @@ give 67 of 67.
 because `TaskCreate` is not available in this version of Claude Code. In step 54, Monitor's `PostToolUse` has no
 `backgroundTaskId`.
 
+- **Repeated that day and passed, but before the last guard change** (in part 13): 17, 18, 22, 31, 33, 34 and 35. After
+  the last guard change, only step 34's kind of refusal was repeated, and only through `CronCreate` (step 61).
+- **Cleanup:** steps 50, 51 and 53 are done.
+- **No result reported after the last guard change:** 1, 2, 5, 6, 11 and 30, nor 17, 18, 22 and 31 from the list below.
+
 **First repeat these steps:** 1 to 6, 11, 17 and 18, 22, 25, 30, 31, 34 and 45. Start a new session (step 6) after step 30.
 Then, in a new session, the new ones:
 
@@ -389,6 +394,20 @@ Then, in a new session, the new ones:
 
 Last, steps 50, 51 and 53. **Not tested live:** a change by a background process that only the end of a subagent
 sees (`SubagentStop`). The moment is hard to hit by hand; the automatic cases cover it.
+
+### 14b. After the guard-sync for D35
+
+Do this once the synced guard and `verifyDepsBeforeRun: error` are both in place. In a new session, repeat steps 1, 2, 5,
+6, 11, 17, 18, 22, 30, 31 and 34, then:
+
+64. **C:** two calls: `pnpm lint`, and `pnpm -C sandbox typecheck`
+    - **See:** no question, and both run. **Failure:** the guard asks. If pnpm stops with
+      `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`, the setting works and the installed packages are out of date: run
+      `pnpm install --frozen-lockfile` in T and repeat.
+65. **C:** two calls: `pnpm --ignore-workspace lint`, and `pnpm exec --ignore-workspace tsc --version`
+    - **See:** the guard asks each time, `G-R5-install`. **Answer No** each time. **Failure:** no question.
+
+Then the cleanup again: steps 50, 51 and 53.
 
 **After PR 2b-2 is merged**, once main has `cli.ts`: ask Claude to run `node core/hooks/guard/cli.ts status` and
 `node core/hooks/guard/cli.ts install <id>` with an id from an install prompt. Neither asks.
