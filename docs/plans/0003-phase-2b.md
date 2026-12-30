@@ -649,6 +649,28 @@ Further hardening is listed in section 12 and not built.
 | Dependencies | every package and Action listed in `docs/dependencies.md` |
 | Supply chain | every N1 key and value in the workspace files listed in `approved-exceptions.json` |
 
+**As built (2b-2.4, 2026-12-30).** Code in `tests/policy/`; each check also runs on altered copies that it
+must reject. What differs from the table, all approved by Manuel on 2026-12-30:
+
+- **The tests describe the final state**, so eight are red until step 2b-2.7, with no skip and no todo:
+  `settings: PostToolUse entry`, `settings: PostToolUseFailure entry`, `settings: Interrupt entry`,
+  `settings: Stop entry`, `settings: SubagentStop entry`, `settings: bypass mode is disabled`,
+  `guard.json: guard-sync is protected except --check` and `installed guard equals a fresh build`. No PR
+  while any is red.
+- **Sandbox:** the network allowlist holds nothing outside the baseline (empty: the domains are in Manuel's
+  user settings), and no other network option is set. PreToolUse and SessionStart are pinned exactly too.
+- **`onFailure: "block"`** is only on PreToolUse, PostToolUse and PostToolUseFailure. The events that end a
+  turn have none, because it has no effect there; they run `guard.sh turn-end` (step 2b-2.7).
+- **`env`** is pinned exactly, and `GH_CONFIG_DIR` is in it: `/run/agency-gh`, since the App.
+- **Installed guard:** the test imports the build and compare functions, builds in a temporary folder and
+  never writes under `.claude/`. It does not run `guard-sync`.
+- **What else can extend Claude Code** (new): no `.mcp.json`, plugin or marketplace outside the baseline, at
+  any depth, and no agent, skill or command that declares hooks, MCP servers, a permission mode,
+  `allowed-tools`, an inline command, or a field that nobody has looked at.
+- **CODEOWNERS** is pinned: a later line there can take Manuel's review away.
+- **`git push` options:** that test never skips. It fails only on an option that the table lacks.
+- **Coverage map:** `tests/guard/requirements.json` names the policy tests, and a test checks that they exist.
+
 - **Style (D14):** supersets for deny lists, exact values for booleans and hook entries.
   Stricter changes pass without touching the baseline (`tests/policy/baseline.json`).
 - **How Manuel makes a legitimate change:** he edits `settings.json` or `guard.json`
@@ -849,12 +871,139 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.1 | (closed 2026-12-29) A3 `cli.ts`, A2 tripwire check in PreToolUse; D7: agents may run `guard-sync --check` and `cli.ts status` | No |
 | 2b-2.2 | (closed 2026-12-29; further ideas go to section 12) A1 post mode: snapshots, protected and guarded sets, N2, background rule, trip, `Interrupt`; the asks on git plumbing (D18); B1 | No |
 | 2b-2.3 | (deferred: A1b and its cost gate, section 11) | — |
-| 2b-2.4 | Policy tests (they also fail on a `PermissionRequest` hook in the project settings, D29), `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) fails in CI, instead of skipping, on a git newer than 2.53 | No |
-| 2b-2.5 | `G-R2-env` asks on `GH_*` token variables; `cli.ts status` checks `GH_CONFIG_DIR` | No |
+| 2b-2.4 | (built 2026-12-30, "As built" in section 5) Policy tests (they also fail on a `PermissionRequest` hook in the project settings, D29), `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) runs with any git version. Also `.mcp.json`, protected like the settings (H15) | No |
+| 2b-2.5 | (built 2026-12-30) `G-R2-env` asks on `GH_*` token variables. That was there already, except for a command that **removes** `GH_CONFIG_DIR`, after which gh uses Manuel's own login: `unset`, `env -u`, `env -i`, `export -n`, `exec -c`, a builtin that gives it another value, and `sudo`, `doas` and login shells. Behind it, the sandbox denies reading `~/.config/gh`. `cli.ts status` checks `GH_CONFIG_DIR` in both settings files and in the session | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
-| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **Manuel decides D24 with its results** | **Yes** |
+| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results** | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
+
+### Step 2b-2.7: what Manuel applies
+
+The policy tests already describe this state, so eight of them are red until it is applied.
+
+1. Commit everything, and **close every Claude Code session of this project**. With the new guard and no
+   post hooks, a call never reports its end, and the next change to the settings would trip.
+2. In a terminal: `node scripts/guard-sync.ts`. This comes before the edits, because the guard installed
+   today denies every call when `guard.json` has a key that it does not know (`exceptFirstArg`).
+3. In `.claude/settings.json`, add to `permissions`:
+
+   ```json
+   "disableBypassPermissionsMode": "disable"
+   ```
+
+   and to `hooks`, after `PreToolUse`:
+
+   ```json
+   "PostToolUse": [
+     {
+       "matcher": "^(?!(?:Read|Grep|Glob)$)",
+       "hooks": [
+         {
+           "type": "command",
+           "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh post",
+           "timeout": 20,
+           "onFailure": "block"
+         }
+       ]
+     }
+   ],
+   "PostToolUseFailure": [
+     {
+       "matcher": "^(?!(?:Read|Grep|Glob)$)",
+       "hooks": [
+         {
+           "type": "command",
+           "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh post",
+           "timeout": 20,
+           "onFailure": "block"
+         }
+       ]
+     }
+   ],
+   "Interrupt": [
+     {
+       "hooks": [
+         {
+           "type": "command",
+           "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+           "timeout": 20
+         }
+       ]
+     }
+   ],
+   "Stop": [
+     {
+       "hooks": [
+         {
+           "type": "command",
+           "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+           "timeout": 20
+         }
+       ]
+     }
+   ],
+   "SubagentStop": [
+     {
+       "hooks": [
+         {
+           "type": "command",
+           "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+           "timeout": 20
+         }
+       ]
+     }
+   ]
+   ```
+
+4. In `.claude/agency/guard.json`, the first protected command becomes:
+
+   ```json
+   { "kind": "node-script", "path": "scripts/guard-sync.ts", "exceptFirstArg": "--check" }
+   ```
+
+5. `pnpm test:policy`: all green. Then start Claude Code and begin the smoke test (2b-2.8).
+
+**`turn-end` (Manuel, 2026-12-30):** `Interrupt`, `Stop` and `SubagentStop` run the post-check through a
+mode of their own. When the guard itself fails there, the wrapper sets the tripwire and exits 1. Exit 2
+would send Claude back to work, and `onFailure` has no effect on those events.
+
+**First check of the smoke test:** the matcher `^(?!(?:Read|Grep|Glob)$)` works in Claude Code, whose
+documentation does not mention lookaheads. With one Bash call, one Edit and one Read,
+`node core/hooks/guard/cli.ts status` must show no open call after the Bash call and after the Edit (the
+post-check ran), and `/hooks` must list the entry. If a call stays open, the post-check did not run: stop
+and roll back.
+
+### Rollback of step 2b-2.7
+
+For when every call is denied, or the smoke test fails. It returns the guard, `settings.json` and
+`guard.json` to what `main` had before phase 2b-2 (`bb9ef0c`). The three go together: main's guard denies
+every call if `guard.json` has a key that it does not know. Manuel runs it in his own terminal, **with
+every Claude Code session of the project closed**. It uses no part of the installed guard and no network.
+
+```bash
+cd ~/own/agency
+node core/hooks/guard/cli.ts reset
+rm -r .claude/hooks/agency-guard
+git restore --source=bb9ef0c --staged --worktree -- .claude/hooks/agency-guard .claude/settings.json .claude/agency/guard.json
+git diff --stat bb9ef0c -- .claude/hooks/agency-guard .claude/settings.json .claude/agency/guard.json
+node core/hooks/guard/cli.ts status
+```
+
+- `reset` prints what tripped: keep that text. `git diff` must print nothing, and `status` must say
+  `Tripwire: not set`.
+- If `reset` fails, this moves the guard's whole state away and clears the tripwire with it. Nothing is
+  deleted, and the repeat locks and approved installs start from zero:
+
+  ```bash
+  mv ~/.local/state/agency-guard ~/.local/state/agency-guard.before-rollback
+  ```
+
+- The rollback leaves `settings.local.json` alone. If `git diff` is clean and calls are still denied, look
+  there. The eight policy tests are red again afterwards.
+- **Tested on 2026-12-30** in a clone in the scratchpad with its own home folder, with these commands
+  read from this file: after a trip, with a guard that crashes, with a `guard.json` that is not valid,
+  with the changes committed, and with a `cli.ts` that does not run.
 
 ## 11. How phase 2 closes (Manuel, 2026-12-28)
 
@@ -877,7 +1026,7 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard and passed in silence.
 Decided by Manuel on 2026-12-29: H1 to H4 are built (H1 and H3 together at install time, D29; H2 and H4,
 D27 and D28). H5 to H8 stay here, and the second review judges them. H9 to H14 were found while building
-D29; none of them is built.
+D29; none of them is built. H15 to H17 were found while building the policy tests; Manuel had H15 built.
 
 | # | Gap | Severity |
 |---|---|---|
@@ -895,6 +1044,9 @@ D29; none of them is built.
 | H12 | pnpm's settings outside the project (`~/.npmrc`, `~/.config/pnpm`) are not compared | Low: agents cannot write there |
 | H13 | Nothing in the hook input says who answered a prompt. The policy test covers a `PermissionRequest` hook in the project settings, not one in Manuel's user settings, an installed mod, or a program that hosts Claude Code | Low: agents cannot write there |
 | H14 | An approval of an install cannot be withdrawn with a command: Manuel has to delete its line in `installs.log` | Low |
+| H15 | `.mcp.json`, which starts programs in every session, was denied to the edit tools only. A shell write passed, and so did a change during a call, between calls and between sessions (confirmed in a scratch clone, 2026-12-30). The sandbox does put a placeholder there for Bash | Medium. **Built (2026-12-30):** a shell write asks, a change during a call trips in every checkout, and a change between calls or sessions warns |
+| H16 | `.claude` folders below the root (`sandbox/.claude/skills`), which Claude Code also reads, and a `.mcp.json` there. For the folders, the guard passes edit tools and shell writes; the post-check looks at neither. The `Edit(**/.claude/...)` rules stop the edit tools, but the sandbox paths in `settings.json` are only those of the root. The policy tests reject such files once they are in git | Medium |
+| H17 | In the main checkout the post-check compares `settings*.json`, `hooks` and `agency`, not `agents`, `skills`, `commands` or `workflows`. The guard asks on a shell write there, and the sandbox and the `Edit` rules deny it | Low |
 
 **What counts as approved: decided on 2026-12-29, option A, with the conditions in D29.** Manuel's first
 condition was that "the guard asked and it ran" proves his approval and that nothing else can slip in.
