@@ -500,7 +500,7 @@ D22 to D26 (section 9) come from that review.
 
 | # | What | Why |
 |---|---|---|
-| 1 | **Only a call that the guard asked about** and that has no post event is compared by the rule for changes **between calls**: it warns, and trips only with a background process. Every other call without a post event trips (below) | Manuel can refuse it and change a setting himself, and no event tells that from a call that he approved and that was then cut off. **Decided in the smoke test (D24)** |
+| 1 | (changed on 2026-12-30, D24) **Only a call that Manuel refused in the main session** is not compared: `Interrupt` with `reason=permission_denied`, when it is the only open call of the main agent in that prompt and the guard had asked about it. What changes after that follows the rule for changes **between calls**. Every other call without a post event trips (below), also one that the guard asked about | A refused call never ran, and he may change a setting after it |
 | 2 | A protected file that now matches main **on GitHub** warns (below) | Manuel pulls main in his terminal while a call runs |
 | 3 | In a worktree, a `.claude` file that matches the main checkout passes; one that matches the worktree's `HEAD`, or that disappears, warns | `git switch` and `merge` in a worktree, and git creating or removing one. No session loads those files |
 | 4 | (withdrawn on 2026-12-29: any setting in `settings.local.json` that allows more trips, below) | Manuel never uses "don't ask again" |
@@ -524,7 +524,10 @@ D22 to D26 (section 9) come from that review.
   guard does not need to know. A call is over, and what Manuel changes later is not held against it, once a
   check found nothing and one of these holds: its Claude Code process is gone; the main agent is at another
   prompt; the turn ended (Interrupt, Stop, SubagentStop). `Stop` and `SubagentStop` are new events for
-  `guard.sh post`, and need their entries in 2b-2.7.
+  `guard.sh post`, and need their entries in 2b-2.7. **Since 2026-12-30** a call is also over when its turn ends
+  while the tripwire is set, and at `reset` when its Claude Code process is gone. An `Interrupt` closes only the
+  main agent's calls: a subagent has the same prompt, but goes on. A call that is over no longer counts in
+  `status` or in any comparison. Its snapshot stays for one day, for a post event that comes late.
 - **A match with main (`post/github.ts`).** Nothing in `.git` proves it, because a program can write there.
   The guard takes the repository's name from `guard.json` as it was before the change, asks GitHub over a
   fixed HTTPS address which commit main is at, with every git setting and variable switched off, and
@@ -533,8 +536,8 @@ D22 to D26 (section 9) come from that review.
   matches the local `origin/main` warns, and a protected file trips. While a warning about `guard.json`
   is not acknowledged, nothing counts as a match.
   **GitHub is asked only when a protected file or a supply-chain setting changed**, never for an ordinary
-  call (tested in `post.test.ts`). The exceptions are `guard-sync.ts --check` and `cli.ts status` run by an agent
-  (D7), where the guard has to know that the script is the one on main, and an install with pnpm (D29).
+  call (tested in `post.test.ts`). The exceptions are `guard-sync.ts --check`, `cli.ts status` and `cli.ts install <id>`
+  run by an agent (D7), where the guard has to know that the script is the one on main, and an install with pnpm (D29).
 - **Installs wait for an open supply-chain warning (`G-N2-unacknowledged`, D22).** While one is not
   acknowledged, every install asks, also `pnpm install --frozen-lockfile`, `ci`, `fetch` and `prune`, and
   the message names the warning ids. So a setting that matches only a commit made under `HEAD` still warns
@@ -551,7 +554,7 @@ D22 to D26 (section 9) come from that review.
     integrity, source or URL; then new packages that do not simply come from the registry. After that:
     packages added, removed and with another version, scripts, settings, patches, manifests. A group that
     does not fit is a count, and scripts, settings and patches get their room before the lists of packages.
-    `cli.ts install <id>` prints everything and changes nothing; when an agent runs it, the guard asks (D7,
+    `cli.ts install <id>` prints everything and changes nothing; an agent may run it like `status` (D7,
     below). The guard keeps the list for a week. If not even the marked ones fit, the prompt says how many are missing, and the answer
     approves nothing.
   - **An install must be the only thing in its call** that can change a file, or it asks and nothing is
@@ -580,8 +583,8 @@ D22 to D26 (section 9) come from that review.
   `node .claude/hooks/agency-guard/guard/cli.js status` pass, as the first command of the call, in the main
   checkout, and only while that file is the one on GitHub's main. `status` compares the variable's value with
   the expected path; it opens nothing in that folder and starts no program (tested in `post.test.ts`). **Main has
-  no `cli.ts` until PR 2b-2 is merged, so until then it asks.** `cli.ts install <id>` asks for the same reason and
-  is not part of the exception: Manuel decides.
+  no `cli.ts` until PR 2b-2 is merged, so until then it asks.** **`install <id>` passes under the same condition
+  (Manuel, 2026-12-30)**, with exactly one id of ten hexadecimal digits, as the guard writes it in the prompt.
 - `cli reset` and `cli ack` are protected in every project and every worktree, without an entry in
   `guard.json`.
 
@@ -597,8 +600,10 @@ D22 to D26 (section 9) come from that review.
 | A subagent is ended by `continue: false` | Yes | The tripwire is already set |
 | The post hook dies: before its mark, or after it | Yes, by using up the memory | Trips as unfinished, or as hung (D16) |
 | Claude Code's auto mode, a deny rule or another hook denies the call, so it never ran | Yes | Looks the same as the cases above. `Stop` closes it. Before that, a change by Manuel trips |
-| **Manuel refuses a call that the guard asked about, or approves it and it is then cut off** | The cutting off, yes | **The two look the same: warns** (item 1) |
-| Esc | No | `Interrupt` compares at once, and trips (D16) |
+| **Manuel refuses, with No or Esc, a call of the main session that the guard asked about** | No | `Interrupt` with `reason=permission_denied`: the call is over and is not compared (D24, item 1) |
+| **The same in a subagent** | No | No event says so. A protected change before the subagent ends trips; `SubagentStop` closes the call (D24) |
+| **He approves it and it is then cut off** | Yes | Trips, like a call that was not asked about (D24) |
+| Esc during a running call | No | `Interrupt` with `reason=stop` compares at once, and trips (D16) |
 
 **What still trips, by design.** Manuel should avoid these while agents work, or run `reset` after them:
 
@@ -609,6 +614,8 @@ D22 to D26 (section 9) come from that review.
 - anything that makes `settings.local.json` allow more, at any time, "don't ask again" included;
 - changing a protected file after refusing, in Claude Code's own prompt, a call that the guard had let
   through, before Claude ends its turn;
+- changing one after refusing a call **of a subagent**, before that subagent ends (D24: Manuel accepts this rare
+  false trip);
 - pulling a main that deletes a protected file, or pulling protected files while GitHub does not answer,
   while a call runs;
 - an approved install in which pnpm itself writes `minimumReleaseAgeExclude` or `allowBuilds`;
@@ -633,7 +640,45 @@ folders.
 `additionalContext` for each event; the real order of Esc and a running post-check; whether Claude Code
 writes to `.git/config` when it creates an agent's worktree; which events fire when TaskStop stops a
 subagent, when a parallel call is cancelled, and when Manuel refuses a call (`Interrupt` with reason
-`permission_denied` may tell that from a call that was cut off).
+`permission_denied` may tell that from a call that was cut off). What the test answered is next.
+
+### Results of the live smoke test (step 2b-2.8, 2026-12-30)
+
+**Passed.** Manuel ran [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md) with the guard as enabled in `d82bcf5`.
+The facts below come from his notes and from the event log (187 events).
+
+- **How a call of the main session ends without a post event:** a refusal, with No or with Esc, gives
+  `Interrupt` with `reason=permission_denied`; cutting off a running call gives `reason=stop`. The event names no
+  call and no agent. No post event came after either.
+- **In a subagent a refusal leaves no event** for the call. The subagent's own `SubagentStop` followed.
+- **A call that a deny rule stops** leaves only its `PreToolUse`.
+- **Steps 25 and 26 are the same test:** the Agent tool has no foreground option. The subagent runs in the
+  background, and the `PostToolUse` of Agent comes before the subagent's first call.
+- **B3 is closed:** the sandbox hid a `.env` created during the session, before and after a restart.
+- **Installs (steps 36 to 41):** passed. Steps 39 to 41 were done again with `left-pad` 1.2.0. Repeating a
+  `pnpm add` approves the content that is there before it, which is correct (option A, section 12), so the
+  frozen install after it did not ask.
+
+**Still not known:**
+
+- **Which event TaskStop gives** (step 28). The guard tripped on the ToolSearch call that came before it. The step
+  could not have shown it in any case: its call changes a protected file at once, so every later call trips,
+  TaskStop too. It now uses a call that changes nothing.
+- **What happens to a parallel call when another one fails** (step 29). The second call started only after the first
+  had failed, and ran to its normal end.
+
+**The 12 open calls in `status`.** All 12 belonged to closed sessions and were already marked as ended. The guard
+kept the files for 7 days, and `status` counted files.
+
+- **Could one of these cause a false trip? No:** a call marked as ended was never compared again.
+- **They could hide a change.** For one hour, a refused or ended install still counted as "another call that
+  Manuel was asked about", so a change to `packageManager` or `engines` by another call warned instead of
+  tripping.
+- **Calls that were never marked could cause a false trip:** when their turn ended while the tripwire was set, or
+  when Claude Code died and Manuel ran `reset`. If he then changed a setting, the next call tripped.
+
+The count, the hidden change and the false trips are fixed, with cases that failed first ("Calls without a post
+event", above).
 
 **Limits that stay:** a program can still build a commit under `HEAD` or `MERGE_HEAD`, and a supply-chain
 change that matches it warns instead of tripping (D18), so installs then ask (D22); a private repository
@@ -644,6 +689,8 @@ Further hardening is listed in section 12 and not built.
 
 - A live test in step 2b-2.8. If readable, ADR-0002's known limits and the README say to
   restart the session after creating a `.env`. If hidden, the limit is closed.
+- **Closed on 2026-12-30: hidden.** `grep -r` got "Permission denied" on a `.env` created during the session, before
+  and after a restart, and `cat` was denied. ADR-0002's known limits still call this untested.
 
 ## 5. Policy tests (PR 2b-2, `pnpm test:policy` in `verify`)
 
@@ -798,7 +845,7 @@ effect without it.
 5. **The guard reads text only:** commands built at run time reach the sandbox.
 6. **Outside scope:** Manuel's `!` commands, other settings sources (`--settings`, a session
    started inside a worktree), hooks, MCP servers, and bypass mode until D11 is verified.
-7. **Files inside ignored folders, and a `.env` created mid-session if B3 finds it readable.**
+7. **Files inside ignored folders.** (A `.env` created mid-session is hidden: B3, closed on 2026-12-30.)
 8. **R6, and CI status before agent merges into `integration/**`:** phase 3. `gh pr merge`
    keeps asking until then.
 
@@ -822,7 +869,7 @@ effect without it.
 | D4 | The tripwire covers the whole project: all sessions, subagents and new sessions |
 | D5 | §10.2.1's blanket `.claude/**` CI failure is replaced by baseline checks and the installed-guard check |
 | D6 | `yaml` for the workflow policy tests, pinned to an exact version, with its `docs/dependencies.md` entry |
-| D7 | Agents may run `guard-sync --check` and `cli.ts status` (extended on 2026-12-29). Not in effect until PR 2b-2 is installed (steps 2b-2.1 and 2b-2.7): until then the guard denies agents every guard-sync call, `--check` included |
+| D7 | Agents may run `guard-sync --check`, `cli.ts status` (extended on 2026-12-29) and `cli.ts install <id>` (2026-12-30). Not in effect until PR 2b-2 is installed (steps 2b-2.1 and 2b-2.7): until then the guard denies agents every guard-sync call, `--check` included |
 | D8 | ADR-0002: "Accepted (2026-12-24)", in effect only once PR 2b-2 and the GitHub App with a required review are both in place (changed 2026-12-28; it was the repo-scoped credential) |
 | D9 | A pnpm command pnpm does not know is treated as a script run |
 | D10 | A bare `pnpm ci` passes |
@@ -834,7 +881,7 @@ effect without it.
 | D16 to D21 | Approved on 2026-12-29, with changes to D16 and D18. The full text is in the table of section 4, "Changes to the design after the spike" |
 | D22 | (2026-12-29) While a supply-chain warning is not acknowledged, every install asks, a bare frozen one included (narrows D10), and names the warning ids. D18 stays |
 | D23 | (2026-12-29) Changes to `settings.json`, the guard or the hooks between two sessions warn, unless they match GitHub's main |
-| D24 | (2026-12-29) A call that the guard asked about and that has no post event **warns for now**. Decided in the smoke test (2b-2.8), before phase 2 closes: if Claude Code reports a refusal, the rest can trip |
+| D24 | (2026-12-29, **decided on 2026-12-30**) A call that the guard asked about, with no end event and a protected change, **trips**. In the main session `Interrupt` with `reason=permission_denied` marks it as refused, so it does not. In a subagent no event reports a refusal, so it trips too: Manuel accepts the rare false trip. Until then it only warned |
 | D25 | (2026-12-29) Private repositories need a credential for the question which commit main is at. It must exist before the first pilot |
 | D26 | (2026-12-29) The `Stop` and `SubagentStop` entries are part of the `settings.json` changes of 2b-2.7 |
 | D27 | (2026-12-29, H2) `verifyDepsBeforeRun` is an N1 key: denied in edits, flags and variables, and a change to it trips |
@@ -881,8 +928,8 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.4 | (built 2026-12-30, "As built" in section 5) Policy tests (they also fail on a `PermissionRequest` hook in the project settings, D29), `approved-exceptions.json`, `yaml`, `test:policy` in `verify`, coverage map; the `git push` table test (`options.test.ts`) runs with any git version. Also `.mcp.json`, protected like the settings (H15) | No |
 | 2b-2.5 | (built 2026-12-30) `G-R2-env` asks on `GH_*` token variables. That was there already, except for a command that **removes** `GH_CONFIG_DIR`, after which gh uses Manuel's own login: `unset`, `env -u`, `env -i`, `export -n`, `exec -c`, a builtin that gives it another value, and `sudo`, `doas` and login shells. Behind it, the sandbox denies reading `~/.config/gh`. `cli.ts status` checks `GH_CONFIG_DIR` in both settings files and in the session | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
-| 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
-| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
+| 2b-2.7 | (done 2026-12-30 by Manuel, `d82bcf5`) **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
+| 2b-2.8 | (passed 2026-12-30, results in section 4. The fixes that came out of it need a guard-sync and the short list at the end of the runbook) Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ### Step 2b-2.7: what Manuel applies
@@ -1034,7 +1081,7 @@ Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard an
 Decided by Manuel on 2026-12-29: H1 to H4 are built (H1 and H3 together at install time, D29; H2 and H4,
 D27 and D28). H5 to H8 stay here, and the second review judges them. H9 to H14 were found while building
 D29; none of them is built. H15 to H17 were found while building the policy tests; Manuel had H15 and
-H16 built. H18 was found while building H16.
+H16 built. H18 was found while building H16. H19 and H20 come from the smoke test and are not built.
 
 | # | Gap | Severity |
 |---|---|---|
@@ -1043,7 +1090,7 @@ H16 built. H18 was found while building H16.
 | H3 | Supply-chain settings that changed between two sessions are not reported, so installs do not ask either | Medium. **Built (D29):** still not reported, but the next install asks and names them |
 | H4 | `.git/config` that changed between two sessions is not reported (`core.hooksPath`, `url.insteadOf`, a credential helper) | Medium. **Built (D28)** |
 | H5 | In a worktree, protected files that match its own `HEAD` warn instead of tripping, and a program can build that commit. No session loads them today | Low |
-| H6 | Off Linux the guard cannot tell whether a Claude Code process is gone, so it counts as gone and its open call is judged only once | Low: agents run on Linux |
+| H6 | Off Linux the guard cannot tell whether a Claude Code process is gone, so it counts as gone and its open call is judged only once. Since 2026-12-30 `reset` there also closes calls that still run | Low: agents run on Linux |
 | H7 | A program that a script starts can run an install itself, and the guard sees only the script (a known limit of any check on commands). So D22 does not reach it | Medium |
 | H8 | A git older than 2.32 ignores the variable that switches the home folder's settings off for the question to GitHub | Low: 2.53 is installed |
 | H9 | The check of an install compares the text of the lifecycle scripts, not the files they start. With `"postinstall": "node scripts/setup.mjs"` on main, a program can change `scripts/setup.mjs`, and the frozen install passes and runs it. In Manuel's own terminal that is outside the sandbox. This repository has no such script today | Medium: decide before a project has one |
@@ -1056,6 +1103,22 @@ H16 built. H18 was found while building H16.
 | H16 | `.claude` folders below the root (`sandbox/.claude/skills`), which Claude Code also reads, and a `.mcp.json` there. For the folders, the guard passes edit tools and shell writes; the post-check looks at neither. The `Edit(**/.claude/...)` rules stop the edit tools, but the sandbox paths in `settings.json` are only those of the root. The policy tests reject such files once they are in git | Medium. **Built (2026-12-30), below** |
 | H17 | In the main checkout the post-check compares `settings*.json`, `hooks` and `agency` of the root `.claude`, not its `agents`, `skills`, `commands` or `workflows`. The guard asks on a shell write there, and the sandbox and the `Edit` rules deny it | Low. **Phase 3 must decide who may edit skills and agents:** the roles are skills, so either agents may change them on a branch and Manuel's review is the check, or only Manuel may and they are compared like the settings |
 | H18 | A worktree's own `.claude/skills` lies below the root too (`.claude/worktrees/<name>/.claude`). Claude Code loads skills from a folder once Claude works on files there, so item 3 of "As built" in section 4 ("no session loads those files") may not hold for skills. During a call a change there trips, but one that matches the worktree's `HEAD` only warns, and a program can build that commit. Between two sessions it is not reported. Read in the documentation, not tried | Low: decide with H17 |
+| H19 | `node --test <file>` asks when the text of that file names a token folder or starts programs. `node --test <folder>`, a pattern, a bare `node --test` and a package script that uses them pass, although they run the same code. **More below** | Medium |
+| H20 | `Interrupt` does not name the refused call. If Manuel approves a call that the guard asked about, and in the same message refuses one that has no snapshot (Read, Agent, a question to him), the approved one counts as refused. A protected change it made then warns at the next call instead of tripping | Low: it needs both answers in one message |
+
+**H19: why naming a test file asks and its folder does not (2026-12-30).** The guard reads the text of a program
+only when the command names exactly one file (`testTargets` in `shell/analyze.ts`). For a folder or a pattern it checks
+only that it lies in the repository and that the same command does not write there. It does not look up which files
+Node would run, so it reads none of them. The question is about the text, not about a greater risk: **the folder form
+is the gap, not a safer way to run the tests.** An agent can put a test file that would ask into a folder and run the
+folder without a question.
+
+- **What still holds:** the sandbox, the post-check, and the required review on `main`. The text check is also easy to
+  get around in a named file (ADR-0002, known limits), so this gap makes something easier that was already possible.
+- **Not adopted (Manuel, 2026-12-30):** running folders instead of named files to avoid the questions.
+- **Two ways to close it, for Manuel to decide:** (1) read every file that the folder or pattern would run, and ask
+  as for a named one; in this repository `pnpm test:guard` would then ask every time. (2) The same, but a test file
+  equal to the one on GitHub's main passes, named or not. That removes most of the questions too.
 
 **H16 as built (2026-12-30).** Code: `agentfiles.ts`, `rules/context.ts`, `post/snapshot.ts`.
 

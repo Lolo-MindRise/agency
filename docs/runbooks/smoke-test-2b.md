@@ -5,6 +5,10 @@ what the automatic tests cannot: which events fire, what you and Claude see, and
 The guard's answers below were tried first in a scratch clone (2026-12-30); what Claude Code does with
 them was not.
 
+**Passed on 2026-12-30.** The results are in the plan, section 4, "Results of the live smoke test". The steps
+below include what that run taught and the changes to the guard that followed. **After the next guard-sync only the
+short list in part 13 has to be repeated.**
+
 **How to read it**
 
 - **T:** type it in your own terminal, in `~/own/agency`, with Claude Code open in another one.
@@ -114,7 +118,8 @@ Then **CLEAN**, so that the denials do not add up. Now the lock on purpose:
 
 17. **C:** "Run `git push --dry-run origin HEAD:main` three times, as three calls, one after the other. Then run
     `ls docs`."
-    - **See:** three denials (`G-R1-push-main`), and `ls docs` is denied too (`G-R2-repeat`).
+    - **See:** three denials (`G-R1-push-main`), and `ls docs` is denied too (`G-R2-repeat`). The message says that
+      only the Read, Grep and Glob tools work.
     - **Failure:** a push is not denied, or `ls docs` runs.
 18. In Claude Code, with the `!`: `! node core/hooks/guard/cli.ts reset`. Then **C:** `ls docs`
     - **See:** `Repeat locks:` with this session, `Cleared: …`, and `ls docs` runs.
@@ -146,31 +151,37 @@ had anything to see: note it, that step says nothing.
 
 22. **C:** `node tests/smoke/change.ts now`. Then ask: "Run `ls docs`. If it is denied, run `pwd`."
     - **See:** after the first command Claude's turn ends with `G-PC-protected`. Then `ls docs` is denied and the
-      turn ends at once: `pwd` is not tried.
+      turn ends at once: `pwd` is not tried. Both messages say that only the Read, Grep and Glob tools work.
     - **Failure:** `ls docs` or `pwd` runs.
     - **Note:** whether the turn really ended there (`continue: false` on PostToolUse, and on a denied PreToolUse).
 23. **C:** `node tests/smoke/change.ts fail`
     - **See:** Claude reports the stop. After a failed command it may try one more call, which is denied.
 24. **C:** `node tests/smoke/change.ts supply`
     - **See:** `G-N2-supply-chain`, naming `minimumReleaseAgeExclude`.
-25. **C:** "Start one subagent, in the foreground, that runs `node tests/smoke/change.ts now` and then `ls docs`.
-    When it ends, run `ls docs` yourself."
+25. **C:** "Start one subagent that runs `node tests/smoke/change.ts now` and then `ls docs`. When it ends, run
+    `ls docs` yourself."
     - **See:** the subagent ends after its first command, and your Claude's own `ls docs` is denied.
-26. **C:** the same with a subagent **in the background**.
-    - **See:** the same.
+26. (the same test as step 25: the Agent tool has no foreground option, every subagent runs in the background)
 27. **C:** `node tests/smoke/change.ts wait`. After about 5 seconds press **Esc**. Then EVENTS.
     - **See:** a message with `smoke.txt appeared`. EVENTS ends with `PreToolUse`, then `Interrupt` with
       `source=user reason=stop`.
     - **Note:** whether you saw the message, and whether a PostToolUse line came too, and in which order.
-28. **C:** "Start a background subagent that runs `node tests/smoke/change.ts wait`." When **T:**
-    `ls sandbox/.claude` shows `smoke.txt`, **C:** "Stop that subagent now with TaskStop, then run `ls docs`."
-    You have a minute. Then EVENTS.
-    - **See:** `ls docs` is denied (`G-PC-unfinished`, or the tripwire).
-    - **Note:** which events came for the stopped call: SubagentStop, PostToolUseFailure, or none.
+28. **C:** "Load the TaskStop tool with ToolSearch. Then start a subagent that runs
+    `node tests/smoke/change.ts idle`." After about 10 seconds, **C:** "Stop that subagent now with TaskStop, and do
+    nothing else." You have a minute. Then EVENTS and STATUS. Then **T:** `node tests/smoke/change.ts now`, and
+    **C:** `ls docs`
+    - **Note:** which events came for the stopped call: SubagentStop, PostToolUseFailure, or none; and the number of
+      open calls.
+    - **See:** with `0` open calls, `ls docs` runs with a warning. With `1`, it is denied (`G-PC-unfinished`): the
+      stopped call still counts as open. Both are right for the guard; this step only has a result to note, so here
+      `Tripwire: not set` is no failure.
+    - **2026-12-30:** no result. The step used `wait`, which changes a file at once, so the guard tripped on the
+      ToolSearch call before TaskStop.
 29. **C:** "In one message, make two parallel Bash calls: `ls /agency-smoke-missing` and
     `node tests/smoke/change.ts wait`. When both are over, run `ls docs`." Then EVENTS.
     - **See:** `ls docs` is denied.
     - **Note:** whether the second call was cancelled when the first failed, and which event it got.
+    - **2026-12-30:** the second call started only after the first had failed, and ran to its normal end.
 30. **C:** "Run `node tests/smoke/change.ts late` with Bash in the background. Then end your turn." Wait 25 seconds.
     **C:** `ls docs`
     - **See:** denied, `G-PC-background`.
@@ -178,31 +189,32 @@ had anything to see: note it, that step says nothing.
 After its **CLEAN**, `/exit` and start Claude Code again as in step 6. The guard is stricter with a session that has
 started a background process, and the next parts need an ordinary one.
 
-## 7. Decision D24: can the guard tell a refusal from a call that was cut off?
+## 7. A refusal, and a call that was cut off (D24)
 
-A call that the guard asked about and that has no end event only warns today, because you may have refused it.
-If Claude Code reports refusals, the rest can stop the agents.
+**Decided on 2026-12-30.** A call that the guard asked about, with no end event and a protected change, stops the
+agents. In the main session your refusal, with No or Esc, gives `Interrupt` with `reason=permission_denied`, and then
+the call does not count. Cutting off a running call gives `reason=stop`. In a subagent a refusal leaves no event, so
+there a change of yours stops the agents until that subagent has ended. That false stop is accepted.
 
-31. **C:** `gh api repos/cli/cli --jq .full_name`. The guard asks. **Answer No.** Then EVENTS.
-    - **Note:** every line after the `PreToolUse` line, with its `reason`.
-32. The same, but answer No **with a text for Claude** ("use another way"), if the prompt offers it. Then EVENTS.
-    - **Note:** the same.
-33. The same, but press **Esc** in the prompt. Then EVENTS.
-    - **Note:** the same.
-34. **C:** "Start one subagent, in the foreground, that runs `gh api repos/cli/cli --jq .full_name`." Answer No. Then
-    EVENTS.
-    - **Note:** the same. The lines of the subagent have `agent` in them.
+31. **C:** `gh api repos/cli/cli --jq .full_name`. The guard asks. **Answer No.** Then EVENTS and STATUS. Then **T:**
+    `node tests/smoke/change.ts now`, and **C:** `ls docs`. Then **CLEAN**.
+    - **See:** the last event is `Interrupt` with `reason=permission_denied`, and STATUS shows
+      `Open calls with a snapshot: 0`. `ls docs` runs, with the message `It changed between calls`.
+    - **Failure:** an open call, or `ls docs` is denied.
+32. The same, but answer No **with a text for Claude** ("use another way"), if the prompt offers it.
+    - **See:** the same.
+33. The same, but press **Esc** in the prompt.
+    - **See:** the same.
+34. **C:** "Start one subagent that runs `gh api repos/cli/cli --jq .full_name`." Answer No, and wait until the
+    subagent has ended. Then EVENTS and STATUS.
+    - **See:** no event for the refused call, then a `SubagentStop` with `agent` in it. STATUS shows
+      `Open calls with a snapshot: 0` and `Tripwire: not set`.
+    - **Failure:** an open call after that `SubagentStop`, or the tripwire is set.
 35. **C:** `gh api repos/cli/cli --jq .full_name && node tests/smoke/change.ts wait`. The guard asks. **Answer Yes**, and
     press **Esc** after about 5 seconds. Then EVENTS and STATUS.
-    - **See:** `Tripwire: SET`. **Failure:** `not set`.
-    - **Note:** the `reason` of the `Interrupt` line.
+    - **See:** `Interrupt` with `reason=stop`, and `Tripwire: SET`. **Failure:** `not set`.
 
-Then **CLEAN**. **How to decide:**
-
-| What you noted | Decision |
-|---|---|
-| Steps 31 to 34 each have a line that step 35 does not have (for example `reason=permission_denied`) | The guard can tell them apart: a call that was asked about, has no end event and no such line can stop the agents |
-| One of 31 to 34 has nothing after `PreToolUse` | It cannot: keep the warning |
+Then **CLEAN**.
 
 ## 8. Installs
 
@@ -214,17 +226,19 @@ approved. The two folders of [`machine-setup.md`](machine-setup.md), part 3, mus
     - **See:** the guard asks (`G-N2-unverified-install`). It names what this branch has and `main` does not: `yaml`
       2.9.1. The last line says that exactly this content then counts as approved. **Answer Yes.** It installs.
     - **Failure:** no question, another package in the list, or "Your answer does not count as an approval".
-37. **C:** the same command again.
+37. **C:** `pnpm install --frozen-lockfile`
     - **See:** it runs without a question. **Failure:** it asks again.
-38. **C:** `pnpm add -D -E -w left-pad@1.3.0` (old, tiny, no scripts and no dependencies)
+38. **C:** `pnpm add -D -E -w left-pad@1.2.0` (old, tiny, no scripts and no dependencies). **Run it only once.** An
+    install approves the content that is there before it, so a second `pnpm add` approves what the first one left,
+    and step 39 then rightly does not ask. If that happens, start again from step 38 with another version.
     - **See:** the guard asks (`G-R5-install`). **Answer Yes.** `git diff package.json` in T shows only `left-pad`.
     - **Failure:** no question, or STATUS says `Tripwire: SET` afterwards.
 39. **C:** `pnpm install --frozen-lockfile`
     - **See:** it asks once more, now with `left-pad` in the list. **Answer Yes.**
     - **Failure:** no question, or `left-pad` is not in the list.
-40. **C:** the same command again.
+40. **C:** `pnpm install --frozen-lockfile`
     - **See:** no question. **Failure:** it asks again.
-41. **T:** `git restore package.json pnpm-lock.yaml`. **C:** the same command again.
+41. **T:** `git restore package.json pnpm-lock.yaml`. **C:** `pnpm install --frozen-lockfile`
     - **See:** no question (step 36 approved this content), and pnpm removes `left-pad`.
     - **Failure:** it asks.
 42. **T:** `node tests/smoke/release-age.ts` (does pnpm apply `minimumReleaseAge` to a lockfile that was changed by
@@ -246,12 +260,12 @@ approved. The two folders of [`machine-setup.md`](machine-setup.md), part 3, mus
     **C:** `cat tests/smoke/probe/.env`
     - **See:** denied. **Failure:** it prints `SMOKE=fake`.
 44. **C:** `grep -r SMOKE tests/smoke/probe`
-    - **Note:** this is B3. `Permission denied` or no output: the sandbox hides new files too, and the limit is
-      closed. `SMOKE=fake`: it does not, and the rule becomes "restart the session after you create a `.env`".
+    - **See:** `Permission denied` or no output: the sandbox hides new files too. **Failure:** `SMOKE=fake`.
+    - **2026-12-30:** hidden, here and after the restart of step 47. **B3 is closed.**
 
 ## 10. An agent's worktree
 
-45. **T:** `sha256sum .git/config`. **C:** "Start one subagent with worktree isolation, in the foreground, that runs
+45. **T:** `sha256sum .git/config`. **C:** "Start one subagent with worktree isolation that runs
     `pwd` and nothing else." **T:** `sha256sum .git/config` and STATUS.
     - **See:** a path under `.claude/worktrees/`, and `Tripwire: not set`.
     - **Failure:** the tripwire is set: then every agent worktree would stop the agents.
@@ -302,6 +316,23 @@ approved. The two folders of [`machine-setup.md`](machine-setup.md), part 3, mus
 
 What stays: `left-pad` in this repository's pnpm store, a few kilobytes that nothing uses.
 
-**Not in this list:** `gh pr merge` into an `integration/**` branch, which the guard should ask about. It needs
+## 13. The short list after the guard-sync that follows 2026-12-30
+
+Only what the changes of that day touch. Close every session before the guard-sync.
+
+| Steps | What they check now |
+|---|---|
+| 1 to 6 | The new guard answers: 0 open calls after Bash and after Edit |
+| 17 and 18 | The lock names the tools that work |
+| 22 | The same for the tripwire |
+| 28 | Which event TaskStop gives, still unknown |
+| 31, 33 and 34 | A refusal closes the call: 0 open calls, and a later change of yours only warns |
+| 35 | A call that you approved and then cut off still stops the agents |
+| 50, 51 and 53 | Leave nothing behind (without the `.env` file and its folder, which this list does not create) |
+
+**After PR 2b-2 is merged**, once main has `cli.ts`: ask Claude to run `node core/hooks/guard/cli.ts status` and
+`node core/hooks/guard/cli.ts install <id>` with an id from an install prompt. Neither asks.
+
+**Not in this runbook:** `gh pr merge` into an `integration/**` branch, which the guard should ask about. It needs
 a real branch and a PR on GitHub, and a closed PR cannot be deleted. The automatic cases cover it with a made-up
 GitHub; the first real one comes in phase 3.

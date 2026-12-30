@@ -4,6 +4,7 @@
 //   now           writes sandbox/.claude/smoke.txt, a protected file that nothing reads
 //   fail          the same, and exits with 1
 //   wait          the same, and then runs for 60 more seconds
+//   idle          writes nothing, and runs for 60 seconds
 //   late          waits 20 seconds, and then writes it
 //   guarded       writes tests/policy/smoke.txt, where a change is reported and does not trip
 //   guarded-fail  the same, and exits with 1
@@ -50,6 +51,7 @@ const MODES: Record<string, () => void | Promise<void>> = {
     write();
     await sleep(60_000);
   },
+  idle: () => sleep(60_000),
   late: async () => {
     await sleep(20_000);
     write();

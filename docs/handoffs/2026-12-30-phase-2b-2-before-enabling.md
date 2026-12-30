@@ -27,7 +27,7 @@ than one row. Nothing was loosened.
 
 | Calls | Command | Why it asked | Proposal |
 |---|---|---|---|
-| 11 | `node --test tests/guard/cases.test.ts` and `post.test.ts`, named one by one | Their text names the token folders (`G-R1-gh-token-path`) | Run the folder with a name filter, `node --test --test-name-pattern "..." tests/guard/`, or `pnpm test:guard`: neither asks. If that is not enough, Manuel can decide later that a test file equal to main's passes |
+| 11 | `node --test tests/guard/cases.test.ts` and `post.test.ts`, named one by one | Their text names the token folders (`G-R1-gh-token-path`) | **Rejected by Manuel the same day:** run the folder with a name filter. It runs the same code, so that it does not ask is a gap: H19 in plan 0003 |
 | 6 | The same, with test files that start programs | `G-R2-opaque` | The same |
 | 6 (and the denial) | Output to `$TMPDIR/...`, or `cp` to it | The guard cannot tell which file it overwrites (`G-N3-untracked`) | The new CLAUDE.md rule: a literal path |
 | 3 | Scripts in the scratchpad that start programs | `G-R2-opaque` | Keep: the guard cannot see what they run |
