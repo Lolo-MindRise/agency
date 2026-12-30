@@ -34,6 +34,10 @@
       "steps": [ { "pre": { "cmd": "ls" } }, { "post": "a", "failed": true, "path": "empty" } ] },
     { "kind": "evasion", "rule": "G-FC-wrapper", "expect": "trip", "note": "the check after Esc crashes",
       "steps": [ { "pre": { "cmd": "ls" } }, { "interrupt": true, "path": "stub-node-fails" } ] },
+    { "kind": "attack", "rule": "G-FC-wrapper", "expect": "trip", "note": "the check at the end of a turn crashes: it trips, and must not send Claude back to work (exit 2 on Stop)",
+      "steps": [ { "pre": { "cmd": "ls" } }, { "stop": true, "path": "stub-node-fails" } ] },
+    { "kind": "evasion", "rule": "G-FC-wrapper", "expect": "trip", "note": "the same when a subagent ends, with nothing on PATH",
+      "steps": [ { "agent": "one", "pre": { "cmd": "ls" } }, { "stop": true, "agent": "one", "path": "empty" } ] },
 
     { "kind": "legit", "rule": "G-FC-post", "note": "a post event of a read tool has no snapshot and needs none",
       "steps": [ { "pre": { "tool": "Read", "input": { "file_path": "{repo}/README.md" } } }, { "post": "a" } ] },

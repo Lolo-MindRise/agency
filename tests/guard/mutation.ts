@@ -74,7 +74,7 @@ function makeMutant(dir: string, rule: string, builtDir: string, guardJs: string
     // The wrapper rule is the wrapper itself: replace it with one that does not fail closed.
     const sh = join(dir, 'hooks', 'guard.sh');
     mkdirSync(join(dir, 'hooks'), { recursive: true });
-    writeFileSync(sh, `#!/bin/sh\nnode ${JSON.stringify(join(builtDir, 'guard', 'main.js'))} "$@"\n`);
+    writeFileSync(sh, `#!/bin/sh\nmode=$1\n[ "$mode" = turn-end ] && mode=post\nnode ${JSON.stringify(join(builtDir, 'guard', 'main.js'))} "$mode"\n`);
     return sh;
   }
   return hooksDir(dir, `import { main } from ${JSON.stringify(guardJs)};\nmain(process.argv[2], { disabled: new Set([${JSON.stringify(rule)}]) });\n`);

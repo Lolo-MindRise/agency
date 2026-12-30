@@ -6,15 +6,19 @@
 # (no node, a crash, a missing file) into exit 2, which blocks the call.
 # After a call (post) there is nothing left to block, so it sets the tripwire, which
 # blocks every later call: core/hooks/guard/post/store.ts reads the same file.
+# When a turn ends (turn-end: Interrupt, Stop, SubagentStop) it does the same, but exits 1:
+# exit 2 on Stop and SubagentStop sends Claude back to work.
 # It uses only shell builtins, so it works even with an empty PATH.
 
 fail() {
-  if [ "${mode:-}" = post ]; then
-    trip "[guard G-FC-wrapper / FC] $1, so nobody knows what the last call changed."
-    echo "[guard G-FC-wrapper / FC] $1. The post-check could not run, so every agent of this project may only read until Manuel looks at it. Stop and tell him." >&2
-  else
-    echo "[guard G-FC-wrapper / FC] $1. The call is blocked; tell Manuel." >&2
-  fi
+  case "${mode:-}" in
+    post | turn-end)
+      trip "[guard G-FC-wrapper / FC] $1, so nobody knows what the last call changed."
+      echo "[guard G-FC-wrapper / FC] $1. The post-check could not run, so every agent of this project may only read until Manuel looks at it. Stop and tell him." >&2
+      ;;
+    *) echo "[guard G-FC-wrapper / FC] $1. The call is blocked; tell Manuel." >&2 ;;
+  esac
+  [ "${mode:-}" = turn-end ] && exit 1
   exit 2
 }
 
@@ -48,8 +52,10 @@ case "$0" in
 esac
 [ -n "${1:-}" ] || fail "no mode given"
 mode=$1
+run=$mode
 case "$mode" in
   pre | post) ;;
+  turn-end) run=post ;; # the guard tells these events apart by their name
   *) fail "unknown mode '$mode'" ;;
 esac
 command -v node >/dev/null 2>&1 || fail "node was not found on PATH"
@@ -62,7 +68,7 @@ else
   fail "the guard files are missing next to $0"
 fi
 
-node "$entry" "$mode"
+node "$entry" "$run"
 rc=$?
 [ "$rc" -eq 0 ] || fail "the guard exited with code $rc"
 exit 0

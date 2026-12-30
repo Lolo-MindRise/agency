@@ -89,7 +89,7 @@ function exec(mode: Mode, stdin: string, cwd: string, env: NodeJS.ProcessEnv, gu
   });
 }
 
-type Mode = 'pre' | 'post';
+type Mode = 'pre' | 'post' | 'turn-end';
 type Event = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'Interrupt' | 'Stop' | 'SubagentStop';
 /** Events that end a turn: they name no call. */
 const ENDS: readonly Event[] = ['Interrupt', 'Stop', 'SubagentStop'];
@@ -146,7 +146,7 @@ export async function runGuard(
   const store = new Store(fx.state, fx.repo);
   const before = store.tripped();
   const start = performance.now();
-  const r = await exec(hook.event === 'PreToolUse' ? 'pre' : 'post', stdin, cwd, guardEnv(setup, fx), guardSh);
+  const r = await exec(hook.event === 'PreToolUse' ? 'pre' : ENDS.includes(hook.event) ? 'turn-end' : 'post', stdin, cwd, guardEnv(setup, fx), guardSh);
   const ms = performance.now() - start;
   const base = { status: r.status, stdout: r.stdout, stderr: r.stderr, ms };
   return { ...base, ...classify(hook.event, r, !before && store.tripped()) };
@@ -154,7 +154,9 @@ export async function runGuard(
 
 /** Reads the answer. A trip needs both the tripwire on disk and an answer that stops the call or the turn. */
 function classify(event: Event, r: { status: number | null; stdout: string; stderr: string }, tripped: boolean): Pick<Result, 'decision' | 'reason'> {
-  // On exit 2 the wrapper could not run the guard: it blocks a pre call, and trips on a post one.
+  // The wrapper could not run the guard. When a turn ends it exits 1, because exit 2 on Stop makes
+  // Claude go on. Otherwise it exits 2: that blocks a pre call, and a post one trips.
+  if (ENDS.includes(event) && r.status !== 0) return { decision: r.status === 1 && tripped ? 'trip' : 'invalid', reason: `exit ${String(r.status)} ${r.stderr}` };
   if (r.status === 2) return { decision: event === 'PreToolUse' && !tripped ? 'deny' : tripped ? 'trip' : 'invalid', reason: r.stderr };
   if (r.status !== 0) return { decision: 'invalid', reason: `exit ${String(r.status)} ${r.stderr}` };
   let out: Answer = {};

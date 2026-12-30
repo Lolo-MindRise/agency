@@ -9,7 +9,8 @@ these tests change (`.github/workflows/guard-mutation.yml`).
 ## What runs
 
 - `cases.test.ts` runs every case in `cases/*.json` against the real entry point
-  (`sh core/hooks/guard.sh pre`, and `post` in the cases made of steps). Each case gets its own copy of a fixture repo (see
+  (`sh core/hooks/guard.sh pre`; in the cases made of steps also `post`, and `turn-end` for `Interrupt`,
+  `Stop` and `SubagentStop`). Each case gets its own copy of a fixture repo (see
   `lib/fixture.ts`) and its own state folder (`XDG_STATE_HOME`). The test `PATH` puts
   `fixtures/bin` first, so `gh` is a fake that answers PR queries without network.
 - `pnpm.test.ts` compares the guard's pnpm tables with the help of the pinned pnpm (commands,
@@ -54,7 +55,8 @@ Before or after a call it can also do these:
   deny with `continue: false`; after a call, `decision: "block"` and `continue: false` with
   the same text in `reason` and `stopReason`; when the turn has ended (`Interrupt`, `Stop`,
   `SubagentStop`), only a message, because to block a Stop would make Claude go on. If the
-  post-check itself fails, the wrapper writes the tripwire and exits 2. The runner reports a
+  post-check itself fails, the wrapper writes the tripwire and exits 2, or 1 when the turn has
+  ended, because exit 2 on a Stop sends Claude back to work. The runner reports a
   trip only if both the tripwire on disk and the answer are right.
 - **stop:** after a call, `continue: false` because the tripwire was already set.
 
