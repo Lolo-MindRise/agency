@@ -1,0 +1,39 @@
+{
+  "exceptions": [
+    {
+      "file": "package.json",
+      "key": "packageManager",
+      "value": "pnpm@12.30.1",
+      "reason": "The exact pnpm that CI and every checkout run",
+      "decision": "plan 0001; docs/dependencies.md"
+    },
+    {
+      "file": "package.json",
+      "key": "engines",
+      "value": { "node": ">=26.15 <27" },
+      "reason": "The Node major of .nvmrc; engineStrict refuses another one",
+      "decision": "plan 0001; docs/dependencies.md"
+    },
+    {
+      "file": "pnpm-workspace.yaml",
+      "key": "storeDir",
+      "value": "${HOME}/.local/share/pnpm-agency/store",
+      "reason": "A store that only this repository uses, so that sandboxed agents cannot plant files for others",
+      "decision": "plan 0002, section 10.8"
+    },
+    {
+      "file": "pnpm-workspace.yaml",
+      "key": "cacheDir",
+      "value": "${HOME}/.cache/pnpm-agency",
+      "reason": "The same, for the cache",
+      "decision": "plan 0002, section 10.8"
+    },
+    {
+      "file": "pnpm-workspace.yaml",
+      "key": "verifyStoreIntegrity",
+      "value": true,
+      "reason": "pnpm's default, set explicitly so that turning it off is a visible change",
+      "decision": "plan 0002, section 10.8"
+    }
+  ]
+}
