@@ -103,6 +103,24 @@ describe('cli', () => {
     assert.equal(cli(fx, ['status'], fx.root, env).status, 1);
   }, { worktree: 'new' }));
 
+  test('status says whether the agents\' gh uses the App\'s token', () => withFixture((fx) => {
+    const right = '{ "env": { "GH_CONFIG_DIR": "/run/agency-gh" } }\n';
+    const terminal = guardEnv({}, fx);
+    const session = (value?: string): NodeJS.ProcessEnv => ({ ...terminal, CLAUDECODE: '1', ...(value === undefined ? {} : { GH_CONFIG_DIR: value }) });
+    const says = (files: Record<string, string>, env = terminal): string => {
+      writeFiles(fx.repo, { '.claude/settings.json': '{}\n', '.claude/settings.local.json': '{}\n', ...files });
+      return /^gh token folder.*$/m.exec(cli(fx, ['status'], fx.repo, env).out)?.[0] ?? '';
+    };
+    assert.match(says({ '.claude/settings.json': right }), /as it must be \(\.claude\/settings\.json\)/);
+    assert.match(says({ '.claude/settings.json': right }, session('/run/agency-gh')), /as it must be \(this session/);
+    assert.match(says({}), /WRONG.*no settings file sets GH_CONFIG_DIR/);
+    assert.match(says({ '.claude/settings.json': right, '.claude/settings.local.json': '{ "env": { "GH_CONFIG_DIR": "/home/x/.config/gh" } }\n' }), /WRONG.*settings\.local\.json has "\/home\/x/);
+    assert.match(says({ '.claude/settings.json': right }, session()), /WRONG.*this session has "not set"/);
+    assert.match(says({ '.claude/settings.json': right }, session('')), /WRONG.*this session has ""/);
+    assert.match(says({ '.claude/settings.json': right, '.claude/settings.local.json': '{' }), /WRONG.*settings\.local\.json cannot be read/);
+    assert.doesNotMatch(says({ '.claude/settings.json': '{ "env": { "GH_CONFIG_DIR": "a\\u001b[2K" } }\n' }), /\u001b/);
+  }));
+
   test('unknown arguments change nothing', () => withFixture((fx) => {
     const store = new Store(fx.state, fx.repo);
     store.trip({ reason: 'a test', session: 's', toolUseId: 't' });
@@ -354,6 +372,15 @@ describe('the wrapper', () => {
     assert.ok(store.tripped());
     assert.match(store.trips()[0]?.text ?? '', /G-FC-wrapper/);
     assert.equal(new Store(stateDir, fx.repo).tripped(), false, 'another project goes on');
+  }));
+
+  test('a failure at the end of a turn trips with exit 1: exit 2 on Stop would send Claude back to work', () => withFixture((fx) => {
+    const store = new Store(fx.state, fx.repo);
+    store.prepare();
+    const r = spawnSync('/bin/sh', [GUARD_SH, 'turn-end'], { env: { ...guardEnv({}, fx), PATH: fx.bin }, input: '{}', encoding: 'utf8' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /G-FC-wrapper/);
+    assert.ok(store.tripped());
   }));
 
   test('a failure before a call sets no tripwire', () => withFixture((fx) => {

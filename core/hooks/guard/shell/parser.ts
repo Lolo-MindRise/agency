@@ -40,7 +40,8 @@ export type Node =
   | { t: 'seq'; items: Node[] }
   | { t: 'subshell'; body: Node; redirs: Redir[] }
   | { t: 'group'; body: Node; redirs: Redir[] }
-  | { t: 'compound'; kind: string; bodies: Node[]; words: Word[]; redirs: Redir[] }
+  /** sets: the loop variable or the arithmetic that can set one, as written. */
+  | { t: 'compound'; kind: string; bodies: Node[]; words: Word[]; redirs: Redir[]; sets?: string }
   | { t: 'func'; name: string; body: Node };
 
 export class ParseError extends Error {}
@@ -257,7 +258,7 @@ class Parser {
     if (c === '(') {
       if (this.ch(1) === '(') {
         const w = this.readArith(2);
-        return this.withRedirs({ t: 'compound', kind: 'arith', bodies: [], words: [w], redirs: [] });
+        return this.withRedirs({ t: 'compound', kind: 'arith', bodies: [], words: [w], redirs: [], sets: w.raw });
       }
       this.i++;
       const body = this.parseSeq(() => this.ch() === ')');
@@ -323,10 +324,13 @@ class Parser {
     this.i += this.isWord('for') ? 3 : 6;
     this.skipBlanks(false);
     const words: Word[] = [];
+    let sets: string;
     if (this.starts('((')) {
-      words.push(this.readArith(2));
+      const w = this.readArith(2);
+      words.push(w);
+      sets = w.raw;
     } else {
-      this.readWord();
+      sets = this.readWord().raw;
       this.skipBlanks(true);
       if (this.isWord('in')) {
         this.i += 2;
@@ -345,7 +349,7 @@ class Parser {
     this.expectWord('do');
     const body = this.parseSeq(() => this.isWord('done'));
     this.expectWord('done');
-    return this.withRedirs({ t: 'compound', kind: 'for', bodies: [body], words, redirs: [] });
+    return this.withRedirs({ t: 'compound', kind: 'for', bodies: [body], words, redirs: [], sets });
   }
 
   parseCase(): Node {

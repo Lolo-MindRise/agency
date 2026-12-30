@@ -1,6 +1,6 @@
 // The guard's command line, for Manuel and for looking at its state.
 //
-//   status                  the tripwire, repeat locks, open calls and warnings; changes nothing
+//   status                  the tripwire, repeat locks, open calls, warnings and whose token gh uses; changes nothing
 //   reset                   clears the tripwire, every repeat lock and what could trip again
 //   reset --session <id>    clears only that session's repeat lock
 //   ack <id> ...            takes warnings off the list that status shows
@@ -8,10 +8,11 @@
 //
 // Agents may run status and install. reset and ack are protected commands (R4): the guard denies them to
 // agents, and the sandbox denies writes to the state folder. Manuel runs them in his own terminal.
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { CONFIG_PATH } from './config.ts';
+import { AGENT_TOKEN_DIR } from './ghpaths.ts';
 import { REPEAT_LIMIT } from './guard.ts';
 import { cliCommand, printable } from './post/check.ts';
 import { collect, commonGitDir } from './post/snapshot.ts';
@@ -70,6 +71,31 @@ function report(stores: readonly Store[]): string {
   return `${out.join('\n')}\n`;
 }
 
+/**
+ * Whether the agents' gh uses the App's token. In Manuel's terminal the variable is not set, so the
+ * answer comes from the settings files; in a session, also from what the session really got.
+ */
+function tokenFolder(project: string): string {
+  const found: { from: string; value: unknown }[] = [];
+  const wrong: string[] = [];
+  // Local settings win over the project's.
+  for (const from of ['.claude/settings.local.json', '.claude/settings.json']) {
+    const path = join(project, from);
+    if (!existsSync(path)) continue;
+    try {
+      const { env } = JSON.parse(readFileSync(path, 'utf8')) as { env?: Record<string, unknown> };
+      if (env?.GH_CONFIG_DIR !== undefined) found.push({ from, value: env.GH_CONFIG_DIR });
+    } catch {
+      wrong.push(`${from} cannot be read`);
+    }
+  }
+  if (process.env.CLAUDECODE !== undefined) found.unshift({ from: 'this session', value: process.env.GH_CONFIG_DIR ?? 'not set' });
+  if (found.length === 0) wrong.push('no settings file sets GH_CONFIG_DIR');
+  for (const f of found) if (f.value !== AGENT_TOKEN_DIR) wrong.push(`${f.from} has ${JSON.stringify(f.value)}`);
+  if (wrong.length === 0) return `gh token folder of the agents: ${AGENT_TOKEN_DIR}, as it must be (${found.map((f) => f.from).join(', ')})\n`;
+  return `gh token folder of the agents: WRONG, it must be ${AGENT_TOKEN_DIR}: ${printable(wrong.join('; '))}\n`;
+}
+
 function line(w: Warning): string {
   return `  ${w.id} ${w.time} ${w.message.replaceAll('\n', ' ')}`;
 }
@@ -124,7 +150,7 @@ function main(argv: readonly string[]): number {
     return 0;
   }
   try {
-    const text = ack ? acknowledge(stores, argv.slice(1)) : command === 'status' ? report(stores) : reset(stores, project, session ?? null);
+    const text = ack ? acknowledge(stores, argv.slice(1)) : command === 'status' ? report(stores) + tokenFolder(project) : reset(stores, project, session ?? null);
     if (text === null) {
       process.stderr.write('no warning with one of these ids; nothing changed. The status command lists them.\n');
       return 1;

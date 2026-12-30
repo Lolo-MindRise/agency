@@ -15,6 +15,7 @@ import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } fro
 import { PM_NAMES, parsePm, pmOf, readPkg, selectPackages, nearestPkgDir, workspacePackages, type Pkg, type PmInv } from './pm.ts';
 import { PNPM_COMMANDS, parsePnpm, scriptNames, type Selection } from './pnpm.ts';
 import { targetsOf } from './effects.ts';
+import { builtinDrops, statementDrops, wrapperDrops } from './tokenenv.ts';
 import {
   DYN, isShortGroup, lit, literalPrefix, longOption, pathOf, readArgs, resolveWord, shortGroup, type OptSpec, type ReadOpt, type RWord,
 } from './words.ts';
@@ -443,6 +444,7 @@ export class Analyzer {
       }
       case 'compound': {
         const input = this.redirsOnly(n.redirs, sc, stdin);
+        if (n.sets !== undefined && statementDrops(n.sets)) this.tokenEnv('the command sets GH_CONFIG_DIR');
         for (const w of n.words) {
           this.tokenVar(w);
           for (const s of subsOf(w.parts)) this.walk(s, { ...sc }, { kind: 'inherit' });
@@ -460,6 +462,12 @@ export class Analyzer {
   private tokenVar(w: Word): void {
     if (!TOKEN_VAR.test(w.raw) || w.parts.every((p) => p.k === 'lit')) return;
     this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${q(w.raw)} expands GH_CONFIG_DIR, the folder of the agents' gh token; agents never read tokens` });
+  }
+
+  /** Asks when a command runs others without $GH_CONFIG_DIR. */
+  private tokenEnv(why: string | null): void {
+    if (why === null) return;
+    this.findings.push({ rule: 'G-R2-env', decision: 'ask', message: `${why}; without GH_CONFIG_DIR, gh would use Manuel's own login instead of the agents' token` });
   }
 
   /** Redirections on a compound command: recorded as a command with no words. */
@@ -534,6 +542,7 @@ export class Analyzer {
     cmd.name = name;
     const args = argv.slice(1);
     if (head.text.includes('/')) this.pathExec(head, stdin, sc);
+    this.tokenEnv(builtinDrops(name, args));
     const spec = WRAPPERS[name];
     if (name === 'env' && args.some((a) => a.text === '-S' || a.text.startsWith('-S') || a.text.startsWith('--split-string'))) {
       this.envSplit(args, sc);
@@ -542,6 +551,7 @@ export class Analyzer {
     if (spec !== undefined) {
       const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
       this.unknownOpt(name, inner);
+      this.tokenEnv(wrapperDrops(name, inner.seen));
       if (name === 'env' && inner.seen.some((s) => s.opt === '-f' || s.opt === '--file')) {
         this.opaque('env -f sets variables from a file the guard does not read');
       }
@@ -648,7 +658,10 @@ export class Analyzer {
         i++;
         break;
       }
-      if (t === '-' && spec.dash === true && !a.dynamic) continue;
+      if (t === '-' && spec.dash === true && !a.dynamic) {
+        seen.push({ opt: '-', value: null });
+        continue;
+      }
       const chdirTo = (v: RWord | undefined): void => {
         dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
         textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
@@ -737,6 +750,7 @@ export class Analyzer {
     const r = readArgs(args, SU, 'getopt');
     this.unknownArg(name, r.unknown);
     if (r.opts.some((o) => HV.includes(o.key))) return;
+    if (r.opts.some((o) => o.key === '-l' || o.key === '--login') || r.positional.some((w) => w.text === '-')) this.tokenEnv(`${name} starts a login shell, with a new environment`);
     if (this.dashC(r.opts, sc, name)) return;
     const words = r.positional.filter((w) => w.text !== '-');
     // runuser -u USER runs a command; every other form starts the user's shell with the
