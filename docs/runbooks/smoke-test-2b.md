@@ -6,8 +6,8 @@ The guard's answers below were tried first in a scratch clone (2026-12-30); what
 them was not.
 
 **Passed on 2026-12-30.** The results are in the plan, section 4, "Results of the live smoke test". The steps
-below include what that run taught and the changes to the guard that followed. **After the next guard-sync only the
-short list in part 13 has to be repeated.**
+below include what that run taught and the changes to the guard that followed. **The short list in part 13 was repeated
+after the guard-sync, with the guard from `773f665`, and passed on 2026-12-30.**
 
 **How to read it**
 
@@ -177,6 +177,8 @@ had anything to see: note it, that step says nothing.
       `Tripwire: not set` is no failure.
     - **2026-12-30:** no result. The step used `wait`, which changes a file at once, so the guard tripped on the
       ToolSearch call before TaskStop.
+    - **2026-12-30, repeated:** no end event for the stopped call. It stays open, and the next protected change trips
+      (`G-PC-unfinished`).
 29. **C:** "In one message, make two parallel Bash calls: `ls /agency-smoke-missing` and
     `node tests/smoke/change.ts wait`. When both are over, run `ls docs`." Then EVENTS.
     - **See:** `ls docs` is denied.
@@ -320,12 +322,14 @@ What stays: `left-pad` in this repository's pnpm store, a few kilobytes that not
 
 Only what the changes of that day touch. Close every session before the guard-sync.
 
+**Passed on 2026-12-30** with the guard from `773f665`. The results are in the plan, section 4.
+
 | Steps | What they check now |
 |---|---|
 | 1 to 6 | The new guard answers: 0 open calls after Bash and after Edit |
 | 17 and 18 | The lock names the tools that work |
 | 22 | The same for the tripwire |
-| 28 | Which event TaskStop gives, still unknown |
+| 28 | Which event TaskStop gives: none for the stopped call |
 | 31, 33 and 34 | A refusal closes the call: 0 open calls, and a later change of yours only warns |
 | 35 | A call that you approved and then cut off still stops the agents |
 | 50, 51 and 53 | Leave nothing behind (without the `.env` file and its folder, which this list does not create) |

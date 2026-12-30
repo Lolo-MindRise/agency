@@ -659,11 +659,20 @@ The facts below come from his notes and from the event log (187 events).
   `pnpm add` approves the content that is there before it, which is correct (option A, section 12), so the
   frozen install after it did not ask.
 
+**The repeated steps passed (2026-12-30)**, with the guard from `773f665`: the short list in part 13 of the
+runbook.
+
+- **Open calls** (steps 3 and 4): none after a call.
+- **Messages** (steps 17 and 22): the new texts show.
+- **Refusals** (steps 31, 33 and 34): 0 open calls, and a later change by Manuel only warns.
+- **Cut off after approval** (step 35): trips.
+- **TaskStop** (step 28): a subagent stopped with it sends no end event for its call. The call stays open, and the
+  next protected change trips (`G-PC-unfinished`). **For phase 3:** an orchestrator that stops subagents will leave
+  such calls.
+- **Found (H21, section 12):** after `reset`, a change in the same session is reported as one between two sessions.
+
 **Still not known:**
 
-- **Which event TaskStop gives** (step 28). The guard tripped on the ToolSearch call that came before it. The step
-  could not have shown it in any case: its call changes a protected file at once, so every later call trips,
-  TaskStop too. It now uses a call that changes nothing.
 - **What happens to a parallel call when another one fails** (step 29). The second call started only after the first
   had failed, and ran to its normal end.
 
@@ -929,7 +938,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.5 | (built 2026-12-30) `G-R2-env` asks on `GH_*` token variables. That was there already, except for a command that **removes** `GH_CONFIG_DIR`, after which gh uses Manuel's own login: `unset`, `env -u`, `env -i`, `export -n`, `exec -c`, a builtin that gives it another value, and `sudo`, `doas` and login shells. Behind it, the sandbox denies reading `~/.config/gh`. `cli.ts status` checks `GH_CONFIG_DIR` in both settings files and in the session | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | (done 2026-12-30 by Manuel, `d82bcf5`) **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
-| 2b-2.8 | (passed 2026-12-30, results in section 4. The fixes that came out of it need a guard-sync and the short list at the end of the runbook) Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
+| 2b-2.8 | (passed 2026-12-30, results in section 4. So did the short list at the end of the runbook, repeated after the guard-sync of its fixes) Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ### Step 2b-2.7: what Manuel applies
@@ -1081,7 +1090,8 @@ Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard an
 Decided by Manuel on 2026-12-29: H1 to H4 are built (H1 and H3 together at install time, D29; H2 and H4,
 D27 and D28). H5 to H8 stay here, and the second review judges them. H9 to H14 were found while building
 D29; none of them is built. H15 to H17 were found while building the policy tests; Manuel had H15 and
-H16 built. H18 was found while building H16. H19 and H20 come from the smoke test and are not built.
+H16 built. H18 was found while building H16. H19, H20 and H21 come from the smoke test and are not built. H19 is
+not built now: the second review judges it (Manuel, 2026-12-30).
 
 | # | Gap | Severity |
 |---|---|---|
@@ -1105,6 +1115,7 @@ H16 built. H18 was found while building H16. H19 and H20 come from the smoke tes
 | H18 | A worktree's own `.claude/skills` lies below the root too (`.claude/worktrees/<name>/.claude`). Claude Code loads skills from a folder once Claude works on files there, so item 3 of "As built" in section 4 ("no session loads those files") may not hold for skills. During a call a change there trips, but one that matches the worktree's `HEAD` only warns, and a program can build that commit. Between two sessions it is not reported. Read in the documentation, not tried | Low: decide with H17 |
 | H19 | `node --test <file>` asks when the text of that file names a token folder or starts programs. `node --test <folder>`, a pattern, a bare `node --test` and a package script that uses them pass, although they run the same code. **More below** | Medium |
 | H20 | `Interrupt` does not name the refused call. If Manuel approves a call that the guard asked about, and in the same message refuses one that has no snapshot (Read, Agent, a question to him), the approved one counts as refused. A protected change it made then warns at the next call instead of tripping | Low: it needs both answers in one message |
+| H21 | After `reset`, a change made in the same session is reported as a change between two sessions. The message is wrong about when it happened | Low |
 
 **H19: why naming a test file asks and its folder does not (2026-12-30).** The guard reads the text of a program
 only when the command names exactly one file (`testTargets` in `shell/analyze.ts`). For a folder or a pattern it checks
@@ -1116,7 +1127,8 @@ folder without a question.
 - **What still holds:** the sandbox, the post-check, and the required review on `main`. The text check is also easy to
   get around in a named file (ADR-0002, known limits), so this gap makes something easier that was already possible.
 - **Not adopted (Manuel, 2026-12-30):** running folders instead of named files to avoid the questions.
-- **Two ways to close it, for Manuel to decide:** (1) read every file that the folder or pattern would run, and ask
+- **Not built now (Manuel, 2026-12-30):** the second review judges it.
+- **Two ways to close it:** (1) read every file that the folder or pattern would run, and ask
   as for a named one; in this repository `pnpm test:guard` would then ask every time. (2) The same, but a test file
   equal to the one on GitHub's main passes, named or not. That removes most of the questions too.
 
