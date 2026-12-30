@@ -77,12 +77,9 @@ describe('npm', () => {
 });
 
 describe('git', () => {
-  // git is not pinned like node and npm: a newer one on the machine must not break the suite
-  // by itself. The guard asks on an option it does not know, so the difference is safe.
-  const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(execFileSync('git', ['--version'], { encoding: 'utf8' })) ?? []).slice(1).map(Number);
-  const newer = major > 2 || (major === 2 && minor > 53) ? 'git is newer than the table (2.53): check PUSH_SPEC' : false;
-
-  test('every option of git push is in PUSH_SPEC', { skip: newer }, () => {
+  // git is not pinned like node and npm, so this runs with whatever version is there, also in CI,
+  // where it is newer than here. It never skips: it fails only on an option that the table lacks.
+  test('every option of git push is in PUSH_SPEC', () => {
     // -h prints the usage and ends with status 129.
     let usage = '';
     try {
@@ -94,7 +91,8 @@ describe('git', () => {
     const known = [...PUSH_SPEC.values, ...PUSH_SPEC.flags, ...(PUSH_SPEC.optional ?? [])];
     const shown = [...usage.matchAll(/^ {4}(?:(-\w), )?(--(?:\[no-\])?[\w-]+)/gm)].flatMap((m) => [m[1], m[2]?.replace('[no-]', '')]).filter((o): o is string => o !== undefined);
     assert.ok(shown.length > 20, 'the usage text has another format');
-    assert.deepEqual(shown.filter((o) => !known.includes(o)), []);
+    const missing = shown.filter((o) => !known.includes(o));
+    assert.deepEqual(missing, [], `${execFileSync('git', ['--version'], { encoding: 'utf8' }).trim()} has options that PUSH_SPEC lacks: ${missing.join(' ')}`);
   });
 
   test('no command in GIT_BUILTINS runs another git command the guard would miss', () => {
