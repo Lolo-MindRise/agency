@@ -15,6 +15,18 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 | 7. Performance and SEO | Web and server performance, technical SEO and landing skills; Lighthouse CI | Sandbox landing passes Lighthouse CI | High |
 | 8. Product and delivery | Product critic skill, deploy and observability, profiles, installer, adoption mode | Rejects the seeded weak idea; installs into an empty repo | High |
 
+## Phase 3: to settle in its plan
+
+- **When a model's safeguards stop an agent (Manuel, 2026-12-30):** the plan says what the orchestrator does then. One
+  thing is fixed: **it never switches to another model silently.**
+- **Before any parallel or unattended run**, H7, H9, H10 and what remains of H16 must be closed (plan 0003, section 12).
+- **An orchestrator that stops subagents** leaves calls without an end event, and the next protected change trips
+  (plan 0003, section 4).
+- **What the guard asks counts as a block in an unattended run** (ADR-0002). `SendMessage`, `Workflow` and every MCP tool
+  ask, so the plan must say whether the orchestrator needs any of them.
+- **After phase 3:** review whether the proof against GitHub's main and the install approvals are worth keeping. Until
+  then they get no new features (plan 0003, D33).
+
 ## Pilots
 
 **ADR-0003 comes next, before PR 2b-2 (Manuel, 2026-12-28).** A GitHub App, installed only on

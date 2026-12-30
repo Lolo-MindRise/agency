@@ -609,8 +609,9 @@ D22 to D26 (section 9) come from that review.
 
 - changing the settings, the guard or the git config (other than upstreams), or switching the main
   checkout to a branch with others, **while a call runs or waits for his permission**;
-- the same between calls, or a supply-chain setting, when the session has started a background
-  process (also earlier, in a session that was resumed);
+- the same between calls or before Claude or a subagent ends its turn, or a supply-chain setting, when the
+  session has started a background process (also earlier, in a session that was resumed). A Monitor call
+  counts as one even if Manuel refused it (D31);
 - anything that makes `settings.local.json` allow more, at any time, "don't ask again" included;
 - changing a protected file after refusing, in Claude Code's own prompt, a call that the guard had let
   through, before Claude ends its turn;
@@ -693,6 +694,47 @@ event", above).
 change that matches it warns instead of tripping (D18), so installs then ask (D22); a private repository
 cannot be asked without a credential, so there every match counts as "GitHub did not answer" (D25).
 Further hardening is listed in section 12 and not built.
+
+### After the second independent review (2026-12-30)
+
+The review found criterion (c) **not met**, because of F1 (High): the guard read commands only from the tool named
+Bash. Monitor runs shell commands too, and passed every one of them unread. Built that day, failing cases first,
+and waiting for Manuel's guard-sync and the smoke steps in part 14 of the runbook:
+
+- **A table of tools decides (D30, F1).** Code: `core/hooks/guard/tools.ts`. The names come from the tools reference
+  of Claude Code (read on 2026-12-30) and from live sessions.
+
+  | What the guard does | Tools |
+  |---|---|
+  | Reads the command: every rule for Bash | Bash, Monitor |
+  | Checks the path read | Read, Glob, Grep, LS, NotebookRead |
+  | Checks the edit | Write, Edit, MultiEdit, NotebookEdit |
+  | Passes with no `isolation` or with `worktree`; asks with anything else (`remote`) | Agent, Task |
+  | Passes: reads, organises work or waits for Manuel | AskUserQuestion, CronDelete, CronList, EndConversation, EnterPlanMode, EnterWorktree, ExitPlanMode, ListAgents, ListConnectors, ListMcpResourcesTool, ListPlugins, ListSkills, LSP, McpTaskCheck, PushNotification, ReadMcpResourceDirTool, ReadMcpResourceTool, ReadNotifications, ReportFindings, SearchMcpRegistry, SearchPlugins, SearchSkills, Skill, SubagentHandback, TaskCreate, TaskGet, TaskList, TaskOutput, TaskStop, TaskUpdate, TodoWrite, ToolSearch, WaitForMcpServers, WebFetch, WebSearch |
+  | Asks: agents elsewhere, or another session | RemoteTrigger, CodeHost, SendMessage |
+  | Asks: work for later | CronCreate, ScheduleWakeup |
+  | Asks: code that the guard does not read | PowerShell, REPL, Workflow |
+  | Asks: sends content out | Artifact, ArtifactCheck, ArtifactComments, ArtifactData, PublishPlugin, SavePlugin, SendFeedback, SendUserFile, ShareOnboardingGuide |
+  | Asks: changes what Claude Code loads, or lets a server start work | propose_skills, SuggestConnectors, SuggestPluginInstall, SuggestSkills, McpEvents |
+  | Asks: can delete work that is not committed | ExitWorktree |
+  | Asks: everything else, whatever fields it has | any other name, and every MCP tool (`mcp__...`). An MCP tool that merges, approves or writes to a protected branch is still denied |
+
+  A Monitor call that opens a WebSocket asks: there is no command to read.
+- **Background processes and the end of a turn (D31).** When the session has started one, `Stop` and `SubagentStop`
+  compare the protected files and the supply-chain settings with the last check, and a change trips
+  (`G-PC-background`). Before, they looked only at calls without an end event, so a change after the last compared
+  call went unseen until the next one. Every Monitor call marks the session before it runs, whatever its
+  `PostToolUse` says or if none comes. An install through Monitor never counts as finished, so it approves nothing.
+- **Starting Claude Code (`G-R2-claude-session`, D32)** is denied: `claude`, by path, through npx, bunx, pnpm dlx or
+  exec, a wrapper, a script, or tmux and the like. Only `--version` and `--help` on their own pass. Code that starts it
+  from another language asks (`G-R2-opaque`).
+- **So that F1 cannot come back:** `tests/guard/tools.test.ts` (the table has exactly the known tools, the ones that pass
+  are listed a second time, unknown ones ask with any input, Monitor answers like Bash on a sample of every rule), and
+  a policy test that the post-check's matcher takes every tool in the table.
+
+**Limits that stay:** a copy of the claude program under another name, or its SDK called from a script, is not
+recognised. A change after the last turn of a session has ended is seen at the next call, and in a new session it only
+warns (D23).
 
 ### B3. `.env` created mid-session
 
@@ -849,11 +891,12 @@ effect without it.
 3. **Remote effects are invisible to the post-check:** pushes, API writes and network calls.
    It detects local changes only, after the fact, and restores nothing.
 4. **Background processes and parallel calls:** a background process can act after its own
-   check (between-call changes to protected files or N2 keys then trip, per A1); parallel
-   calls blur attribution.
+   check (changes to protected files or N2 keys then trip at the next call or when the turn
+   ends, per A1 and D31); parallel calls blur attribution.
 5. **The guard reads text only:** commands built at run time reach the sandbox.
 6. **Outside scope:** Manuel's `!` commands, other settings sources (`--settings`, a session
-   started inside a worktree), hooks, MCP servers, and bypass mode until D11 is verified.
+   started inside a worktree), hooks, what an MCP server does once Manuel has approved the call, and
+   bypass mode until D11 is verified. An agent cannot start such a session itself (D32).
 7. **Files inside ignored folders.** (A `.env` created mid-session is hidden: B3, closed on 2026-12-30.)
 8. **R6, and CI status before agent merges into `integration/**`:** phase 3. `gh pr merge`
    keeps asking until then.
@@ -896,6 +939,11 @@ effect without it.
 | D27 | (2026-12-29, H2) `verifyDepsBeforeRun` is an N1 key: denied in edits, flags and variables, and a change to it trips |
 | D28 | (2026-12-29, H4) Changes to `.git/config` between two sessions warn. The ordinary lines of a `[branch]` section do not count, as during a call |
 | D29 | (2026-12-29, H1 and H3) A frozen install passes without asking only if the lockfile, the dependency fields, the install scripts, pnpm's patches and the pnpm settings of its checkout match GitHub's main or a state that Manuel approved. **Approved is option A (section 12), with four conditions:** (1) the prompt marks first any package with the same version and another integrity, source or URL, and never cuts the list silently; (2) approved is the exact content that the prompt described, and nothing is approved, with a warning, if a frozen install ends with other content; (3) the lifecycle scripts of the project's own manifests are compared, because Manuel may install outside the sandbox; (4) an approval is recorded only in the permission modes where a person answers, never in bypass, auto or dontAsk, and the policy tests fail on a `PermissionRequest` hook in the project settings. ADR-0002 is amended |
+| D30 | (2026-12-30, F1) The guard decides by an explicit table of tools. Monitor is read like Bash and always counts as a background process. Tools that only read or organise work pass; remote agents and scheduling tools ask; a tool that is not in the table asks, whatever fields it has |
+| D31 | (2026-12-30) When the session has started a background process, `Stop` and `SubagentStop` compare protected files and supply-chain settings, and a change trips |
+| D32 | (2026-12-30) Starting Claude Code from an agent is denied, except `--version` and `--help` |
+| D33 | (2026-12-30) **The proof against GitHub's main (`post/github.ts`) and the install approvals (D29) are frozen:** no new features. Their worth is reviewed after phase 3 |
+| D34 | (2026-12-30) H7, H9, H10 and what remains of H16 must close before any parallel or unattended run (section 12) |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -939,6 +987,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | (done 2026-12-30 by Manuel, `d82bcf5`) **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
 | 2b-2.8 | (passed 2026-12-30, results in section 4. So did the short list at the end of the runbook, repeated after the guard-sync of its fixes) Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
+| 2b-2.8b | (built 2026-12-30, not installed yet) The fixes of the second review: D30 to D32, section 4. Then, by Manuel: guard-sync, the credential files in `settings.json` (the handoff of that day), and part 14 of the runbook | For the last three |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ### Step 2b-2.7: what Manuel applies
@@ -1079,6 +1128,8 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 | c | A second independent review finds no way to reach `main`, the tokens, the supply-chain settings or the agents' permissions. If it finds one, it is fixed and the review is repeated |
 | d | Lesser findings go to a list, each with its severity |
 
+- **Criterion (c), 2026-12-30: not met yet.** The second review found F1 (High). It is fixed (section 4, "After the
+  second independent review"), but the fix is not installed, and the criterion asks for the review to be repeated.
 - **A1b (untracked-file detection) is deferred.** It is decided again before any unattended
   night run, at the close of phase 4.
 - **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
@@ -1092,6 +1143,18 @@ D27 and D28). H5 to H8 stay here, and the second review judges them. H9 to H14 w
 D29; none of them is built. H15 to H17 were found while building the policy tests; Manuel had H15 and
 H16 built. H18 was found while building H16. H19, H20 and H21 come from the smoke test and are not built. H19 is
 not built now: the second review judges it (Manuel, 2026-12-30).
+
+**Must close before any parallel or unattended run (Manuel, 2026-12-30, D34):**
+
+- **H7:** a program that a script starts can run an install itself.
+- **H9:** the check of an install compares the text of the lifecycle scripts, not the files they start. It must also
+  close before a project gains such a script.
+- **H10:** the lockfile can be swapped while a frozen install reads it.
+- **What remains of H16:** the sandbox does not stop a program from writing a `.claude` folder or an `.mcp.json` below
+  the root. The post-check notices only afterwards, and between two calls or sessions it may only warn.
+
+**The second review on the others:** H19 is Low to Medium and opens nothing new, because test files are sandboxed code
+in any case. It asks for none of the rest before phase 2 closes.
 
 | # | Gap | Severity |
 |---|---|---|

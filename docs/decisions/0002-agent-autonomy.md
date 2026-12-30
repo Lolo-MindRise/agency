@@ -1,6 +1,6 @@
 # ADR 0002: Agent autonomy on their own branches
 
-- Status: Accepted (2026-12-24), amended 2026-12-28 and 2026-12-29. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
+- Status: Accepted (2026-12-24), amended 2026-12-28 and 2026-12-29, with a note of 2026-12-30. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
 - Date: 2026-12-21
 - Decider: Manuel Cardoso
 - Plan: `docs/plans/0002-phase-2.md` (revision 3)
@@ -48,6 +48,18 @@ once that install has run. It counts in every checkout of the project. Four limi
 
 No hook event says who answered a prompt. A `PermissionRequest` hook could answer in Manuel's
 place, so the policy tests fail if the project's settings have one.
+
+**Note, 2026-12-30 (Manuel), after the second independent review:**
+
+- **What the guard's shell analyser is for.** It gives early, clear answers: it stops a mistake before it runs and says
+  why. It is not the security boundary, because text can always be written so that it does not see what will run. **The
+  security boundary is the sandbox plus GitHub's rules** (the ruleset on `main`, with a required review that the App
+  cannot replace; ADR-0003).
+- **Frozen: the proof against GitHub's main and the install approvals** (the amendment of 2026-12-29). They get no new
+  features. Their worth is reviewed after phase 3.
+- **The guard now decides by a table of tools** (plan 0003, D30 to D32). Monitor is read like Bash. Remote agents,
+  scheduling tools, every MCP tool and any tool that the table does not have ask. Starting Claude Code from an agent is
+  denied.
 
 ## Context
 
