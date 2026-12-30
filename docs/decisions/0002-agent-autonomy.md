@@ -1,6 +1,6 @@
 # ADR 0002: Agent autonomy on their own branches
 
-- Status: Accepted (2026-12-24), amended 2026-12-28 and 2026-12-29, with a note of 2026-12-30. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
+- Status: Accepted (2026-12-24), amended 2026-12-28 and 2026-12-29, with a note of 2026-12-30. **In effect from the merge of PR 2b-2 into `main`** (the GitHub App with a required review on `main` is already in place, plan 0003 §6 (2)), while the conditions below hold.
 - Date: 2026-12-21
 - Decider: Manuel Cardoso
 - Plan: `docs/plans/0002-phase-2.md` (revision 3)

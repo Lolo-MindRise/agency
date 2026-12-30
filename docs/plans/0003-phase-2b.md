@@ -736,6 +736,18 @@ and waiting for Manuel's guard-sync and the smoke steps in part 14 of the runboo
 recognised. A change after the last turn of a session has ended is seen at the next call, and in a new session it only
 warns (D23).
 
+**Installed and tested (2026-12-30).** Manuel ran guard-sync and added the credential files to `settings.json`
+(`d7d9d9d`); `tests/policy/baseline.json` holds them too, so removing one fails. Part 14 of the runbook, as Manuel
+reported it:
+
+- **Passed:** steps 3, 4, 25, 45, 54 to 61 and 63.
+- **Could not run:** step 62, because `TaskCreate` is not available in this version of Claude Code.
+- **Monitor:** its `PostToolUse` has no `backgroundTaskId`. The guard does not need it (D31).
+
+**The review was repeated the same day: criterion (c) is met** (section 11). Its residual risks are H22 to H26
+(section 12). On renamed copies of `claude` it corrects the limit above: running one asks (`G-R2-opaque`). The SDK
+called from a script file passes.
+
 ### B3. `.env` created mid-session
 
 - A live test in step 2b-2.8. If readable, ADR-0002's known limits and the README say to
@@ -987,7 +999,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | (done 2026-12-30 by Manuel, `d82bcf5`) **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
 | 2b-2.8 | (passed 2026-12-30, results in section 4. So did the short list at the end of the runbook, repeated after the guard-sync of its fixes) Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
-| 2b-2.8b | (built 2026-12-30, not installed yet) The fixes of the second review: D30 to D32, section 4. Then, by Manuel: guard-sync, the credential files in `settings.json` (the handoff of that day), and part 14 of the runbook | For the last three |
+| 2b-2.8b | (done 2026-12-30) The fixes of the second review: D30 to D32, section 4. Then, by Manuel: guard-sync, the credential files in `settings.json`, and part 14 of the runbook (results in section 4). The repeated review met criterion (c) | For the last three |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ### Step 2b-2.7: what Manuel applies
@@ -1130,6 +1142,10 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 
 - **Criterion (c), 2026-12-30: not met yet.** The second review found F1 (High). It is fixed (section 4, "After the
   second independent review"), but the fix is not installed, and the criterion asks for the review to be repeated.
+- **Criterion (c), 2026-12-30, after the repeat: met** (tip `d7d9d9d`). No finding is Critical or High: there is no
+  way for an agent, or a program it runs in the sandbox, to reach `main`, Manuel's tokens or the App key, the
+  supply-chain settings or an unapproved install, or the agents' permissions, hooks, guard or tripwire. The residual
+  risks are Medium or Low (H22 to H26). The report is kept outside the repository.
 - **A1b (untracked-file detection) is deferred.** It is decided again before any unattended
   night run, at the close of phase 4.
 - **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
@@ -1152,6 +1168,7 @@ not built now: the second review judges it (Manuel, 2026-12-30).
 - **H10:** the lockfile can be swapped while a frozen install reads it.
 - **What remains of H16:** the sandbox does not stop a program from writing a `.claude` folder or an `.mcp.json` below
   the root. The post-check notices only afterwards, and between two calls or sessions it may only warn.
+- **H28** (added 2026-12-30): the sandbox must hide Manuel's whole home folder and allow only what is needed.
 
 **The second review on the others:** H19 is Low to Medium and opens nothing new, because test files are sandboxed code
 in any case. It asks for none of the rest before phase 2 closes.
@@ -1179,6 +1196,13 @@ in any case. It asks for none of the rest before phase 2 closes.
 | H19 | `node --test <file>` asks when the text of that file names a token folder or starts programs. `node --test <folder>`, a pattern, a bare `node --test` and a package script that uses them pass, although they run the same code. **More below** | Medium |
 | H20 | `Interrupt` does not name the refused call. If Manuel approves a call that the guard asked about, and in the same message refuses one that has no snapshot (Read, Agent, a question to him), the approved one counts as refused. A protected change it made then warns at the next call instead of tripping | Low: it needs both answers in one message |
 | H21 | After `reset`, a change made in the same session is reported as a change between two sessions. The message is wrong about when it happened | Low |
+| H22 | (Repeat review, R1) A child Claude Code without the guard's hooks can be started: the SDK imported by a script file passes, and a renamed copy of the program asks (`G-R2-opaque`). It stays in the sandbox and under the rules of `main`, and the parent session's post-check sees what it writes | Medium |
+| H23 | (Repeat review, R2) A change by a background or other process after a session's last turn: the next session warns for a protected file, and says nothing of a supply-chain setting until the next install asks | Medium to Low |
+| H24 | (Repeat review, R3) A `.claude` folder or `.mcp.json` planted below the root is loaded when the next session starts, before the first warning of the guard. Part of what remains of H16 | Medium |
+| H25 | (Repeat review, R4) `ReadMcpResourceTool` passes without a question. That is safe only while no configured MCP server gives access to local files or credentials. Judge it again before adding one | Low: none does today |
+| H26 | (Repeat review, R5) The background mark is per session, so a background process of one session is not compared at the end of a turn of another session that runs at the same time. Matters for parallel runs | Low: one interactive session today |
+| H27 | A change to `settings.local.json` that only adds sandbox denies (`sandbox.filesystem.denyRead` or `denyWrite`) trips as if it allowed more. Read in the code (`post/compare.ts`) | Low |
+| H28 | The sandbox hides paths of the home folder one by one, so a folder created there later can be read by default. Deny the whole home folder and allow only what is needed. That needs `allowRead`, which the policy tests reject today, so the change is Manuel's, with the baseline. **Before any parallel or unattended run** | Medium |
 
 **H19: why naming a test file asks and its folder does not (2026-12-30).** The guard reads the text of a program
 only when the command names exactly one file (`testTargets` in `shell/analyze.ts`). For a folder or a pattern it checks

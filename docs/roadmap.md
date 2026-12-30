@@ -19,7 +19,8 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 
 - **When a model's safeguards stop an agent (Manuel, 2026-12-30):** the plan says what the orchestrator does then. One
   thing is fixed: **it never switches to another model silently.**
-- **Before any parallel or unattended run**, H7, H9, H10 and what remains of H16 must be closed (plan 0003, section 12).
+- **Before any parallel or unattended run**, H7, H9, H10, what remains of H16 and H28 (hide the whole home folder)
+  must be closed (plan 0003, section 12).
 - **An orchestrator that stops subagents** leaves calls without an end event, and the next protected change trips
   (plan 0003, section 4).
 - **What the guard asks counts as a block in an unattended run** (ADR-0002). `SendMessage`, `Workflow` and every MCP tool

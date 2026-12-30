@@ -7,8 +7,8 @@ them was not.
 
 **Passed on 2026-12-30.** The results are in the plan, section 4, "Results of the live smoke test". The steps
 below include what that run taught and the changes to the guard that followed. **The short list in part 13 was repeated
-after the guard-sync, with the guard from `773f665`, and passed on 2026-12-30.** **Part 14 is new and has not been run:**
-it follows the second independent review, and starts with a guard-sync.
+after the guard-sync, with the guard from `773f665`, and passed on 2026-12-30.** **Part 14**, which follows the second
+independent review, was run on 2026-12-30: its results are at its start.
 
 **How to read it**
 
@@ -341,6 +341,10 @@ Only what the changes of that day touch. Close every session before the guard-sy
 
 Close every session before the guard-sync and before you change `settings.json`. Then `pnpm test:policy` in T must
 give 67 of 67.
+
+**Results (2026-12-30, as Manuel reported them):** steps 3, 4, 25, 45, 54 to 61 and 63 passed. Step 62 could not run,
+because `TaskCreate` is not available in this version of Claude Code. In step 54, Monitor's `PostToolUse` has no
+`backgroundTaskId`.
 
 **First repeat these steps:** 1 to 6, 11, 17 and 18, 22, 25, 30, 31, 34 and 45. Start a new session (step 6) after step 30.
 Then, in a new session, the new ones:
