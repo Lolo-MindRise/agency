@@ -33,6 +33,9 @@ function runtimeFile(path: string, how: string, ctx: RuleCtx, at: string): void 
   add(ctx, 'G-N1-runtime-file', 'ask', `${how} writes ${short(ctx, path)}, which picks the Node version for sessions and CI. This change needs Manuel: do not retry it with another tool or command${at}.`);
 }
 
+/** Starts programs in every session that reads it, so it counts as an agent setting (R3). */
+export const MCP_FILE = '.mcp.json';
+
 // Claude Code's own protected paths (permission-modes docs, "Protected directories" and
 // "Protected files"). An edit-tool write there gets Claude Code's built-in prompt, which
 // takes the place of the guard's ask and hides its reason, so the guard denies instead.
@@ -46,7 +49,7 @@ const PROTECTED_FILES: ReadonlySet<string> = new Set([
   '.bazelrc', '.bazelversion', '.bazeliskrc',
   '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml',
   'gradle-wrapper.properties', 'maven-wrapper.properties',
-  '.devcontainer.json', '.ripgreprc', 'pyrightconfig.json', '.mcp.json', '.claude.json',
+  '.devcontainer.json', '.ripgreprc', 'pyrightconfig.json', MCP_FILE, '.claude.json',
 ]);
 
 /** Why Claude Code protects this path, or null when it does not. */
@@ -72,6 +75,9 @@ export function checkTarget(t: Target, cmd: Cmd, ctx: RuleCtx): void {
   const bulk = t.kind === 'bulk-write' || t.kind === 'bulk-delete';
   if (t.path !== null && claudeHit(t.path, t.recursive || bulk, ctx)) {
     add(ctx, 'G-R3-worktree-claude', 'ask', `${t.how} writes ${short(ctx, t.path)}, inside a .claude folder that holds agent permissions and hooks${at}.`);
+  }
+  if (t.path !== null && basename(t.path) === MCP_FILE && inProject(t.path, ctx)) {
+    add(ctx, 'G-R3-worktree-claude', 'ask', `${t.how} writes ${short(ctx, t.path)}, which names programs that Claude Code starts as MCP servers${at}.`);
   }
   if (t.path !== null && (t.kind === 'overwrite' || t.kind === 'append' || t.kind === 'delete')) {
     const b = basename(t.path);

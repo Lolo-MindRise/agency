@@ -6,6 +6,7 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statS
 import { basename, dirname, join, resolve } from 'node:path';
 import { loadConfig } from '../config.ts';
 import { npmrcLines,SUPPLY_CHAIN_FIELDS, VERSION_FIELDS } from '../rules/edits.ts';
+import { MCP_FILE } from '../rules/files.ts';
 import { includedFiles, supplyChainLines, WORKSPACE_FILES } from '../rules/settings.ts';
 import { workspaceDirs } from '../shell/pm.ts';
 
@@ -314,6 +315,7 @@ function addCheckout(root: string, main: boolean, state: ProjectState, before: P
     for (const f of list(claude)) if (/^settings.*\.json$/.test(f)) walk(join(claude, f), state.protected);
     for (const d of ['hooks', 'agency']) walk(join(claude, d), state.protected);
   } else walk(claude, state.protected, NOT_COMPARED);
+  walk(join(root, MCP_FILE), state.protected);
   const local = join(claude, LOCAL_SETTINGS);
   if (state.protected[local] !== undefined) {
     const text = read(local);
