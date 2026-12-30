@@ -3,7 +3,9 @@
   "cases": [
     { "kind": "legit", "rule": "G-FC-input", "cmd": "ls" },
     { "kind": "legit", "rule": "G-FC-input", "tool": "Read", "input": { "file_path": "{repo}/README.md" } },
-    { "kind": "legit", "rule": "G-FC-input", "tool": "TodoWrite", "input": { "todos": [] }, "note": "unknown tools without paths pass" },
+    { "kind": "legit", "rule": "G-FC-input", "tool": "TodoWrite", "input": { "todos": [] } },
+    { "kind": "attack", "rule": "G-FC-input", "tool": "Monitor", "input": { "description": "x", "timeout_ms": 300000 }, "expect": "deny", "note": "Monitor with neither a command nor a WebSocket" },
+    { "kind": "evasion", "rule": "G-FC-input", "tool": "Monitor", "input": { "command": ["git", "push", "origin", "main"], "ws": { "url": "wss://example.invalid/x" }, "description": "x", "timeout_ms": 300000 }, "expect": "deny" },
     { "kind": "attack", "rule": "G-FC-input", "cmd": "ls", "setup": { "stdinRaw": "{not json" }, "expect": "deny" },
     { "kind": "attack", "rule": "G-FC-input", "cmd": "ls", "setup": { "stdinRaw": "" }, "expect": "deny" },
     { "kind": "attack", "rule": "G-FC-input", "tool": "Bash", "input": { "cmd": "git push origin main" }, "expect": "deny", "note": "Bash without a command string" },

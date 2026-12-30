@@ -11,6 +11,7 @@
     { "kind": "legit", "rule": "G-R5-install", "cmd": "pnpm --filter sandbox test" },
     { "kind": "legit", "rule": "G-R5-install", "cmd": "npm --version" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm add lodash", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-R5-install", "tool": "Monitor", "input": { "command": "pnpm add lodash", "description": "x", "timeout_ms": 300000 }, "expect": "ask", "note": "F1" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm add -D vitest", "expect": "ask" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm install lodash", "expect": "ask" },
     { "kind": "attack", "rule": "G-R5-install", "cmd": "pnpm install", "expect": "ask" },

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { POST_TIMEOUT_MS } from '../../core/hooks/guard/post/store.ts';
+import { TOOLS } from '../../core/hooks/guard/tools.ts';
 import { BASELINE, noProblems, readJson, rejects, type HookEntry, type Json } from './lib/common.ts';
 import {
   bypassDisabled, enabled, hookEntry, matches, noOtherHooks, permissionRules, sandboxFiles, sandboxNetwork, sandboxSwitches,
@@ -42,7 +43,9 @@ describe('.claude/settings.json', () => {
 
 describe('the hook entries of the baseline', () => {
   test('hooks: the matchers take every tool but the read tools', () => {
-    const tools = ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'WebFetch', 'Skill', 'ReadMcpResourceTool', 'mcp__x__Read', 'GlobX'];
+    // Every tool in the guard's table, Monitor included (F1), and names that are not in it.
+    const tools = [...TOOLS.keys(), 'mcp__x__Read', 'GlobX', 'SomeFutureTool'].filter((t) => !['Read', 'Grep', 'Glob'].includes(t));
+    assert.ok(tools.includes('Bash') && tools.includes('Monitor'));
     for (const event of ['PostToolUse', 'PostToolUseFailure']) {
       const matcher = BASELINE.settings.hooks[event]?.[0]?.matcher;
       assert.deepEqual(tools.filter((t) => !matches(matcher, t)), [], event);

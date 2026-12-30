@@ -7,11 +7,12 @@ import { loadConfig } from './config.ts';
 import { Git } from './git.ts';
 import { badPost, type Caller, Checks, cliCommand, envOf, label, ONLY_READS, tripOnInput, TURN_ENDS } from './post/check.ts';
 import { safeName } from './post/store.ts';
-import { editedPath, READ_TOOLS, runRules } from './rules/index.ts';
+import { editedPath, runRules } from './rules/index.ts';
 import { PERSON_MODES } from './rules/installs.ts';
 import { requirementOf } from './rules/registry.ts';
 import type { RuleCtx } from './rules/context.ts';
 import { SessionState } from './state.ts';
+import { toolInfo } from './tools.ts';
 import type { Finding } from './types.ts';
 
 export const REPEAT_LIMIT = 3;
@@ -46,6 +47,8 @@ function validate(p: Record<string, unknown>): string | null {
   switch (p.tool_name) {
     case 'Bash':
       return str('command') ? null : 'Bash input has no command string';
+    case 'Monitor':
+      return str('command') || (input.command === undefined && isRecord(input.ws)) ? null : 'Monitor input needs a command string or a ws object';
     case 'Write':
       return str('file_path') && str('content') ? null : 'Write input needs file_path and content strings';
     case 'Edit':
@@ -109,9 +112,9 @@ function after(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): { even
   const checks = new Checks(env, keep);
   const { session, agent, prompt } = callerOf(p);
   if (event === 'Interrupt') return { event, findings: checks.afterInterrupt(session, prompt, p.reason === 'permission_denied') };
-  // A SubagentStop that does not say which subagent says nothing about the main agent's calls.
-  if (event === 'SubagentStop' && agent === null) return { event, findings: [] };
-  if (event === 'Stop' || event === 'SubagentStop') return { event, findings: checks.afterTurn(session, agent) };
+  // A SubagentStop that does not say which subagent says nothing about the main agent's calls: '' is nobody's id.
+  if (event === 'SubagentStop') return { event, findings: checks.afterTurn(session, agent ?? '') };
+  if (event === 'Stop') return { event, findings: checks.afterTurn(session, agent) };
   return { event, findings: checks.afterCall(p) };
 }
 
@@ -136,7 +139,7 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
   if (env === null) {
     return keep([{ rule: 'G-FC-config', decision: 'deny', message: 'HOME or CLAUDE_PROJECT_DIR is not set; the guard cannot find its config.' }]);
   }
-  const reads = READ_TOOLS.has(tool);
+  const reads = toolInfo(tool).does === 'read';
   const checks = new Checks(env, keep);
   // Neither this nor a trip counts as a repeat denial: the call itself was not judged.
   const stopped = reads ? [] : checks.tripwire();
@@ -181,6 +184,9 @@ function before(stdin: string, processEnv: NodeJS.ProcessEnv, keep: Keep): Findi
   if (!reads) {
     checks.saveSeen(session);
     if (denied.length === 0) {
+      // Before it runs: its post event may not say so, or may never come. Manuel may still refuse the
+      // call, and then the session counts as having a background process although it has none.
+      if (toolInfo(tool).background === true) state.recordBackground(id);
       checks.saveCall({
         id,
         ...caller,

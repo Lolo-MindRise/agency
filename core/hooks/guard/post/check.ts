@@ -4,23 +4,16 @@ import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { CONFIG_PATH } from '../config.ts';
 import { Git } from '../git.ts';
-import { READ_TOOLS } from '../rules/index.ts';
 import { INSTALL_RULE, PERSON_MODES } from '../rules/installs.ts';
 import { requirementOf } from '../rules/registry.ts';
 import { isUnder, SessionState } from '../state.ts';
+import { toolInfo } from '../tools.ts';
 import type { Finding, GuardEnv } from '../types.ts';
 import { compare, type Judged } from './compare.ts';
 import { GitHub } from './github.ts';
 import { printsOf, readCheckout } from './install.ts';
 import { collect, commonGitDir, LOCAL_SETTINGS, usable, type ProjectState } from './snapshot.ts';
 import { ownerGone, ownerOf, POST_TIMEOUT_MS, stateDirOf, Store, type Call } from './store.ts';
-
-/**
- * Tools with no snapshot. A subagent's own calls are checked, and an approved change in one
- * of them would trip its parent (D19). The others only wait for Manuel, for as long as it
- * takes, and he may change the settings meanwhile: the next call compares that instead.
- */
-const NOT_COMPARED: ReadonlySet<string> = new Set([...READ_TOOLS, 'Agent', 'Task', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode']);
 
 /** Waits before a trip is believed: git or an editor may be halfway through writing the files. */
 const SETTLE_MS = [100, 300, 600];
@@ -71,6 +64,13 @@ export interface Caller {
 }
 
 const trips = (j: Judged): boolean => j.findings.some((f) => f.decision === 'trip');
+
+/** A rule that trips whoever made the change, and keeps its own name. */
+const always = (f: Finding): boolean => f.rule === 'G-PC-permissions';
+
+/** A change that no call accounts for, in a session that has started a background process. */
+const byBackground = (f: Finding): Finding =>
+  ({ ...f, rule: 'G-PC-background', message: `${f.message}. It changed between calls, and this session has started a background process, which may have done it` });
 
 export class Checks {
   readonly store: Store;
@@ -211,7 +211,6 @@ export class Checks {
     const before = last === null ? null : usable(this.store.loadState(last.state));
     if (last !== null && before !== null) list.push({ before, time: last.time, call: null });
 
-    const always = (f: Finding): boolean => f.rule === 'G-PC-permissions';
     const judged = this.judge(list, (all) => all.some((j, k) => trips(j) && (list[k]?.call !== null || state.background || j.findings.some(always))));
     const open = this.unfinished(calls, judged);
     findings.push(...open);
@@ -226,9 +225,8 @@ export class Checks {
         const main = isUnder(path, commonGitDir(this.env.projectDir)) ? '' : ", and GitHub's main does not confirm it";
         findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between two sessions${main}: if Manuel did it, all is well; if not, stop and tell him` });
       } else if (f.decision !== 'trip') findings.push(f);
-      else if (state.background) {
-        findings.push({ ...f, rule: 'G-PC-background', message: `${f.message}. It changed between calls, and this session has started a background process, which may have done it` });
-      } else findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between calls: if Manuel did it, all is well; if not, stop and tell him` });
+      else if (state.background) findings.push(byBackground(f));
+      else findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between calls: if Manuel did it, all is well; if not, stop and tell him` });
     }
     calls.forEach((c, k) => {
       if (over(c) && judged[k] !== undefined && !trips(judged[k])) this.store.endCall(c);
@@ -238,7 +236,7 @@ export class Checks {
 
   /** Saves the snapshot of a call that may run. Throws when it cannot: the wrapper then blocks the call. */
   saveCall(call: Omit<Call, 'state' | 'time' | 'owner'>): void {
-    if (NOT_COMPARED.has(call.tool)) return;
+    if (toolInfo(call.tool).notCompared === true) return;
     const state = this.store.saveState(this.state ?? collect(this.env.projectDir));
     this.store.saveCall({ ...call, time: Date.now(), state, owner: ownerOf() });
   }
@@ -261,14 +259,15 @@ export class Checks {
     const tool = p.tool_name as string;
     const id = p.tool_use_id as string;
     const session = p.session_id as string;
-    if (READ_TOOLS.has(tool)) return [];
-    if (NOT_COMPARED.has(tool)) return this.tripwire();
+    const info = toolInfo(tool);
+    if (info.does === 'read') return [];
+    if (info.notCompared === true) return this.tripwire();
     this.store.prepare();
     this.store.startPost(id);
     const state = new SessionState(this.store, session);
     const response = p.tool_response;
     const task = typeof response === 'object' && response !== null ? (response as Record<string, unknown>).backgroundTaskId : undefined;
-    const background = task !== undefined && task !== null && task !== '';
+    const background = info.background === true || (task !== undefined && task !== null && task !== '');
     if (background) state.recordBackground(typeof task === 'string' ? task : id);
     const call = this.store.loadCall(id);
     // A Write that failed did not create the file; a command may have, and failed later.
@@ -348,17 +347,33 @@ export class Checks {
    * One without a post event was denied, refused or cut off. The guard cannot tell which: only a
    * refusal in the main session has an event (D24). After this check the call is over, so what
    * Manuel changes next is not held against it.
+   *
+   * A background process does still run. If the session has started one, what changed since the last
+   * check trips here too: there may be no next call to notice it (review of 2026-12-30).
    */
   afterTurn(session: string, agent: string | null): Finding[] {
     const open = this.store.openCalls().filter((c) => c.session === session && c.agent === agent);
-    if (open.length === 0 || this.store.tripped()) return this.close(open);
-    const list = open.flatMap((call) => {
+    if (this.store.tripped()) return this.close(open);
+    const calls: Call[] = [];
+    const list: Since[] = [];
+    for (const call of open) {
       const from = this.stateBefore(call);
-      return from === null ? [] : [{ before: from.state, time: from.time, call }];
-    });
+      if (from === null) continue;
+      calls.push(call);
+      list.push({ before: from.state, time: from.time, call });
+    }
+    const last = new SessionState(this.store, session).background ? (this.store.seen(session) ?? this.store.lastReset()) : null;
+    const before = last === null ? null : usable(this.store.loadState(last.state));
+    if (last !== null && before !== null) list.push({ before, time: last.time, call: null });
+    if (list.length === 0) return this.close(open);
+    this.store.prepare();
     const judged = this.judge(list, (all) => all.some(trips));
     // Warnings wait for the next call, which compares with the same state as before.
-    const findings = this.unfinished(list.map((l) => l.call), judged);
+    const findings = this.unfinished(calls, judged);
+    for (const f of before === null ? [] : (judged.at(-1)?.findings ?? [])) {
+      if (f.decision !== 'trip' || findings.some((o) => o.change?.path === f.change?.path)) continue;
+      findings.push(always(f) ? f : byBackground(f));
+    }
     this.close(open);
     return this.settle(findings, session, open[0]?.id ?? '');
   }

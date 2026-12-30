@@ -21,6 +21,11 @@ these tests change (`.github/workflows/guard-mutation.yml`).
 - `options.test.ts` compares the guard's option tables for node, npm and `git push` with the
   installed programs. When an update adds an option or a command, add it to the table
   (`shell/node.ts`, `shell/npm.ts`, `shell/gitargs.ts` under `core/hooks/guard/`).
+- `tools.test.ts` checks the guard's table of tools (`core/hooks/guard/tools.ts`), so that no tool runs
+  commands unread, as Monitor once did: the table has exactly the tools that Claude Code documents and a
+  few seen in live sessions, the ones that pass are listed in the test as well, any other tool asks
+  whatever its input is, and Monitor gives the same answers as Bash on a sample of every rule. When
+  Claude Code gets a new tool, it asks until somebody adds it to the table and to the test.
 - `coverage.test.ts` checks the corpus against `requirements.json` and the guard's rule
   registry (`core/hooks/guard/rules/registry.ts`):
   - every requirement maps to guard rules, to enforcement elsewhere, or to a later phase;

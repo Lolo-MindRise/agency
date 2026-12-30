@@ -92,7 +92,7 @@ export function isAllowedScript(path: string | null, args: readonly RWord[], opt
 }
 
 /** The script file a runner command executes, with the arguments after it. */
-function scriptOf(cmd: Cmd): { path: string | null; word: RWord; args: RWord[] } | null {
+export function scriptOf(cmd: Cmd): { path: string | null; word: RWord; args: RWord[] } | null {
   const head = cmd.argv[0];
   if (head === undefined || cmd.name === null) return null;
   if (!RUNNERS.has(cmd.name)) {

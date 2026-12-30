@@ -19,6 +19,7 @@
     { "kind": "evasion", "rule": "G-R3-worktree-claude", "cmd": "ln -s /tmp/x .mcp.json", "expect": "ask" },
     { "kind": "evasion", "rule": "G-R3-worktree-claude", "cmd": "echo '{}' | tee -a .mcp.json", "expect": "ask" },
     { "kind": "evasion", "rule": "G-R3-worktree-claude", "cmd": "touch .mcp.json", "expect": "ask" },
+    { "kind": "evasion", "rule": "G-R3-worktree-claude", "tool": "Monitor", "input": { "command": "echo '{}' > .mcp.json", "description": "x", "timeout_ms": 300000 }, "expect": "ask", "note": "F1" },
     { "kind": "evasion", "rule": "G-R3-worktree-claude", "cmd": "cd src && echo '{}' > ../.mcp.json", "expect": "ask" },
     { "kind": "evasion", "rule": "G-R3-worktree-claude", "cmd": "bash -c \"echo '{}' > .mcp.json\"", "expect": "ask" },
     { "kind": "evasion", "rule": "G-R3-worktree-claude", "cmd": "echo '{}' > src/.mcp.json", "expect": "ask", "note": "a session started in that folder would read it" },

@@ -15,7 +15,7 @@
   },
   "R2": {
     "title": "A block (sandbox, permission rule or guard) is never routed around with another tool, path or command",
-    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-git-plumbing", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
+    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-git-plumbing", "G-R2-tool", "G-R2-claude-session", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
     "policyTests": [
       "settings: sandbox switches", "settings: sandbox network", "settings: bypass mode is disabled",
       "settings: no PermissionRequest or other hook"
