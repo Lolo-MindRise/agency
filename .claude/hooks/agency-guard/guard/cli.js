@@ -62,7 +62,7 @@ function report(stores) {
     for (const l of locked)
         out.push(`  session ${l.session}: ${String(REPEAT_LIMIT)} denials for ${l.requirement}`);
     const calls = stores.flatMap((s) => s.openCalls());
-    out.push(`Open calls with a snapshot: ${String(calls.length)} (running, refused or interrupted)`);
+    out.push(`Open calls with a snapshot: ${String(calls.length)} (running, waiting for an answer, or cut off without an event)`);
     const marks = stores.flatMap((s) => s.marks());
     const hung = marks.filter((m) => Store.hung(m) === true);
     out.push(`Post-checks: ${String(marks.length - hung.length)} running, ${String(hung.length)} past their timeout`);

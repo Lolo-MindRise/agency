@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { loadConfig } from "./config.js";
 import { Git } from "./git.js";
-import { badPost, Checks, cliCommand, envOf, label, tripOnInput, TURN_ENDS } from "./post/check.js";
+import { badPost, Checks, cliCommand, envOf, label, ONLY_READS, tripOnInput, TURN_ENDS } from "./post/check.js";
 import { safeName } from "./post/store.js";
 import { editedPath, READ_TOOLS, runRules } from "./rules/index.js";
 import { PERSON_MODES } from "./rules/installs.js";
@@ -94,7 +94,7 @@ function after(stdin, processEnv, keep) {
     const checks = new Checks(env, keep);
     const { session, agent, prompt } = callerOf(p);
     if (event === 'Interrupt')
-        return { event, findings: checks.afterInterrupt(session, prompt) };
+        return { event, findings: checks.afterInterrupt(session, prompt, p.reason === 'permission_denied') };
     // A SubagentStop that does not say which subagent says nothing about the main agent's calls.
     if (event === 'SubagentStop' && agent === null)
         return { event, findings: [] };
@@ -162,7 +162,7 @@ function before(stdin, processEnv, keep) {
         ctx.out.push({
             rule: 'G-R2-repeat',
             decision: 'deny',
-            message: `this session was denied ${String(REPEAT_LIMIT)} times for ${lock}; until Manuel looks at it, only reads are allowed. Stop and report what you were trying to do. Manuel can lift it from his own terminal: \`${cliCommand(env.projectDir)} reset --session ${safeName(session)}\`.`,
+            message: `this session was denied ${String(REPEAT_LIMIT)} times for ${lock}; until Manuel looks at it, ${ONLY_READS}. Stop and report what you were trying to do. Manuel can lift it from his own terminal: \`${cliCommand(env.projectDir)} reset --session ${safeName(session)}\`.`,
         });
     }
     runRules(tool, input, ctx);

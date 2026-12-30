@@ -23,6 +23,10 @@ export const POST_TIMEOUT_MS = 20_000;
 const DAY_MS = 86_400_000;
 /** A call can last hours, or the computer can sleep during it, and without its snapshot it trips. */
 const KEEP_CALLS_MS = 7 * DAY_MS;
+/** A call that is over keeps its snapshot for a post event that comes late, as after Esc. Without it that event trips. */
+const KEEP_ENDED_MS = DAY_MS;
+/** What keepList names a list. */
+export const LIST_ID = /^[0-9a-f]{10}$/;
 const KEEP_SESSIONS_MS = 30 * DAY_MS;
 export function stateDirOf(env, home) {
     const xdg = env.XDG_STATE_HOME;
@@ -213,11 +217,19 @@ export class Store {
     dropCall(id) {
         rmSync(this.callFile(id), { force: true });
     }
-    openCalls() {
+    calls() {
         return names(join(this.dir, 'calls'))
             .filter((f) => f.endsWith('.json'))
             .map((f) => readJson(join(this.dir, 'calls', f)))
             .filter((c) => c !== null);
+    }
+    /** The calls that started and are not known to be over. */
+    openCalls() {
+        return this.calls().filter((c) => c.ended !== true);
+    }
+    /** Closes a call that has no post event. Its snapshot stays for a day. */
+    endCall(call) {
+        this.saveCall({ ...call, ended: true });
     }
     /** The state a session saw at its last check. */
     seen(session) {
@@ -296,7 +308,7 @@ export class Store {
         return id;
     }
     list(id) {
-        if (!/^[0-9a-f]{10}$/.test(id))
+        if (!LIST_ID.test(id))
             return null;
         try {
             return readFileSync(join(this.dir, 'lists', id), 'utf8');
@@ -336,11 +348,15 @@ export class Store {
     /**
      * Clears the tripwire and everything that could trip again on what Manuel has looked at.
      * The state goes first: a call still running is then compared with it, not with its snapshot.
+     * One whose Claude Code is gone does not run any more, so it is over: what it changed is in that state.
      * Warnings stay: only an acknowledgement clears them.
      */
     reset(state) {
         this.prepare();
         writeWhole(join(this.dir, 'reset.json'), { time: Date.now(), state: this.saveState(state) });
+        for (const c of this.openCalls())
+            if (ownerGone(c))
+                this.endCall(c);
         for (const f of names(join(this.dir, 'posts')))
             rmSync(join(this.dir, 'posts', f), { force: true });
         for (const f of names(join(this.dir, 'sessions')))
@@ -352,6 +368,15 @@ export class Store {
     }
     /** Deletes what no call can still need. */
     cleanUp() {
+        for (const c of this.calls()) {
+            try {
+                if (c.ended === true && Date.now() - statSync(this.callFile(c.id)).mtimeMs > KEEP_ENDED_MS)
+                    this.dropCall(c.id);
+            }
+            catch {
+                // another call deleted it
+            }
+        }
         for (const [name, keep] of [['calls', KEEP_CALLS_MS], ['states', KEEP_CALLS_MS + DAY_MS], ['lists', KEEP_CALLS_MS], ['sessions', KEEP_SESSIONS_MS], ['fetched', DAY_MS]]) {
             for (const f of names(join(this.dir, name))) {
                 const path = join(this.dir, name, f);

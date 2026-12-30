@@ -31,13 +31,15 @@ export function cliCommand(projectDir) {
 export function printable(text) {
     return text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, '?');
 }
+/** What still works under the tripwire and the repeat lock. core/hooks/guard.sh says the same. */
+export const ONLY_READS = 'only the Read, Grep and Glob tools work (no command, not even ls)';
 /** A finding as text. */
 export function label(f) {
     return printable(`[guard ${f.rule} / ${requirementOf(f.rule)}] ${f.message}`);
 }
 function resetHint(projectDir) {
     const cli = cliCommand(projectDir);
-    return `Stop and tell Manuel. Until he looks at it, every agent of this project may only read. In his own terminal: \`${cli} status\`, and then \`${cli} reset\`.`;
+    return `Stop and tell Manuel. Until he looks at it, ${ONLY_READS} in every agent of this project. In his own terminal: \`${cli} status\`, and then \`${cli} reset\`.`;
 }
 function sleep(ms) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -136,18 +138,12 @@ export class Checks {
                     out.push(f);
                 else {
                     const who = c.agent === null ? '' : ` of agent ${c.agent}`;
-                    out.push({ ...f, rule: 'G-PC-unfinished', message: `${f.message}. The ${c.tool} call ${c.id}${who} started before that and has not reported its end: it still runs, or it was cancelled or cut off` });
+                    const asked = c.asked.length === 0 ? '' : `. The guard had asked about it (${c.asked.join(', ')}), so it may also wait for an answer${c.agent === null ? '' : ', or Manuel refused it: in a subagent no event says so'}`;
+                    out.push({ ...f, rule: 'G-PC-unfinished', message: `${f.message}. The ${c.tool} call ${c.id}${who} started before that and has not reported its end: it still runs, or it was cancelled or cut off${asked}` });
                 }
             }
         });
         return out;
-    }
-    /** Open calls that may have run. One that the guard asked about may have been refused, and no event says so. */
-    mayHaveRun() {
-        return this.store.openCalls().filter((c) => c.ended !== true && c.asked.length === 0);
-    }
-    end(call) {
-        this.store.saveCall({ ...call, ended: true });
     }
     /**
      * Before every call but reads: post-checks that hung (D16), calls that never reported their
@@ -169,12 +165,17 @@ export class Checks {
                 });
             }
         }
+        // The main agent has no call left from an earlier prompt, and a Claude Code that is gone has none.
+        const over = (c) => ownerGone(c) || (c.session === session && c.agent === null && agent === null && c.prompt !== prompt);
         const calls = [];
         const list = [];
-        for (const call of this.mayHaveRun()) {
+        for (const call of this.store.openCalls()) {
             const from = this.stateBefore(call);
-            if (from === null)
-                continue; // from an older guard; its own post-check trips if it comes
+            if (from === null) { // from an older guard; its own post-check trips if it comes
+                if (over(call))
+                    this.store.endCall(call);
+                continue;
+            }
             calls.push(call);
             list.push({ before: from.state, time: from.time, call });
         }
@@ -210,11 +211,9 @@ export class Checks {
             else
                 findings.push({ ...f, decision: 'warn', message: `${f.message}. It changed between calls: if Manuel did it, all is well; if not, stop and tell him` });
         }
-        // The main agent has no call left from an earlier prompt, and a Claude Code that is gone has none.
         calls.forEach((c, k) => {
-            const over = ownerGone(c) || (c.session === session && c.agent === null && agent === null && c.prompt !== prompt);
-            if (over && judged[k] !== undefined && !trips(judged[k]))
-                this.end(c);
+            if (over(c) && judged[k] !== undefined && !trips(judged[k]))
+                this.store.endCall(c);
         });
         return this.settle(findings, session, id);
     }
@@ -306,25 +305,30 @@ export class Checks {
             change: { path: join(run.root, 'pnpm-lock.yaml'), print: now.print },
         };
     }
-    /** After Esc, which fires no post event: the open calls of that prompt are compared at once (D16). */
-    afterInterrupt(session, prompt) {
+    /**
+     * After an Interrupt, which comes instead of a post event: Manuel cut off a running call (Esc), or
+     * refused one (D16, D24). The main agent's open calls of that prompt are compared at once. A
+     * subagent has the same prompt, but goes on: its calls stay open until it ends.
+     */
+    afterInterrupt(session, prompt, refused) {
+        const open = this.store.openCalls().filter((c) => c.session === session && c.agent === null && c.prompt === prompt);
         if (this.store.tripped())
-            return [];
+            return this.close(open);
         this.store.prepare();
+        // The event does not name the call. With another one open, he may have refused that one while this one ran.
+        const [only, ...others] = open;
+        if (refused && only !== undefined && others.length === 0 && only.asked.length > 0)
+            return this.close(open);
         const findings = [];
-        const open = this.store.openCalls().filter((c) => c.session === session && c.prompt === prompt && c.ended !== true);
         for (const call of open) {
-            // A call that asked may never have run: Manuel can refuse it, change a setting and go on.
-            // What an earlier check has already reported to him does not count again.
-            const seen = call.asked.length > 0 ? this.store.seen(session) : null;
-            const before = this.stateBefore(seen !== null && seen.time > call.time ? seen : call);
+            const before = this.stateBefore(call);
             if (before === null) {
                 findings.push({ rule: 'G-FC-post', decision: 'trip', message: `the snapshot from before the ${call.tool} call that was interrupted cannot be read` });
             }
             else
                 findings.push(...this.judge([{ before: before.state, time: before.time, call }], (all) => all.some(trips)).flatMap((j) => j.findings));
-            this.end(call);
         }
+        this.close(open);
         for (const m of this.store.marks())
             if (open.some((c) => c.id === m.id) && !Store.alive(m))
                 this.store.endPost(m.id);
@@ -335,25 +339,32 @@ export class Checks {
     }
     /**
      * When Claude or a subagent ends its turn (Stop, SubagentStop), none of its calls still runs.
-     * One without a post event was denied, refused or cut off. After this check it is over, so
-     * what Manuel changes next is not held against it.
+     * One without a post event was denied, refused or cut off. The guard cannot tell which: only a
+     * refusal in the main session has an event (D24). After this check the call is over, so what
+     * Manuel changes next is not held against it.
      */
     afterTurn(session, agent) {
-        if (this.store.tripped())
-            return [];
-        const open = this.store.openCalls().filter((c) => c.session === session && c.agent === agent && c.ended !== true);
-        if (open.length === 0)
-            return [];
-        const ran = open.filter((c) => c.asked.length === 0).flatMap((call) => {
+        const open = this.store.openCalls().filter((c) => c.session === session && c.agent === agent);
+        if (open.length === 0 || this.store.tripped())
+            return this.close(open);
+        const list = open.flatMap((call) => {
             const from = this.stateBefore(call);
             return from === null ? [] : [{ before: from.state, time: from.time, call }];
         });
-        const judged = this.judge(ran, (all) => all.some(trips));
+        const judged = this.judge(list, (all) => all.some(trips));
         // Warnings wait for the next call, which compares with the same state as before.
-        const findings = this.unfinished(ran.map((r) => r.call), judged);
-        for (const c of open)
-            this.end(c);
+        const findings = this.unfinished(list.map((l) => l.call), judged);
+        this.close(open);
         return this.settle(findings, session, open[0]?.id ?? '');
+    }
+    /**
+     * Closes calls that are over, and reports nothing. While the tripwire is set there is nothing to
+     * compare: Manuel looks at the project before he resets, and later calls start from that state.
+     */
+    close(calls) {
+        for (const c of calls)
+            this.store.endCall(c);
+        return [];
     }
 }
 /** Events that end a turn. They name no call, and there is nothing left to stop. */
