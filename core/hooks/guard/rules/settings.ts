@@ -19,7 +19,7 @@ export const SUPPLY_CHAIN_KEYS: ReadonlySet<string> = new Set([
   // Checks on versions and on the lockfile.
   'minimumreleaseagestrict', 'minimumreleaseageignoremissingtime', 'referencetime', 'trustlockfile', 'blockexoticsubdeps',
   'lockfile', 'frozenlockfile', 'strictstorepkgcontentcheck', 'audit',
-  // It can make every script install first, and the guard would see only the script.
+  // Without it (pnpm's default) every script installs first, and the guard sees only the script (D35).
   'verifydepsbeforerun',
   // Where packages, tools and built files come from, and how the connection is checked.
   'namedregistries', 'pnprserver', 'nodedownloadmirrors', 'ghreleasetools', 'sideeffectscache', 'strictssl', 'ca', 'cafile',

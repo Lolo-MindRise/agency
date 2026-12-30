@@ -20,6 +20,7 @@ import { REPO_ROOT } from './lib/run-guard.ts';
 const root = mkdtempSync(join(tmpdir(), 'guard-pnpm-'));
 const project = join(root, 'project');
 const home = join(root, 'home');
+const locks = join(root, 'run');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 interface Run {
@@ -27,10 +28,21 @@ interface Run {
   out: string;
 }
 
-function pnpm(args: readonly string[], cwd: string = home): Promise<Run> {
-  return new Promise((resolve) => {
-    execFile('pnpm', [...args], { cwd, env: { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8' }, timeout: 30_000 }, (err, stdout, stderr) => {
-      resolve({ ok: err === null, out: `${stdout}\n${stderr}` });
+/** What the system says when a sandbox stops pnpm. */
+const BLOCKED = /\(os error (?:1|13|30)\)|\bE(?:ACCES|PERM|ROFS)\b|Read-only file system/;
+
+/**
+ * Runs pnpm. XDG_RUNTIME_DIR is where its locks go: without it an install fails in the agents'
+ * sandbox, and a test that expects no install then passes for the wrong reason (it did, until CI
+ * found it). So a run that the system blocked fails the test, whatever the test expects.
+ */
+function pnpm(args: readonly string[], cwd: string = home, more: Readonly<Record<string, string>> = {}): Promise<Run> {
+  const env = { PATH: process.env.PATH, HOME: home, XDG_RUNTIME_DIR: locks, LANG: 'C.UTF-8', ...more };
+  return new Promise((resolve, reject) => {
+    execFile('pnpm', [...args], { cwd, env, timeout: 30_000 }, (err, stdout, stderr) => {
+      const out = `${stdout}\n${stderr}`;
+      if (BLOCKED.test(out)) reject(new Error(`the system blocked pnpm ${args.join(' ')}, so this run shows nothing:\n${out}`));
+      else resolve({ ok: err === null, out });
     });
   });
 }
@@ -72,6 +84,7 @@ const pages = new Map<string, string>();
 
 before(async () => {
   mkdirSync(home);
+  mkdirSync(locks, { mode: 0o700 });
   writeFiles(project, {
     'package.json': JSON.stringify({
       name: 'root', private: true,
@@ -253,18 +266,57 @@ describe('pnpm behaviour the guard relies on', { concurrency: 8 }, () => {
     runs(['-C', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
     runs(['--filter', 'sub', ...exec, bin, 'a'], ['TOOL-ran in sub with a']);
   }
-  // With verifyDepsBeforeRun set to install, `pnpm test` would install too. That setting is Manuel's
-  // (N1); this test shows that pnpm's own default does not do it.
-  test('a script runs without installing what is missing first', async () => {
-    const dir = join(root, 'missing-dependency');
+  // pnpm installs what is missing before it runs a script or a program. This repository's
+  // pnpm-workspace.yaml stops that with verifyDepsBeforeRun: error (the policy tests require it).
+  // Each run gets a project of its own: two packages in the workspace, `other` outside it, each
+  // with a dependency that is not installed.
+  let made = 0;
+  const missing = async (args: string[], opts: { setting?: string; cwd?: string; files?: Record<string, string>; env?: Record<string, string>; before?: string[] } = {}): Promise<Run & { installed: string[] }> => {
+    const dir = join(root, `missing-${String(made++)}`);
+    const manifest = (name: string): string => JSON.stringify({ name, private: true, scripts: { hello: 'echo SCRIPT-ran' }, dependencies: { dep: `file:${join(dir, 'dep')}` } });
     writeFiles(dir, {
-      'package.json': JSON.stringify({ name: 'missing', private: true, scripts: { hello: 'echo SCRIPT-ran' }, dependencies: { dep: 'file:./dep' } }),
-      'pnpm-workspace.yaml': 'packages: []\n',
+      'package.json': manifest('missing'), 'sub/package.json': manifest('sub'), 'other/package.json': manifest('other'),
       'dep/package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
+      'pnpm-workspace.yaml': `packages:\n  - sub\n${opts.setting ?? ''}`, ...opts.files,
     });
-    const { out } = await pnpm(['hello'], dir);
-    assert.ok(out.split('\n').some((l) => l.trim() === 'SCRIPT-ran'), out);
-    assert.ok(!existsSync(join(dir, 'node_modules')) && !existsSync(join(dir, 'pnpm-lock.yaml')), out);
+    const at = join(dir, opts.cwd ?? '.');
+    if (opts.before !== undefined) assert.ok((await pnpm(opts.before, at)).ok, 'the step before works');
+    const r = await pnpm(args, at, opts.env);
+    return { ...r, installed: ['.', 'sub', 'other'].filter((d) => existsSync(join(dir, d, 'node_modules/dep'))) };
+  };
+  const ERROR = 'verifyDepsBeforeRun: error\n';
+  const ran = (out: string): boolean => out.split('\n').some((l) => l.trim() === 'SCRIPT-ran');
+
+  test('a script runs without installing what is missing first, with the setting of this repository', async () => {
+    for (const args of [['hello'], ['run', 'hello'], ['exec', 'true'], ['-r', 'hello'], ['--filter', 'sub', 'hello']]) {
+      const r = await missing(args, { setting: ERROR });
+      assert.deepEqual(r.installed, [], r.out);
+      assert.ok(!r.ok && r.out.includes('ERR_PNPM_VERIFY_DEPS_BEFORE_RUN') && r.out.includes('pnpm install') && !ran(r.out), `it must stop and say what to do:\n${r.out}`);
+    }
+    const done = await missing(['hello'], { setting: ERROR, before: ['install'] });
+    assert.ok(done.ok && ran(done.out), `after an install the script runs:\n${done.out}`);
+  });
+  test('without the setting, pnpm installs before a script and before a program', async () => {
+    for (const args of [['hello'], ['run', 'hello'], ['exec', 'true']]) {
+      const r = await missing(args);
+      assert.ok(r.ok && r.installed.includes('.'), `pnpm's default changed: decide again what the guard and the policy test need\n${r.out}`);
+    }
+  });
+  // The guard asks on these (installsFirst in rules/packages.ts).
+  test('pnpm does not use the setting with --ignore-workspace, outside the workspace, or below another workspace file', async () => {
+    for (const args of [['--ignore-workspace', 'hello'], ['run', '--ignore-workspace', 'hello'], ['exec', '--ignore-workspace', 'true']]) {
+      assert.deepEqual((await missing(args, { setting: ERROR })).installed, ['.'], args.join(' '));
+    }
+    assert.deepEqual((await missing(['-C', 'other', 'hello'], { setting: ERROR })).installed, ['other']);
+    assert.deepEqual((await missing(['hello'], { setting: ERROR, cwd: 'sub', files: { 'sub/pnpm-workspace.yaml': 'packages: []\n' } })).installed, ['sub']);
+  });
+  // The guard denies the options and variables of the first two, and passes the others.
+  test('pnpm uses the setting in every other form', async () => {
+    for (const args of [['--config.ignore-workspace=true', 'hello'], ['-C', 'sub', 'hello'], ['hello', '--ignore-workspace']]) {
+      assert.deepEqual((await missing(args, { setting: ERROR })).installed, [], args.join(' '));
+    }
+    assert.deepEqual((await missing(['hello'], { setting: ERROR, env: { PNPM_CONFIG_IGNORE_WORKSPACE: 'true' } })).installed, []);
+    assert.deepEqual((await missing(['--filter', 'sub', 'hello'], { setting: ERROR, files: { 'sub/pnpm-workspace.yaml': 'packages: []\n' } })).installed, []);
   });
   test('pnpm run never falls back to a program', async () => {
     const r = await pnpm(['run', 'guard-probe-tool'], project);
@@ -294,7 +346,12 @@ describe('pnpm behaviour the guard relies on', { concurrency: 8 }, () => {
   runs(['restart'], ['ROOT-stop', 'ROOT-restart', 'ROOT-start']);
   for (const n of commands.filter((c) => c.scriptWins === true).flatMap((c) => c.names)) if (n !== 'setup') runs([n], [`ROOT-${n}`]);
   runs(['pm', 'tasks'], [], ['ROOT-tasks']);
-  for (const n of ['list', 'root', 'prefix', 'peers']) runs([n], [], [`ROOT-${n}`]);
+  for (const n of ['list', 'root', 'prefix', 'peers']) {
+    test(`pnpm ${n} is pnpm's own command, and works`, async () => {
+      const r = await pnpm([n], project);
+      assert.ok(r.ok && !r.out.includes(`ROOT-${n}`), r.out);
+    });
+  }
 
   // Options that no help page lists.
   for (const o of PNPM_UNLISTED.values) runs([o, 'list', 'hello'], ['ROOT-hello']);

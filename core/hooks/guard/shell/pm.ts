@@ -224,6 +224,13 @@ export function workspaceDirs(root: string): string[] {
   return [...new Set([root, ...workspacePatterns(root).flatMap((p) => expandAll(root, p))])];
 }
 
+/** Whether a folder is the workspace's root or a package that it lists and does not leave out again. */
+export function inWorkspace(root: string, dir: string): boolean {
+  if (dir === root) return true;
+  const out = workspacePatterns(root).filter((p) => p.startsWith('!')).flatMap((p) => expandAll(root, p.slice(1)));
+  return !out.includes(dir) && workspaceDirs(root).includes(dir);
+}
+
 function expandAll(root: string, pattern: string): string[] {
   if (pattern.startsWith('!')) return [];
   const segs = pattern.replace(/\/+$/, '').split('/');
