@@ -1,6 +1,6 @@
 // Checks that the case corpus covers every requirement and every guard rule.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { RULES } from '../../core/hooks/guard/rules/registry.ts';
@@ -9,6 +9,8 @@ import { loadCases } from './lib/cases.ts';
 interface Requirement {
   title: string;
   guardRules: string[];
+  /** Names of tests in tests/policy/ (pnpm test:policy). */
+  policyTests: string[];
   elsewhere: string[];
   laterPhase?: string;
 }
@@ -29,9 +31,17 @@ describe('guard coverage', () => {
 
   test('every requirement is enforced somewhere or assigned to a later phase', () => {
     for (const [id, req] of Object.entries(requirements)) {
-      const enforced = req.guardRules.length > 0 || req.elsewhere.length > 0 || req.laterPhase !== undefined;
+      const enforced = req.guardRules.length > 0 || req.policyTests.length > 0 || req.elsewhere.length > 0 || req.laterPhase !== undefined;
       assert.ok(enforced, `${id} has no enforcement`);
     }
+  });
+
+  test('every policy test that a requirement names exists', () => {
+    const dir = join(import.meta.dirname, '..', 'policy');
+    const source = readdirSync(dir).filter((f) => f.endsWith('.test.ts')).map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
+    const names = Object.values(requirements).flatMap((r) => r.policyTests);
+    assert.ok(names.length > 20);
+    assert.deepEqual(names.filter((n) => !source.includes(`test('${n}'`)), []);
   });
 
   test('R6 stays open until phase 3 turns it into a test', { todo: 'phase 3: risk-based review, max 3 rounds' }, () => {
