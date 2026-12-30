@@ -83,10 +83,25 @@ function compare(now: readonly Entry[], doc: Json): string[] {
   ];
 }
 
+/** pnpm's default is to install before every script (D35). Approving another value is not enough. */
+function installsBeforeScripts(text: string): string[] {
+  const values = parse(text) as unknown;
+  const now = isRecord(values) ? values.verifyDepsBeforeRun : undefined;
+  return now === 'error' ? [] : [`pnpm-workspace.yaml: verifyDepsBeforeRun must be error (now: ${JSON.stringify(now) ?? 'not set'}), or pnpm installs before a script and the guard does not ask`];
+}
+
 const approved = readJson('approved-exceptions.json');
 
 describe('approved-exceptions.json', () => {
   test('supply chain: every setting is approved, and every approval is in use', () => noProblems(compare(collect(ROOT), approved)));
+
+  test('supply chain: pnpm never installs before a script', () => noProblems(installsBeforeScripts(readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8'))));
+
+  test('the check rejects any other value of verifyDepsBeforeRun', () => {
+    noProblems(installsBeforeScripts('packages: []\nverifyDepsBeforeRun: error\n'));
+    for (const v of ['install', 'false', 'warn', 'prompt', 'true', '[error]', '']) assert.notDeepEqual(installsBeforeScripts(`verifyDepsBeforeRun: ${v}\n`), [], v);
+    for (const text of ['packages: []\n', '', '# verifyDepsBeforeRun: error\n', 'x:\n  verifyDepsBeforeRun: error\n', 'verify-deps-before-run: error\n']) assert.notDeepEqual(installsBeforeScripts(text), [], text);
+  });
 
   test('the check rejects what is not approved', () => {
     const now = collect(ROOT);

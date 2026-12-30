@@ -34,6 +34,13 @@
       "value": true,
       "reason": "pnpm's default, set explicitly so that turning it off is a visible change",
       "decision": "plan 0002, section 10.8"
+    },
+    {
+      "file": "pnpm-workspace.yaml",
+      "key": "verifyDepsBeforeRun",
+      "value": "error",
+      "reason": "Without it pnpm installs what is missing before every script and pnpm exec, and the guard sees only the script",
+      "decision": "plan 0003, D35"
     }
   ]
 }
