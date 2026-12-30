@@ -40,8 +40,11 @@ truth; projects receive a pinned copy through the installer.
 
 - English for code, commits, docs and comments. Catalan for UI strings only in Andorran
   B2B products (not in this repo).
-- Run commands in their plain form, one per call (`pnpm lint`, then `pnpm typecheck`).
-  Loops, run-time variables and redirects to run-time paths make the guard ask.
+- Run commands in their plain, literal form, one per call (`pnpm lint`, then
+  `pnpm typecheck`): no shell functions, loops, variables or `$(...)` in what runs. The
+  guard cannot read those, so it asks or denies.
+- Test output that goes to a file goes to a literal path in the scratchpad, written out in
+  full, not to `$TMPDIR`.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
 - Branches: `feat/<topic>`, `fix/<topic>`, `chore/<topic>`, `docs/<topic>`.
 - TypeScript in strict mode. No `any` without a comment explaining why.

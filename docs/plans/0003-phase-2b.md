@@ -533,8 +533,8 @@ D22 to D26 (section 9) come from that review.
   matches the local `origin/main` warns, and a protected file trips. While a warning about `guard.json`
   is not acknowledged, nothing counts as a match.
   **GitHub is asked only when a protected file or a supply-chain setting changed**, never for an ordinary
-  call (tested in `post.test.ts`). The two exceptions are `guard-sync.ts --check` run by an agent (D7), which
-  has to know that the script is the one on main, and an install with pnpm (D29).
+  call (tested in `post.test.ts`). The exceptions are `guard-sync.ts --check` and `cli.ts status` run by an agent
+  (D7), where the guard has to know that the script is the one on main, and an install with pnpm (D29).
 - **Installs wait for an open supply-chain warning (`G-N2-unacknowledged`, D22).** While one is not
   acknowledged, every install asks, also `pnpm install --frozen-lockfile`, `ci`, `fetch` and `prune`, and
   the message names the warning ids. So a setting that matches only a commit made under `HEAD` still warns
@@ -551,8 +551,8 @@ D22 to D26 (section 9) come from that review.
     integrity, source or URL; then new packages that do not simply come from the registry. After that:
     packages added, removed and with another version, scripts, settings, patches, manifests. A group that
     does not fit is a count, and scripts, settings and patches get their room before the lists of packages.
-    `cli.ts install <id>` prints everything and changes nothing; agents may run it. The guard keeps the list
-    for a week. If not even the marked ones fit, the prompt says how many are missing, and the answer
+    `cli.ts install <id>` prints everything and changes nothing; when an agent runs it, the guard asks (D7,
+    below). The guard keeps the list for a week. If not even the marked ones fit, the prompt says how many are missing, and the answer
     approves nothing.
   - **An install must be the only thing in its call** that can change a file, or it asks and nothing is
     approved: `git switch x && pnpm install --frozen-lockfile` would install something the guard has not seen.
@@ -575,6 +575,13 @@ D22 to D26 (section 9) come from that review.
 - **D7:** `guard-sync.ts --check` needs a new key in `guard.json`, `"exceptFirstArg": "--check"`. It passes
   only while the script is the version that GitHub's main has: the script starts other programs, so an
   agent's own version asks.
+- **D7, `cli.ts status` (2026-12-30):** since `cli.ts` names `GH_CONFIG_DIR`, `G-R1-gh-token-path` asked on it, from
+  `core/` and from the installed copy. Now exactly `node core/hooks/guard/cli.ts status` and
+  `node .claude/hooks/agency-guard/guard/cli.js status` pass, as the first command of the call, in the main
+  checkout, and only while that file is the one on GitHub's main. `status` compares the variable's value with
+  the expected path; it opens nothing in that folder and starts no program (tested in `post.test.ts`). **Main has
+  no `cli.ts` until PR 2b-2 is merged, so until then it asks.** `cli.ts install <id>` asks for the same reason and
+  is not part of the exception: Manuel decides.
 - `cli reset` and `cli ack` are protected in every project and every worktree, without an entry in
   `guard.json`.
 
@@ -875,7 +882,7 @@ in `docs/runbooks/github-app.md`: PR A brings the code, PR B switches it on and 
 | 2b-2.5 | (built 2026-12-30) `G-R2-env` asks on `GH_*` token variables. That was there already, except for a command that **removes** `GH_CONFIG_DIR`, after which gh uses Manuel's own login: `unset`, `env -u`, `env -i`, `export -n`, `exec -c`, a builtin that gives it another value, and `sudo`, `doas` and login shells. Behind it, the sandbox denies reading `~/.config/gh`. `cli.ts status` checks `GH_CONFIG_DIR` in both settings files and in the session | No |
 | 2b-2.6 | (moved to 2b-1.3: the credential is set up during PR 2b-1) | — |
 | 2b-2.7 | **Enable:** the exact `settings.json` and `guard.json` changes shown (PostToolUse, PostToolUseFailure, Interrupt, Stop and SubagentStop entries, D11; `exceptFirstArg` for D7). **guard-sync comes first:** the guard installed today denies every call if `guard.json` has a key it does not know. Then Manuel applies the changes and restarts | **Yes** |
-| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results** | **Yes** |
+| 2b-2.8 | Live smoke test (plan 0002 §5 list, minus what 2a showed; the two lists in section 4), B3, the token checks. **Also required (Manuel, 2026-12-29):** (1) a real `pnpm install` behind the check of D29: add a new package, then the frozen install that asks once, then one that passes; (2) whether pnpm applies `minimumReleaseAge` to a lockfile changed by hand. **The first check of all is the lookahead matcher (below).** **Manuel decides D24 with its results.** **The steps, one by one: [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md)** | **Yes** |
 | 2b-2.9 | PR 2b-2, the phase 2 handoff | No; Manuel merges |
 
 ### Step 2b-2.7: what Manuel applies
@@ -884,7 +891,7 @@ The policy tests already describe this state, so eight of them are red until it 
 
 1. Commit everything, and **close every Claude Code session of this project**. With the new guard and no
    post hooks, a call never reports its end, and the next change to the settings would trip.
-2. In a terminal: `node scripts/guard-sync.ts`. This comes before the edits, because the guard installed
+2. In a terminal: `nvm use`, then `node scripts/guard-sync.ts`. This comes before the edits, because the guard installed
    today denies every call when `guard.json` has a key that it does not know (`exceptFirstArg`).
 3. In `.claude/settings.json`, add to `permissions`:
 
@@ -1026,11 +1033,12 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
 Found while building 2b-2.1 and 2b-2.2; H1 to H4 were tried against the guard and passed in silence.
 Decided by Manuel on 2026-12-29: H1 to H4 are built (H1 and H3 together at install time, D29; H2 and H4,
 D27 and D28). H5 to H8 stay here, and the second review judges them. H9 to H14 were found while building
-D29; none of them is built. H15 to H17 were found while building the policy tests; Manuel had H15 built.
+D29; none of them is built. H15 to H17 were found while building the policy tests; Manuel had H15 and
+H16 built. H18 was found while building H16.
 
 | # | Gap | Severity |
 |---|---|---|
-| H1 | The post-check does not compare `pnpm-lock.yaml` or the dependencies in `package.json`. A program can change both, and a frozen install then takes the new package without an ask or a warning. Whether pnpm then still applies the release-age setting to the lockfile is not tested | High. **Built (D29)** |
+| H1 | The post-check does not compare `pnpm-lock.yaml` or the dependencies in `package.json`. A program can change both, and a frozen install then takes the new package without an ask or a warning. Whether pnpm then still applies the release-age setting to the lockfile was not tested; **it does** (pnpm 12.30.1, `tests/smoke/release-age.ts`, 2026-12-30): a frozen install refuses a version that is too new, also with pnpm's own default of 1 day | High. **Built (D29)** |
 | H2 | `verifyDepsBeforeRun` is not among the settings compared. A program can set it to `install`, and `pnpm test` then installs without an ask, also while a supply-chain warning is open | Medium. **Built (D27)** |
 | H3 | Supply-chain settings that changed between two sessions are not reported, so installs do not ask either | Medium. **Built (D29):** still not reported, but the next install asks and names them |
 | H4 | `.git/config` that changed between two sessions is not reported (`core.hooksPath`, `url.insteadOf`, a credential helper) | Medium. **Built (D28)** |
@@ -1045,8 +1053,26 @@ D29; none of them is built. H15 to H17 were found while building the policy test
 | H13 | Nothing in the hook input says who answered a prompt. The policy test covers a `PermissionRequest` hook in the project settings, not one in Manuel's user settings, an installed mod, or a program that hosts Claude Code | Low: agents cannot write there |
 | H14 | An approval of an install cannot be withdrawn with a command: Manuel has to delete its line in `installs.log` | Low |
 | H15 | `.mcp.json`, which starts programs in every session, was denied to the edit tools only. A shell write passed, and so did a change during a call, between calls and between sessions (confirmed in a scratch clone, 2026-12-30). The sandbox does put a placeholder there for Bash | Medium. **Built (2026-12-30):** a shell write asks, a change during a call trips in every checkout, and a change between calls or sessions warns |
-| H16 | `.claude` folders below the root (`sandbox/.claude/skills`), which Claude Code also reads, and a `.mcp.json` there. For the folders, the guard passes edit tools and shell writes; the post-check looks at neither. The `Edit(**/.claude/...)` rules stop the edit tools, but the sandbox paths in `settings.json` are only those of the root. The policy tests reject such files once they are in git | Medium |
-| H17 | In the main checkout the post-check compares `settings*.json`, `hooks` and `agency`, not `agents`, `skills`, `commands` or `workflows`. The guard asks on a shell write there, and the sandbox and the `Edit` rules deny it | Low |
+| H16 | `.claude` folders below the root (`sandbox/.claude/skills`), which Claude Code also reads, and a `.mcp.json` there. For the folders, the guard passes edit tools and shell writes; the post-check looks at neither. The `Edit(**/.claude/...)` rules stop the edit tools, but the sandbox paths in `settings.json` are only those of the root. The policy tests reject such files once they are in git | Medium. **Built (2026-12-30), below** |
+| H17 | In the main checkout the post-check compares `settings*.json`, `hooks` and `agency` of the root `.claude`, not its `agents`, `skills`, `commands` or `workflows`. The guard asks on a shell write there, and the sandbox and the `Edit` rules deny it | Low. **Phase 3 must decide who may edit skills and agents:** the roles are skills, so either agents may change them on a branch and Manuel's review is the check, or only Manuel may and they are compared like the settings |
+| H18 | A worktree's own `.claude/skills` lies below the root too (`.claude/worktrees/<name>/.claude`). Claude Code loads skills from a folder once Claude works on files there, so item 3 of "As built" in section 4 ("no session loads those files") may not hold for skills. During a call a change there trips, but one that matches the worktree's `HEAD` only warns, and a program can build that commit. Between two sessions it is not reported. Read in the documentation, not tried | Low: decide with H17 |
+
+**H16 as built (2026-12-30).** Code: `agentfiles.ts`, `rules/context.ts`, `post/snapshot.ts`.
+
+- **Which folders:** every `.claude` folder and `.mcp.json` at any depth, in every checkout. They are compared
+  **whole**, `skills` and `agents` included, unlike the root one (H17): nothing in `settings.json` protects them
+  on Linux, and Claude Code loads skills from there once Claude reads or edits a file in that folder.
+- **What happens:** edit tools are denied, a shell write asks, a change during a call trips, one between calls
+  or sessions warns. A recursive command on a folder that contains one (`rm -r sandbox`) asks too.
+- **No change to `settings.json`, and none to the policy baseline.** The `Edit(**/.claude/...)` rules already stop
+  the edit tools at any depth. In the sandbox's `denyWrite`, only a trailing `/**` works as a wildcard on Linux
+  (documentation, read on 2026-12-30), so `**/.claude/**` there would look like protection and do nothing. A
+  program can therefore still write such a file, and the post-check is what notices.
+- **Not compared:** what lies inside `node_modules` or the other `regenerablePaths` of `guard.json`, and behind
+  a link to a folder. `.claude/.cc-writes`, which Claude Code itself creates in the folders it works in, does
+  not count.
+- **Cost:** the search takes 1 ms here, 7 ms with 500 folders and 39 ms with 3,000 (median), before and after each
+  call, for each checkout.
 
 **What counts as approved: decided on 2026-12-29, option A, with the conditions in D29.** Manuel's first
 condition was that "the guard asked and it ran" proves his approval and that nothing else can slip in.

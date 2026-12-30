@@ -45,12 +45,11 @@ CI is red on this branch until then, and no PR is opened before.
 ## Notes
 
 - **pnpm needs two lock folders in `/run/user/1000`**, which every restart empties and the sandbox cannot
-  create. After a restart, before an install by an agent, Manuel runs
-  `mkdir -p -m 700 /run/user/1000/pnpm-store-operation-locks-1000 /run/user/1000/pnpm-dir-locks-1000`.
+  create. The permanent fix is in [`machine-setup.md`](../runbooks/machine-setup.md), part 3.
 - Agents never unset or change `GH_CONFIG_DIR` in a command that really runs, not even to check its state.
 - The App has no Workflows permission: Manuel pushes the commit that changes `ci.yml`.
 
 ## Next step
 
-1. Manuel reviews the commits and decides on H16 and H17 (plan 0003, section 12).
-2. Step 2b-2.7 with Manuel, as written in the plan, then the smoke test (2b-2.8).
+Done the same day, and what comes next:
+[`2026-12-30-phase-2b-2-before-enabling.md`](2026-12-30-phase-2b-2-before-enabling.md).
