@@ -1,10 +1,9 @@
 // The checks around a tool call: the tripwire, post-checks that hung, changes between calls,
 // the snapshot before a call and the comparison after it (plan 0003, A1 and A2).
 import { existsSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import { CONFIG_PATH } from '../config.ts';
 import { Git } from '../git.ts';
-import { MCP_FILE } from '../rules/files.ts';
 import { READ_TOOLS } from '../rules/index.ts';
 import { INSTALL_RULE, PERSON_MODES } from '../rules/installs.ts';
 import { requirementOf } from '../rules/registry.ts';
@@ -105,14 +104,13 @@ export class Checks {
   }
 
   /**
-   * What a new session reports when it changed since the last one: the settings, the guard, the
-   * hooks and the MCP servers that sessions of this project load, and git's config and hooks.
+   * What a new session reports when it changed since the last one: every protected file of the main
+   * checkout, which sessions of this project load, and git's config and hooks. Not those of the
+   * other worktrees, where Manuel works meanwhile. settings.local.json has a rule of its own.
    */
   private loadedByAll(path: string): boolean {
-    const claude = join(this.env.projectDir, '.claude');
-    if (path === join(this.env.projectDir, MCP_FILE)) return true;
-    if (dirname(path) === claude) return basename(path) !== LOCAL_SETTINGS; // of these files only settings*.json are compared
-    return [join(claude, 'hooks'), join(claude, 'agency'), commonGitDir(this.env.projectDir)].some((d) => isUnder(path, d));
+    if (isUnder(path, commonGitDir(this.env.projectDir))) return true;
+    return basename(path) !== LOCAL_SETTINGS && this.state?.roots.slice(1).some((r) => isUnder(path, r)) !== true;
   }
 
   /** G-PC-tripwire: nothing but reads while the tripwire is set. */

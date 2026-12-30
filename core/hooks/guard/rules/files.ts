@@ -3,6 +3,7 @@
 // files (N3).
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { MCP_FILE } from '../agentfiles.ts';
 import type { Cmd } from '../shell/analyze.ts';
 import type { Target } from '../shell/effects.ts';
 import { literalPrefix } from '../shell/words.ts';
@@ -32,9 +33,6 @@ function runtimeFile(path: string, how: string, ctx: RuleCtx, at: string): void 
   if (!RUNTIME_FILES.has(basename(path)) || !inProject(path, ctx)) return;
   add(ctx, 'G-N1-runtime-file', 'ask', `${how} writes ${short(ctx, path)}, which picks the Node version for sessions and CI. This change needs Manuel: do not retry it with another tool or command${at}.`);
 }
-
-/** Starts programs in every session that reads it, so it counts as an agent setting (R3). */
-export const MCP_FILE = '.mcp.json';
 
 // Claude Code's own protected paths (permission-modes docs, "Protected directories" and
 // "Protected files"). An edit-tool write there gets Claude Code's built-in prompt, which

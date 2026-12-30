@@ -4,9 +4,9 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { agentFilesBelow, CLAUDE_DIR, CLAUDE_OWN, regenerable } from '../agentfiles.ts';
 import { loadConfig } from '../config.ts';
-import { npmrcLines,SUPPLY_CHAIN_FIELDS, VERSION_FIELDS } from '../rules/edits.ts';
-import { MCP_FILE } from '../rules/files.ts';
+import { npmrcLines, SUPPLY_CHAIN_FIELDS, VERSION_FIELDS } from '../rules/edits.ts';
 import { includedFiles, supplyChainLines, WORKSPACE_FILES } from '../rules/settings.ts';
 import { workspaceDirs } from '../shell/pm.ts';
 
@@ -47,8 +47,6 @@ export const LOCAL_SETTINGS = 'settings.local.json';
 const RUNTIME = ['.nvmrc', '.node-version', '.tool-versions'];
 const GUARDED_DIRS = [join('.github', 'workflows'), join('tests', 'policy')];
 const GUARDED_FILES = ['approved-exceptions.json', ...RUNTIME];
-/** Claude Code's own folders in .claude. */
-const NOT_COMPARED: ReadonlySet<string> = new Set(['worktrees', '.cc-writes']);
 const WHOLE_FILES = ['.pnpmfile.cjs', '.pnpmfile.mjs', 'package.yaml', 'package.json5'];
 const HASH_LIMIT = 8 * 1024 * 1024;
 
@@ -309,15 +307,19 @@ function addSupply(path: string, kind: SupplyKind, state: ProjectState, before: 
     : { kind, entries: known.entries, broken: 'kept' };
 }
 
-function addCheckout(root: string, main: boolean, state: ProjectState, before: ProjectState | null): void {
-  const claude = join(root, '.claude');
+function addCheckout(root: string, main: boolean, state: ProjectState, before: ProjectState | null, patterns: readonly string[]): void {
+  const claude = join(root, CLAUDE_DIR);
   if (main) {
     for (const f of list(claude)) if (/^settings.*\.json$/.test(f)) walk(join(claude, f), state.protected);
     for (const d of ['hooks', 'agency']) walk(join(claude, d), state.protected);
-  } else walk(claude, state.protected, NOT_COMPARED);
-  walk(join(root, MCP_FILE), state.protected);
-  const local = join(claude, LOCAL_SETTINGS);
-  if (state.protected[local] !== undefined) {
+  } else walk(claude, state.protected, CLAUDE_OWN);
+  // Below the root everything counts, skills and agents too: the sandbox does not protect those folders.
+  const skip = regenerable(patterns, root);
+  const others = new Set(state.roots);
+  const below = agentFilesBelow(root, false, (p) => others.has(p) || skip(p));
+  for (const path of below) walk(path, state.protected, CLAUDE_OWN);
+  for (const local of [claude, ...below].map((d) => join(d, LOCAL_SETTINGS))) {
+    if (state.protected[local] === undefined) continue;
     const text = read(local);
     state.local[local] = text === null ? null : (localLines(text)?.map((l) => l.entry).sort() ?? null);
   }
@@ -355,7 +357,9 @@ export function collect(projectDir: string, before: ProjectState | null = null):
   walk(join(git, 'hooks'), hooks);
   // git never runs its samples.
   for (const [p, f] of Object.entries(hooks)) if (!basename(p).endsWith('.sample')) state.protected[p] = f;
-  state.roots.forEach((r, i) => addCheckout(r, i === 0, state, before));
+  // An install must never look like a change of agent files, whatever guard.json says.
+  const patterns = ['node_modules', ...(loaded.ok ? loaded.config.regenerablePaths : [])];
+  state.roots.forEach((r, i) => addCheckout(r, i === 0, state, before, patterns));
   return state;
 }
 
