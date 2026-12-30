@@ -369,8 +369,8 @@ function dynWord(raw: string): RWord {
   return { text: DYN, dynamic: true, glob: false, raw };
 }
 
-/** Whether a script with this first argument was reviewed, so that its text needs no check. */
-export type KnownScript = (path: string | null, firstArg: RWord) => boolean;
+/** Whether a script was reviewed for these arguments, so that its text needs no check. `options` are the runner's own. */
+export type KnownScript = (path: string | null, args: readonly RWord[], options: readonly RWord[]) => boolean;
 
 export class Analyzer {
   readonly cmds: Cmd[] = [];
@@ -1067,8 +1067,8 @@ export class Analyzer {
     }
     if (script !== null) {
       // An earlier command on the line could have written the file, so only the first one counts.
-      const next = args[args.indexOf(script) + 1];
-      if (this.cmds.length <= 1 && next !== undefined && this.isKnown(pathOf(script, sc.cwd), next)) return;
+      const at = args.indexOf(script);
+      if (this.cmds.length <= 1 && this.isKnown(pathOf(script, sc.cwd), args.slice(at + 1), args.slice(0, at))) return;
       this.scriptFile(script, sc, name);
       return;
     }
@@ -1121,7 +1121,7 @@ export class Analyzer {
     const where = (p: string): 'ok' | 'claude' | 'outside' => {
       const root = roots.filter((r) => isUnder(p, r)).sort((x, y) => y.length - x.length)[0];
       if (root === undefined) return 'outside';
-      return relative(root, p).split(sep)[0] === '.claude' ? 'claude' : 'ok';
+      return relative(root, p).split(sep).includes('.claude') ? 'claude' : 'ok';
     };
     const why = (w: 'claude' | 'outside'): string => (w === 'claude' ? 'inside a .claude folder' : 'outside this repository');
     if (targets.length === 0) {

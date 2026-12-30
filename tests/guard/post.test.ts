@@ -11,7 +11,7 @@ import { collect, gitConfigCore } from '../../core/hooks/guard/post/snapshot.ts'
 import { Store } from '../../core/hooks/guard/post/store.ts';
 import { supplyChainLines } from '../../core/hooks/guard/rules/settings.ts';
 import { buildGuard } from '../../scripts/guard-build.ts';
-import { git, GITHUB_LOG, makeFixture, removeTemplate, writeFiles, type Fixture } from './lib/fixture.ts';
+import { git, GITHUB_LOG, makeFixture, pushToGitHub, removeTemplate, writeFiles, type Fixture } from './lib/fixture.ts';
 import { GUARD_SH, guardEnv, runGuard, type HookCall, type Result } from './lib/run-guard.ts';
 import { CLI } from './lib/steps.ts';
 
@@ -77,6 +77,19 @@ describe('messages name commands that exist', () => {
       assert.match(run(status), /Tripwire: not set/);
     }));
   }
+
+  test('an agent may run status with the installed cli while GitHub\'s main has the same one', async () => {
+    for (const merged of [true, false]) {
+      await withFixture(async (fx) => {
+        const sh = installed(fx);
+        const rel = '.claude/hooks/agency-guard/guard/cli.js';
+        if (merged) pushToGitHub(fx, { [rel]: readFileSync(join(fx.repo, rel), 'utf8') });
+        const r = await runGuard({ cmd: `node ${rel} status` }, {}, fx, undefined, sh);
+        assert.equal(r.decision, merged ? 'pass' : 'ask', r.reason);
+        assert.match(r.reason, merged ? /^$/ : /G-R1-gh-token-path/);
+      });
+    }
+  });
 });
 
 describe('cli', () => {
@@ -120,6 +133,35 @@ describe('cli', () => {
     assert.match(says({ '.claude/settings.json': right, '.claude/settings.local.json': '{' }), /WRONG.*settings\.local\.json cannot be read/);
     assert.doesNotMatch(says({ '.claude/settings.json': '{ "env": { "GH_CONFIG_DIR": "a\\u001b[2K" } }\n' }), /\u001b/);
   }));
+
+  // An agent may run status although cli.ts names the token variable (D7), so it must only compare the value.
+  test('status opens nothing in a token folder, and starts no program', () => withFixture((fx) => {
+    const log = join(fx.root, 'touched.log');
+    // Loaded before the cli: writes down the first argument of every call to node:fs and node:child_process.
+    const spy = `
+      import fs, { appendFileSync } from 'node:fs';
+      import child from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const seen = [];
+      const append = appendFileSync;
+      process.on('exit', () => append(${JSON.stringify(log)}, [...seen].join('')));
+      for (const m of [fs, fs.promises, child]) for (const [k, f] of Object.entries(m)) {
+        if (typeof f !== 'function' || /^[A-Z_]/.test(k)) continue;
+        m[k] = Object.assign(function (...a) { seen.push((m === child ? 'program ' : 'file ') + String(a[0]) + '\\n'); return f.apply(this, a); }, f);
+      }
+      syncBuiltinESMExports();`;
+    const real = join(fx.home, '.config', 'gh-agency');
+    for (const folder of ['/run/agency-gh', real]) {
+      writeFiles(fx.repo, { '.claude/settings.json': JSON.stringify({ env: { GH_CONFIG_DIR: folder } }) });
+      const env = { ...guardEnv({}, fx), CLAUDECODE: '1', GH_CONFIG_DIR: folder };
+      const r = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(spy)}`, CLI, 'status'], { cwd: fx.repo, env, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, folder === real ? /WRONG.*this session has/ : /as it must be \(this session/);
+    }
+    const touched = readFileSync(log, 'utf8').trim().split('\n');
+    assert.ok(touched.includes(`file ${join(fx.repo, '.claude', 'settings.json')}`), 'the spy sees what status reads');
+    assert.deepEqual(touched.filter((t) => t.startsWith('program ') || /agency-gh|\.config|hosts\.yml|\/run\//.test(t)), []);
+  }, { ghConfig: true }));
 
   test('unknown arguments change nothing', () => withFixture((fx) => {
     const store = new Store(fx.state, fx.repo);

@@ -1,7 +1,7 @@
 // Fixture repositories for the guard tests. A template repo (with a bare remote) is
 // built once per test process; each case works on its own copy.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -85,11 +85,12 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+/** Writes files. `{source:<path>}` in a content stands for that file of this repository, as it is now. */
 export function writeFiles(base: string, files: Readonly<Record<string, string>>): void {
   for (const [rel, content] of Object.entries(files)) {
     const full = join(base, rel);
     mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, content);
+    writeFileSync(full, content.replace(/\{source:([^}\s]+)\}/g, (_, path: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', path), 'utf8')));
   }
 }
 

@@ -66,11 +66,17 @@ const allowedBy = (p: ProtectedScript, first: RWord | undefined): boolean =>
   p.exceptFirstArg !== undefined && first !== undefined && exact(first) && first.text === p.exceptFirstArg;
 
 /**
- * True for a protected script called in the way guard.json allows (guard-sync.ts --check, D7),
- * while the file is the one Manuel merged: it starts other programs, so its text would ask.
+ * True for the two commands of D7 whose text would ask, while the file is the one Manuel merged:
+ * a protected script called in the way guard.json allows (guard-sync.ts --check, which starts other
+ * programs), and exactly `node <the guard's cli> status`, which names the agents' token variable
+ * because it compares its value.
  */
-export function isAllowedScript(path: string | null, first: RWord, prot: Protected, ctx: RuleCtx): boolean {
-  if (path === null || !prot.scripts.some((p) => p.path === path && allowedBy(p, first))) return false;
+export function isAllowedScript(path: string | null, args: readonly RWord[], options: readonly RWord[], prot: Protected, ctx: RuleCtx): boolean {
+  if (path === null) return false;
+  const [first] = args;
+  const status = options.length === 0 && args.length === 1 && first !== undefined && exact(first) && first.text === 'status' &&
+    CLIS.some((c) => path === join(ctx.env.projectDir, c));
+  if (!status && !prot.scripts.some((p) => p.path === path && allowedBy(p, first))) return false;
   let text: Buffer;
   try {
     text = readFileSync(path);

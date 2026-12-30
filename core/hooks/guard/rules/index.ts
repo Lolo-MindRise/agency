@@ -80,7 +80,7 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   if (mentionsTokenPath(command)) {
     add(ctx, 'G-R1-gh-token-path', 'ask', `the command mentions a gh token folder (${TOKEN_DIRS_LABEL}) or hosts.yml; agents never read tokens.`);
   }
-  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints, (path, first) => isAllowedScript(path, first, prot, ctx));
+  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints, (path, args, options) => isAllowedScript(path, args, options, prot, ctx));
   ctx.out.push(...a.findings);
   const runsPm = a.cmds.some((c) => c.name !== null && PM_NAMES.has(c.name));
   for (const cmd of a.cmds) {
