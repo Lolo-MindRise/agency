@@ -6,8 +6,9 @@ truth; projects receive a pinned copy through the installer.
 
 ## Read first, every session
 
-1. The latest file in `docs/handoffs/`.
-2. `docs/decisions/0001-foundation.md` (architecture and stack).
+1. The latest file in `docs/handoffs/`, and the record of an open task in `docs/tasks/`, if there is one.
+2. `docs/decisions/0001-foundation.md` (architecture and stack) and `docs/decisions/0004-core-flow.md`
+   (how a task goes from a request to a PR).
 3. `docs/roadmap.md` (current phase and its exit test).
 
 ## Rules
@@ -23,6 +24,9 @@ truth; projects receive a pinned copy through the installer.
 - **Never work around a block.** When the sandbox, a permission rule or the guard blocks
   an action, do not retry it with another tool, path or command (for example the Edit or
   Write tool after a shell write failed in the sandbox). Stop and ask Manuel.
+- **Edit files with the Edit and Write tools.** Every change to source, tests or docs in this
+  repository goes through them, never through a script or a shell command (`sed`, `python`, a
+  redirect), however small.
 - **Stage named paths.** Use `git add <paths>`, not `git add -A`, `.` or `--all`.
 - **No dependency without justification.** Every new package or tool gets an entry in
   `docs/dependencies.md` (what, why, alternatives, licence) in the same PR. Installing
@@ -33,8 +37,13 @@ truth; projects receive a pinned copy through the installer.
   fake values that cannot match a real provider's secret format.
 - **Never edit `.claude/settings*.json` or hooks** unless the task explicitly says so and
   Manuel approved it.
+- **Roles live in `core/agents/` and `core/skills/`.** Agents change them there, on a branch of their
+  own. Only Manuel copies them to `.claude/agents/` and `.claude/skills/`, where they take effect.
+- **Never change model silently.** When a model's safeguards stop an agent, say which one and where,
+  and wait for Manuel. A review that was stopped is not done, never "no findings".
 - **Close every session with a handoff** in `docs/handoffs/YYYY-MM-DD-<topic>.md`:
-  what changed, what was verified and how, what is pending, next step.
+  what changed, what was verified and how, what is pending, next step. While a task is open, its
+  record in `docs/tasks/`, committed and pushed, is the handoff.
 
 ## Conventions
 

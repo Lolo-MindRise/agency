@@ -9,6 +9,8 @@ settings are the ones that Manuel approved. Plan 0003, section 5.
 | `settings.test.ts` | `.claude/settings.json`: sandbox, network, permission rules, hooks, variables |
 | `guard.test.ts` | `.claude/agency/guard.json`, and that the installed guard equals a fresh build |
 | `extensions.test.ts` | `.mcp.json`, plugins, and what agents, skills and commands declare |
+| `roles.test.ts` | the roles in `core/`: model, effort, tools and turn limit, and that the installed copies in `.claude/` equal them |
+| `event-log.test.ts` | `ops/metrics/event-log.json`: which events, and that it logs names only and never blocks |
 | `workflows.test.ts` | `.github/workflows/` and `CODEOWNERS` |
 | `dependencies.test.ts` | every package, Action and image is in `docs/dependencies.md`, with its version |
 | `supply-chain.test.ts` | every supply-chain setting is in `approved-exceptions.json` |
@@ -18,4 +20,5 @@ settings are the ones that Manuel approved. Plan 0003, section 5.
 - **A legitimate change:** Manuel edits the settings, and `baseline.json` or `approved-exceptions.json`
   changes in the same PR, listed under "Policy changes" in its description. A stricter deny list needs no
   change here. Never change the baseline only to make a test pass: ask Manuel.
-- **Red until step 2b-2.7** of plan 0003: the eight tests that its section 5 names.
+- **Red after a change to a role, by design:** `roles: the installed copies equal core`, until Manuel has copied the files
+  of `core/agents` and `core/skills` to `.claude/`.

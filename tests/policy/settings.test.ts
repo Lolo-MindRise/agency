@@ -1,13 +1,13 @@
 // .claude/settings.json: the sandbox, the permission rules, the hooks and the variables that every
-// agent runs with (plan 0003, section 5). The tests check the final state, so those of the
-// entries that Manuel adds in step 2b-2.7 fail until then; there is no skip.
+// agent runs with (plan 0003, section 5). The tests check the final state, so one that waits for a
+// setting that Manuel adds fails until then; there is no skip.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { POST_TIMEOUT_MS } from '../../core/hooks/guard/post/store.ts';
 import { TOOLS } from '../../core/hooks/guard/tools.ts';
 import { BASELINE, noProblems, readJson, rejects, type HookEntry, type Json } from './lib/common.ts';
 import {
-  bypassDisabled, enabled, hookEntry, matches, noOtherHooks, permissionRules, sandboxFiles, sandboxNetwork, sandboxSwitches,
+  bypassDisabled, enabled, hookEntry, matches, modelSwitch, noOtherHooks, permissionRules, sandboxFiles, sandboxNetwork, sandboxSwitches,
   topLevelKeys, variables, worktrees,
 } from './lib/settings.ts';
 
@@ -28,6 +28,7 @@ describe('.claude/settings.json', () => {
   test('settings: sandbox files', () => noProblems(sandboxFiles(settings)));
   test('settings: permission rules', () => noProblems(permissionRules(settings)));
   test('settings: bypass mode is disabled', () => noProblems(bypassDisabled(settings)));
+  test('settings: a stopped request never changes the model by itself', () => noProblems(modelSwitch(settings)));
   test('settings: no unknown top-level key', () => noProblems(topLevelKeys(settings)));
   test('settings: SessionStart entry', () => noProblems(hookEntry('SessionStart')(settings)));
   test('settings: PreToolUse entry', () => noProblems(hookEntry('PreToolUse')(settings)));
@@ -144,6 +145,14 @@ describe('the checks reject', () => {
     'a marketplace': (s) => void (s.extraKnownMarketplaces = { x: {} }),
     'a program for the API key': (s) => void (s.apiKeyHelper = './x.sh'),
     'a status line program': (s) => void (s.statusLine = { type: 'command', command: './x.sh' }),
+    'a fallback model': (s) => void (s.fallbackModel = ['default']),
+    'a model for the session': (s) => void (s.model = 'opus'),
+  }));
+
+  test('a silent change of model', () => rejects(modelSwitch, final, {
+    'switched on': (s) => void (s.switchModelsOnFlag = true),
+    'left out, which means on': (s) => void delete s.switchModelsOnFlag,
+    'a text': (s) => void (s.switchModelsOnFlag = 'false'),
   }));
 
   test('changed hook entries', () => {
