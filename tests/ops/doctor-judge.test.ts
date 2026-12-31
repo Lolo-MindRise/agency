@@ -113,7 +113,12 @@ const noTool = (name: keyof Facts['tools'], install: RegExp): Case => ({
   fail: [
     ['missing', (f) => void (f.tools[name] = got({ state: 'missing' })), 'MISSING', install],
     ['a Windows program', (f) => void (f.tools[name] = got({ state: 'windows' })), 'WRONG', /Windows/],
-    ['one that others can change', (f) => void (f.tools[name] = got({ state: 'unsafe' })), 'WRONG', /others can change/],
+    ['one that others can change', (f) => void (f.tools[name] = got({ state: 'unsafe', place: "'/opt/our tools'", why: 'others' })), 'WRONG',
+      /others can change '\/opt\/our tools'[\s\S]*\nsudo chmod o-w '\/opt\/our tools'\n/],
+    ['one in your home folder that others can change', (f) => void (f.tools[name] = got({ state: 'unsafe', place: '~/invented-client/bin', why: 'others' })), 'WRONG',
+      /others can change a place in your home folder[\s\S]*doctor\.sh --names/],
+    ['one in the repository', (f) => void (f.tools[name] = got({ state: 'unsafe', place: '~/code/agency/node_modules/.bin', why: 'repository' })), 'WRONG',
+      new RegExp(`~/code/agency/node_modules/\\.bin[\\s\\S]*\\ntype -a ${name}\\n[\\s\\S]*nano ~/\\.bashrc`)],
   ],
   blocked: [(f) => void (f.tools[name] = blocked('version')), /version/],
 });
@@ -523,6 +528,13 @@ describe('each check', () => {
     }
   });
 
+  it('a tool that others can change is not installed again, and its place is private in the home folder', () => {
+    const unsafe: Alter = (f) => void (f.tools.git = got({ state: 'unsafe', place: '~/invented-client/bin', why: 'others' }));
+    assert.doesNotMatch(printed(line('git', unsafe)), /invented|apt install/);
+    const who = { ...me, names: true };
+    assert.match(printed(line('git', unsafe, who), who), /others can change ~\/invented-client\/bin[\s\S]*\nchmod o-w ~\/invented-client\/bin\n/);
+  });
+
   it('a pnpm whose version cannot be read says how to install it again', () => {
     const v = line('pnpm', (f) => void (f.pnpm = blocked('version'))).verdict;
     assert.equal(v.mark, 'NOT CHECKED');
@@ -532,6 +544,35 @@ describe('each check', () => {
   it('an old curl is told from a new one by its numbers', () => {
     for (const v of ['7.84.0', '7.100', '8.0', '10.1']) assert.equal(line('curl', (f) => void (f.tools.curl = tool(v))).verdict.mark, 'ok', v);
     for (const v of ['7.9', '7.83.99', '1.200']) assert.equal(line('curl', (f) => void (f.tools.curl = tool(v))).verdict.mark, 'WRONG', v);
+  });
+
+  it('without systemd, a line whose fix needs it says that systemd comes first', () => {
+    const off: Alter = (f) => {
+      f.systemd = got('');
+      f.service = f.timer = f.lockUnit = blocked('systemctl');
+    };
+    for (const id of ['units', 'timer', 'lock-start']) {
+      assert.equal(line(id, off).verdict.mark, 'NOT CHECKED');
+      assert.match(printed(line(id, off)), /systemd has to run first \(part 1, System\)/, id);
+    }
+    const gone: Alter = (f) => {
+      off(f);
+      value(f, 'installed').timer = value(f, 'installed').minter = { stat: null, id: null };
+      value(f, 'tokenFolder').folder = value(f, 'tokenFolder').token = null;
+      value(f, 'lockFolders').store = null;
+    };
+    for (const id of ['minter', 'units', 'token-folder', 'token-age', 'lock-folders']) {
+      const text = printed(line(id, gone));
+      const first = text.search(/systemd has to run first \(part 1, System\)/);
+      assert.ok(first > 0 && first < text.search(/\n(?:[^\n]* )?systemctl |\nsystemd-tmpfiles /), text);
+      assert.equal(line(id, gone).verdict.mark, 'MISSING');
+    }
+    // Where systemd runs, or the fix does not need it, nobody has to read about it.
+    assert.doesNotMatch(printed(line('units', (f) => void (value(f, 'installed').timer = { stat: null, id: null }))), /systemd has to run first/);
+    assert.doesNotMatch(printed(line('packages', (f) => {
+      off(f);
+      f.packages = got('missing');
+    })), /systemd has to run first/);
   });
 
   it('nothing is ok when no fact could be collected', () => {

@@ -11,6 +11,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { collect, type Place } from './doctor/collect.ts';
+import { shellWord } from './doctor/commands.ts';
 import { examine } from './doctor/judge.ts';
 import { disk, type Look } from './doctor/look.ts';
 import { exitCode, parseChecks, render } from './doctor/print.ts';
@@ -25,12 +26,6 @@ export interface Run {
   screen: boolean;
   print: (text: string) => void;
   complain: (text: string) => void;
-}
-
-/** A path as one word for the shell, with ~ for the home folder. */
-export function shellWord(path: string, home: string): string {
-  const quote = (s: string): string => (/^[A-Za-z0-9._/-]*$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
-  return path.startsWith(`${home}/`) ? `~/${quote(path.slice(home.length + 1))}` : quote(path);
 }
 
 export function doctor(run: Run): number {

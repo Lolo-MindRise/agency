@@ -49,7 +49,7 @@ function lineOf(l: Line, me: Me): string[] {
   if (l.verdict.mark === 'ok') return out;
   for (const s of l.verdict.steps) {
     if (s.say !== undefined) out.push(`${INDENT}${clean(s.say)}`);
-    if (s.run !== undefined) out.push(...paste(command(s.run, me, s.package)));
+    if (s.run !== undefined) out.push(...paste(command(s.run, me, s.package, s.place)));
     if (s.put !== undefined) out.push(`${INDENT}The text to put in:`, ...paste(s.put));
   }
   out.push(`${INDENT}Guide: ${GUIDE}, part ${String(l.area.part)} (${l.area.name})`);

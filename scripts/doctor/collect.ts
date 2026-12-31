@@ -3,6 +3,7 @@
 // environment) goes into a fact, and a key, a token or a login is only ever given to `look.stat`.
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
+import { shellWord } from './commands.ts';
 import { atLeast } from './judge.ts';
 import type { Look } from './look.ts';
 import type { Protection, Ruleset } from './protection.ts';
@@ -64,7 +65,7 @@ export function collect(p: Place, look: Look, start: Start): Collected {
   // --- programs ---
 
   /** The first program with this name in PATH, as the shell would find it. */
-  function find(name: string): { state: 'missing' | 'windows' | 'unsafe' } | { state: 'there'; path: string; real: string } {
+  function find(name: string): Exclude<Tool, { state: 'there' }> | { state: 'unseen' } | { state: 'there'; path: string; real: string } {
     for (const dir of (p.env.PATH ?? '').split(':')) {
       // An empty or relative part means the folder where the doctor was started, whatever is in it.
       if (!isAbsolute(dir)) continue;
@@ -75,21 +76,27 @@ export function collect(p: Place, look: Look, start: Start): Collected {
       const real = end.value;
       if (isUnder(path, '/mnt') || isUnder(real, '/mnt')) return { state: 'windows' };
       const file = look.stat(real);
-      if (!file.got || file.value === null) return { state: 'unsafe' };
+      if (!file.got || file.value === null) return { state: 'unseen' };
       if (file.value.kind !== 'file' || (file.value.mode & 0o111) === 0) continue;
-      const open = [real, dir, dirname(real)].some((x) => {
-        const s = look.stat(x);
-        return !s.got || s.value === null || (s.value.kind !== 'link' && (s.value.mode & 0o002) !== 0);
-      });
-      return open || isUnder(real, p.repo) || isUnder(path, p.repo) ? { state: 'unsafe' } : { state: 'there', path, real };
+      const inRepo = [path, real].find((x) => isUnder(x, p.repo));
+      if (inRepo !== undefined) return { state: 'unsafe', place: shellWord(dirname(inRepo), p.home), why: 'repository' };
+      const folder = look.real(dir);
+      if (!folder.got || folder.value === null) return { state: 'unseen' };
+      for (const place of [real, folder.value, dirname(real)]) {
+        const s = look.stat(place);
+        if (!s.got || s.value === null) return { state: 'unseen' };
+        if ((s.value.mode & 0o002) !== 0) return { state: 'unsafe', place: shellWord(place, p.home), why: 'others' };
+      }
+      return { state: 'there', path, real };
     }
     return { state: 'missing' };
   }
+  const notThere = (found: Exclude<ReturnType<typeof find>, { state: 'there' }>): Got<Tool> => (found.state === 'unseen' ? blocked('file') : got(found));
 
   const paths = new Map<ToolName, string>();
   function tool(name: ToolName, version: ProgramName): Got<Tool> {
     const found = find(name);
-    if (found.state !== 'there') return got({ state: found.state });
+    if (found.state !== 'there') return notThere(found);
     const a = start(version, found.path);
     // The first number with a point in it. systemd's version has none.
     const number = a.code === 0 ? /^systemd (\d+)/.exec(a.out)?.[1] ?? /\d+(?:\.\d+)+/.exec(a.out)?.[0] : undefined;
@@ -101,7 +108,7 @@ export function collect(p: Place, look: Look, start: Start): Collected {
   /** Claude Code may write when it starts, so its version comes from its files. */
   function claude(): Got<Tool> {
     const found = find('claude');
-    if (found.state !== 'there') return got({ state: found.state });
+    if (found.state !== 'there') return notThere(found);
     const native = /\/claude\/versions\/(\d+(?:\.\d+)+)$/.exec(found.real)?.[1];
     if (native !== undefined) return got({ state: 'there', version: native });
     for (let dir = dirname(found.real); dirname(dir) !== dir; dir = dirname(dir)) {
@@ -169,13 +176,16 @@ export function collect(p: Place, look: Look, start: Start): Collected {
     return then(look.text(sys('/proc/sys/kernel/osrelease')), (t) => (t === null || t.trim() === '' ? blocked('file') : got(t.trim())));
   }
 
+  const booted = look.stat(sys('/run/systemd/system'));
   function systemd(): Got<string> {
-    return then(look.stat(sys('/run/systemd/system')), (s) => {
+    return then(booted, (s) => {
       if (s === null) return got('');
       // Any state but "running" gives another code than 0.
       return then(ask('systemState', 'systemctl'), (a) => (a.code !== null && /^[a-z]+\n?$/.test(a.out) ? got(a.out.trim()) : blocked('systemctl-answer')));
     });
   }
+  /** systemctl can be there without systemd. Then it is systemd that comes first, not what systemctl says. */
+  const askSystemd = (name: 'service' | 'timer' | 'lockUnit'): Got<Answer> => then(booted, (s) => (s === null ? blocked('systemctl') : ask(name, 'systemctl')));
 
   function sandbox(): Facts['sandbox'] {
     if (!tools.socat.got || tools.socat.value.state !== 'there') return blocked('socat');
@@ -354,7 +364,7 @@ export function collect(p: Place, look: Look, start: Start): Collected {
 
   const DROP_IN = '/etc/systemd/system/agency-gh.service.d/group.conf';
   function unit(name: 'service' | 'timer', group: Got<string>): Got<Unit> {
-    return then(ask(name, 'systemctl'), (a) => {
+    return then(askSystemd(name), (a) => {
       const values = new Map(a.out.split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
       const value = (key: string): string => values.get(key) ?? '';
       const reload = value('NeedDaemonReload');
@@ -520,7 +530,7 @@ export function collect(p: Place, look: Look, start: Start): Collected {
       helpers: helpers(),
       lockFolders: then(lock('store-operation'), (store_) => then(lock('dir'), (dirs) => got({ store: store_, dirs }))),
       lockEntry: lockEntry(),
-      lockUnit: then(ask('lockUnit', 'systemctl'), (a) => (a.code !== null && /^[a-z-]+\n?$/.test(a.out) ? got(a.out.trim()) : blocked('user-systemctl'))),
+      lockUnit: then(askSystemd('lockUnit'), (a) => (a.code !== null && /^[a-z-]+\n?$/.test(a.out) ? got(a.out.trim()) : blocked('user-systemctl'))),
       store: store(),
       packages: packages(),
       open: open(),

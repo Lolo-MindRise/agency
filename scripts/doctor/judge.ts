@@ -1,5 +1,6 @@
 // What the facts mean. It starts nothing and reads nothing: facts in, one verdict per check out.
 // A fact that could not be collected is NOT CHECKED here, never ok.
+import { command } from './commands.ts';
 import type { Area, Line } from './print.ts';
 import { evaluate, type Row } from './protection.ts';
 import { FILE_PARTS, HOSTS, lockRules, NETWORK_PARTS, SANDBOX_PARTS } from './settings.ts';
@@ -144,15 +145,30 @@ export function atLeast(a: string, b: string): boolean {
   return true;
 }
 
+/** To install the tool again fixes nothing here: its place is what is wrong. */
+function unsafe(name: ToolName, { place, why }: Extract<Tool, { state: 'unsafe' }>, me: Me): Verdict {
+  if (why === 'repository') {
+    return wrong(`it is in ${place}, inside the repository, where agents can change it. So the doctor did not start it`,
+      { say: 'In this terminal. The first line is the one that your terminal uses:', run: 'whereIs', package: name },
+      { say: 'Take that folder out of PATH, or delete that file if it is a link, and open a new terminal. PATH is usually set in this file:', run: 'newShell' });
+  }
+  const own = place.startsWith('~/');
+  // The names of folders in the home folder can be private.
+  if (own && !me.names) {
+    return wrong('others can change a place in your home folder where it is, so the doctor did not start it', { say: 'In this terminal. It shows that place on your screen, with the command that closes it:', run: 'names' });
+  }
+  return wrong(`others can change ${place}, so the doctor did not start it`, { say: 'In this terminal. It takes that right away from others:', run: own ? 'closeOwnPlace' : 'closePlace', place });
+}
+
 function tool(name: ToolName, judge: (version: string) => Verdict = ok): Judge {
   const steps = PROGRAMS[name];
-  return (f) => {
+  return (f, me) => {
     const fact: Got<Tool> = f.tools[name];
     if (!fact.got) return fact.first === 'version' ? verdict('NOT CHECKED', FIRST.version.text, steps) : notChecked(fact.first);
     switch (fact.value.state) {
       case 'missing': return missing('it is not installed', ...steps);
       case 'windows': return wrong('this one is a Windows program. Install it in Ubuntu too', ...steps);
-      case 'unsafe': return wrong('it is in a place that others can change, or inside the repository, so the doctor did not start it. Use the usual one', ...steps);
+      case 'unsafe': return unsafe(name, fact.value, me);
       case 'there': return judge(fact.value.version);
     }
   };
@@ -623,10 +639,18 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
   ]),
 };
 
+/** Without systemd, a fix that asks it for something fails. Then the line says so before the fix. */
+function systemdFirst(v: Verdict, f: Facts, me: Me): Verdict {
+  const needs = v.steps.some((s) => s.run !== undefined && /\bsystemctl |^systemd-tmpfiles /m.test(command(s.run, me)));
+  if (!needs || !f.systemd.got || f.systemd.value !== '') return v;
+  return { ...v, steps: [{ say: `${FIRST.systemctl.text}. Do what the line on systemd says, and after that:` }, ...v.steps] };
+}
+
 /** One line for each check of checks.txt, in its order. */
 export function examine(f: Facts, me: Me, areas: readonly Area[]): Line[] {
   return areas.flatMap((area) => area.checks.map(({ id, title }): Line => {
     const judge = JUDGES[id];
-    return { id, title, area, verdict: judge === undefined ? verdict('NOT CHECKED', 'the doctor has no code for this check', [{ say: HERE, run: 'again' }]) : judge(f, me) };
+    const v = judge === undefined ? verdict('NOT CHECKED', 'the doctor has no code for this check', [{ say: HERE, run: 'again' }]) : judge(f, me);
+    return { id, title, area, verdict: systemdFirst(v, f, me) };
   }));
 }

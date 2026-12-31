@@ -6,8 +6,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, syml
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { doctor, shellWord } from '../../scripts/doctor.ts';
+import { doctor } from '../../scripts/doctor.ts';
 import { blobId, collect, isProtection, isRuleset, type Place } from '../../scripts/doctor/collect.ts';
+import { shellWord } from '../../scripts/doctor/commands.ts';
 import { disk, type Look } from '../../scripts/doctor/look.ts';
 import type { Answer, ProgramName, Start } from '../../scripts/doctor/programs.ts';
 import { blocked, got, type Facts } from '../../scripts/doctor/types.ts';
@@ -407,9 +408,25 @@ describe('programs', () => {
     chmodSync(join(writable, 'socat'), 0o757);
     c.place = { ...c.place, env: { ...c.place.env, PATH: `:.:bin:${shared}:${own}:${writable}:${c.place.env.PATH ?? ''}` } };
     const f = facts(c);
-    for (const t of ['git', 'jq', 'socat'] as const) assert.deepEqual(f.tools[t], got({ state: 'unsafe' }), t);
+    assert.deepEqual([f.tools.git, f.tools.socat, f.tools.jq], [
+      got({ state: 'unsafe', place: '~/shared', why: 'others' }), got({ state: 'unsafe', place: '~/tools/socat', why: 'others' }),
+      got({ state: 'unsafe', place: '~/code/agency/node_modules/.bin', why: 'repository' }),
+    ]);
     assert.ok(!c.started.some((s) => s.path.startsWith(c.place.home) && s.name !== 'guardStatus'));
     assert.equal(f.tools.curl.got && f.tools.curl.value.state, 'there');
+  });
+
+  it('in a folder that others can change are not started, also when PATH has a link to it', () => {
+    const c = computer();
+    const shared = c.sys('srv/shared');
+    mkdirSync(shared, { recursive: true });
+    symlinkSync(c.sys('usr/bin/git'), join(shared, 'git'));
+    symlinkSync(shared, c.home('bin'));
+    c.place = { ...c.place, env: { ...c.place.env, PATH: `${c.home('bin')}:${c.place.env.PATH ?? ''}` } };
+    chmodSync(shared, 0o755);
+    assert.deepEqual(facts(c).tools.git, got({ state: 'there', version: '2.53.0' }));
+    chmodSync(shared, 0o777);
+    assert.deepEqual(facts(c).tools.git, got({ state: 'unsafe', place: shared, why: 'others' }));
   });
 
   it('that lead to a Windows program are not started', () => {
@@ -593,6 +610,27 @@ describe('the App', () => {
       c.answers.timer = { out: (c.answers.timer?.out ?? '').replace('DropInPaths=', `DropInPaths=${path}`) };
     }).timer;
     assert.equal(others(timer), 1, 'the timer may have none');
+  });
+
+  it('knows whether systemd uses the installed file', () => {
+    const own = (name: 'service' | 'timer', path: string): unknown => {
+      const f = after_((c) => {
+        c.answers[name] = { out: (c.answers[name]?.out ?? '').replace(/^FragmentPath=.*$/m, `FragmentPath=${path}`) };
+      })[name];
+      return f.got && f.value.ownFile;
+    };
+    for (const name of ['service', 'timer'] as const) {
+      assert.equal(own(name, `/etc/systemd/system/agency-gh.${name}`), true);
+      for (const path of [`/run/systemd/system/agency-gh.${name}`, `/etc/systemd/system/other.${name}`, '']) assert.equal(own(name, path), false, path);
+    }
+  });
+
+  it('without systemd, its units and entries wait for it', () => {
+    const c = computer();
+    rmSync(c.sys('run/systemd'), { recursive: true });
+    const f = facts(c);
+    assert.deepEqual([f.systemd, f.service, f.timer, f.lockUnit], [got(''), blocked('systemctl'), blocked('systemctl'), blocked('systemctl')]);
+    assert.ok(!c.started.some((s) => ['service', 'timer', 'lockUnit', 'systemState'].includes(s.name)));
   });
 
   it('an answer of systemctl with something missing is no answer', () => {

@@ -2,7 +2,8 @@
 //
 // A command with sudo or credentials, or that downloads and runs something, comes word for word from
 // docs/runbooks/machine-setup.md or github-app.md, or it is in NEW. tests/ops/doctor-judge.test.ts
-// checks it, for doctor.sh too. {repo}, {node}, {pnpm}, {distro} and {package} are filled in for this computer.
+// checks it, for doctor.sh too. {repo}, {node}, {pnpm}, {distro}, {package} and {place} are filled in for this
+// computer.
 import type { Me } from './types.ts';
 
 /** Word for word from the two runbooks. */
@@ -51,6 +52,7 @@ printf '[Service]\\nGroup=%s\\n' "$(id -gn)" | sudo tee /etc/systemd/system/agen
 /** NEW: with sudo or credentials, or downloading and running something, and in neither runbook. */
 export const NEW = {
   tool: 'sudo apt update && sudo apt install {package}',
+  closePlace: 'sudo chmod o-w {place}',
   nvm: 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.6/install.sh | bash',
   nodeAway: 'nvm uninstall {node}',
   // --force: without it npm stops with EEXIST where corepack, or something else, already put a pnpm.
@@ -76,6 +78,8 @@ export const PLAIN = {
   goThere: 'cd {repo}',
   names: 'cd {repo} && sh scripts/doctor.sh --names',
   again: 'cd {repo} && sh scripts/doctor.sh',
+  closeOwnPlace: 'chmod o-w {place}',
+  whereIs: 'type -a {package}',
   wslVersion: 'wsl --set-version {distro} 2',
   wslList: 'wsl --list --verbose',
   bringBack: 'cd {repo} && git restore .nvmrc package.json',
@@ -110,8 +114,14 @@ git remote set-url --push origin https://github.com/Lolo-MindRise/agency.git`,
 const COMMANDS = { ...FROM_RUNBOOKS, ...NEW, ...PLAIN };
 export type CommandName = keyof typeof COMMANDS;
 
+/** A path as one word for the shell, with ~ for the home folder. */
+export function shellWord(path: string, home: string): string {
+  const quote = (s: string): string => (/^[A-Za-z0-9._/-]*$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+  return path.startsWith(`${home}/`) ? `~/${quote(path.slice(home.length + 1))}` : quote(path);
+}
+
 /** The command as it can be pasted on this computer. */
-export function command(name: CommandName, me: Pick<Me, 'repo' | 'node' | 'pnpm' | 'distro'>, pkg = ''): string {
-  const values: Record<string, string> = { repo: me.repo, node: me.node, pnpm: me.pnpm, distro: me.distro || 'Ubuntu', package: pkg };
-  return COMMANDS[name].replace(/\{(repo|node|pnpm|distro|package)\}/g, (_, key: string) => values[key] ?? '');
+export function command(name: CommandName, me: Pick<Me, 'repo' | 'node' | 'pnpm' | 'distro'>, pkg = '', place = ''): string {
+  const values: Record<string, string> = { repo: me.repo, node: me.node, pnpm: me.pnpm, distro: me.distro || 'Ubuntu', package: pkg, place };
+  return COMMANDS[name].replace(/\{(repo|node|pnpm|distro|package|place)\}/g, (_, key: string) => values[key] ?? '');
 }

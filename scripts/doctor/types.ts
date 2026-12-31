@@ -13,6 +13,8 @@ export interface Step {
   run?: CommandName;
   /** What `{package}` stands for in the command. */
   package?: string;
+  /** What `{place}` stands for: a shell word. */
+  place?: string;
   put?: string;
 }
 
@@ -47,8 +49,11 @@ export type Tool =
   | { state: 'missing' }
   /** It comes from Windows: its path, or what it links to, is under /mnt/. */
   | { state: 'windows' }
-  /** Others can change it, or it is in this repository, so the doctor does not start it. */
-  | { state: 'unsafe' }
+  /**
+   * Others can change it, or it is in this repository, so the doctor does not start it. `place` is what
+   * they can change, or its folder in the repository, as a shell word. In the home folder it can be private.
+   */
+  | { state: 'unsafe'; place: string; why: 'others' | 'repository' }
   | { state: 'there'; version: string };
 
 /** What lstat says; null when there is nothing. */
