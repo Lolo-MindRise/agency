@@ -29,7 +29,7 @@ export const RULES = [
     { id: 'G-R3-worktree-claude', requirement: 'R3', summary: 'Ask before a shell command writes any .claude folder or .mcp.json, at the root or below it, in every checkout' },
     { id: 'G-R3-protected-edit', requirement: 'R3', summary: "Deny edit-tool writes to Claude Code's protected paths (.claude, .git, shell rc files...)" },
     { id: 'G-R4-protected-command', requirement: 'R4', summary: 'Deny protected commands from guard.json, however they are reached' },
-    { id: 'G-R5-install', requirement: 'R5', summary: 'Ask before installing, removing or updating packages and tools, and before pnpm commands that change package.json, the workspace or the store' },
+    { id: 'G-R5-install', requirement: 'R5', summary: 'Ask before installing, removing or updating packages and tools, before pnpm commands that change package.json, the workspace or the store, and before pnpm runs a script or a program without the settings of the project\'s own pnpm-workspace.yaml' },
     { id: 'G-R5-lockfile-edit', requirement: 'R5', summary: 'Deny direct edits to lockfiles' },
     { id: 'G-R5-dep-fields', requirement: 'R5', summary: 'Ask before editing dependency fields in package.json' },
     { id: 'G-N1-supply-chain-edit', requirement: 'N1', summary: 'Deny edits that add or change supply-chain settings' },
