@@ -406,6 +406,15 @@ Do this once the synced guard and `verifyDepsBeforeRun: error` are both in place
       `pnpm install --frozen-lockfile` in T and repeat.
 65. **C:** two calls: `pnpm --ignore-workspace lint`, and `pnpm exec --ignore-workspace tsc --version`
     - **See:** the guard asks each time, `G-R5-install`. **Answer No** each time. **Failure:** no question.
+66. **T:** add a package that nobody approved to `devDependencies` in `package.json` by hand (for example
+    `"left-pad": "1.2.0"`), and install nothing. **C:** `pnpm lint`. Then **T:** `git status --short`, and
+    `git restore package.json`
+    - **See:** pnpm stops with `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`, lint does not run, and `git status` shows only
+      `package.json`.
+    - **Failure:** pnpm installs, or lint runs.
+
+**Results (2026-12-31, as Manuel reported them),** with the synced guard and `verifyDepsBeforeRun: error`: steps 11, 17,
+22, 34, 64, 65 and 66 passed. No result was reported for steps 1, 2, 5, 6, 18, 30 and 31.
 
 Then the cleanup again: steps 50, 51 and 53.
 

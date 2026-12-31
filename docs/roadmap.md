@@ -4,6 +4,9 @@ No dates: the real pace is measured in phase 1. Each phase starts with its ADR (
 makes a decision) and ends with a handoff. Once phase 3 closes, phases 5 to 7 may
 overlap. No pilot runs unattended overnight before phase 4 closes.
 
+**Phase 1 is done. Phase 2 is closed by the merge of PR #11** (all four criteria of plan 0003, section 11, hold as of
+2026-12-31). Next: phase 3.
+
 | Phase | Deliverables | Exit test | Claude Code effort |
 | --- | --- | --- | --- |
 | 1. Foundations | Repo, CLAUDE.md, ADR-0001, dependency policy, base CI, sandbox app, seeded-fault catalogue format | CI green on a PR; catalogue validated by a test | Medium |
@@ -19,8 +22,8 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 
 - **When a model's safeguards stop an agent (Manuel, 2026-12-30):** the plan says what the orchestrator does then. One
   thing is fixed: **it never switches to another model silently.**
-- **Before any parallel or unattended run**, H7, H9, H10, what remains of H16 and H28 (hide the whole home folder)
-  must be closed (plan 0003, section 12).
+- **Before any parallel or unattended run**, H7, H9, H10, what remains of H16, H19 and H28 (hide the whole home
+  folder) must be closed, and before an unattended one H30 (a limit for `WebFetch`) too (plan 0003, section 12).
 - **An orchestrator that stops subagents** leaves calls without an end event, and the next protected change trips
   (plan 0003, section 4).
 - **What the guard asks counts as a block in an unattended run** (ADR-0002). `SendMessage`, `Workflow` and every MCP tool

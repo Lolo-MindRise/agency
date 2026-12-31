@@ -789,6 +789,25 @@ and the guard passed the call: it asks on `pnpm install`, and saw only a script.
   turned out to pass for the wrong reason.
 - **For every test from now on:** a test that expects something not to happen also needs a case where it does happen.
 
+### The third review, and the live results after D35 (2026-12-31)
+
+**Third review: criterion (c) MET.** Claude Opus 4.8 at effort xhigh reviewed tip `61486b4` on one question: can an
+agent, or a program it runs in the sandbox, get a package installed that Manuel did not approve, without a question,
+a denial or a trip? (The report is kept outside the repository.)
+
+- **No command that the guard reads** does it, and the four targets of criterion (c) stay out of reach through any
+  install path. The installed guard equals a fresh build.
+- **A program can (F1, Medium).** It is H7, reached through H19: an agent writes a test file that runs `pnpm add` and
+  runs its folder (`node --test tests/ops/`, or a package script that does). The guard does not read the files of a
+  folder, so nothing asks; the install stays in the sandbox, and the post-check does not compare dependencies, the
+  lockfile or `node_modules`, so nothing trips. The review found this by reading the code and did not run the install.
+- **Manuel accepts F1 for phase 2 (D36).** It must close before any parallel or unattended run.
+
+**Live results, as Manuel reported them,** with the synced guard and `verifyDepsBeforeRun: error`: steps 11, 17, 22,
+34, 64 and 65 of [`smoke-test-2b.md`](../runbooks/smoke-test-2b.md) passed, and so did the new step 66: with an
+unapproved package added by hand to `package.json`, `pnpm lint` failed with `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` and
+installed nothing. No result was reported for steps 1, 2, 5, 6, 18, 30 and 31, which part 14b also lists.
+
 ### B3. `.env` created mid-session
 
 - A live test in step 2b-2.8. If readable, ADR-0002's known limits and the README say to
@@ -998,6 +1017,8 @@ effect without it.
 | D33 | (2026-12-30) **The proof against GitHub's main (`post/github.ts`) and the install approvals (D29) are frozen:** no new features. Their worth is reviewed after phase 3 |
 | D34 | (2026-12-30) H7, H9, H10 and what remains of H16 must close before any parallel or unattended run (section 12) |
 | D35 | (2026-12-30) `verifyDepsBeforeRun: error` in `pnpm-workspace.yaml`, required by a policy test: pnpm's default installs before every script. The guard asks when a pnpm command that runs a script or a program would not use that file. Before the first pilot, the guard must not depend on the setting (H29) |
+| D36 | (2026-12-31) F1 of the third review (H7 reached through H19) is accepted for phase 2. H19 joins the list of D34: it must close before any parallel or unattended run |
+| D37 | (2026-12-31) `WebFetch` needs its own limit before unattended runs (H30) |
 | A1 | Between-call changes to protected hashes or N2 keys trip if the session started a background process; otherwise they warn |
 | Credential | (1) now: a fine-grained PAT limited to agency, through `GH_CONFIG_DIR`; (2) before PR 2b-2 (changed 2026-12-28; it was before the first pilot): a GitHub App plus 1 required review |
 
@@ -1174,6 +1195,8 @@ node core/hooks/guard/cli.ts status
 
 ## 11. How phase 2 closes (Manuel, 2026-12-28)
 
+**Phase 2 is closed by Manuel's merge of PR #11 (PR 2b-2).** All four criteria hold as of 2026-12-31.
+
 Phase 2 closes when PR 2b-2 is merged and all of these hold:
 
 | # | Criterion |
@@ -1189,6 +1212,8 @@ Phase 2 closes when PR 2b-2 is merged and all of these hold:
   Medium and Low residual risks only (H22 to H26; the report is kept outside the repository). The first CI run of the PR
   then found an unapproved install that nobody had seen (section 4, "What CI found after the verdict"). It is fixed
   there (D35). The review is repeated for unapproved installs before the PR is merged.
+- **Criterion (c), 2026-12-31: met.** The third review (Claude Opus 4.8, xhigh; tip `61486b4`) gave MET for phase 2.
+  Manuel accepts its F1 (H7 reached through H19, D36); section 4, "The third review".
 - **A1b (untracked-file detection) is deferred.** It is decided again before any unattended
   night run, at the close of phase 4.
 - **Settled on 2026-12-29 (D17):** the conflict between the post-check and normal edits to
@@ -1212,6 +1237,9 @@ not built now: the second review judges it (Manuel, 2026-12-30).
 - **What remains of H16:** the sandbox does not stop a program from writing a `.claude` folder or an `.mcp.json` below
   the root. The post-check notices only afterwards, and between two calls or sessions it may only warn.
 - **H28** (added 2026-12-30): the sandbox must hide Manuel's whole home folder and allow only what is needed.
+- **H19** (added 2026-12-31, D36): running a folder of tests reads none of them, so a test file there can start an
+  install (F1, with H7).
+- **H30** (added 2026-12-31, D37): `WebFetch` needs its own limit. Before unattended runs.
 
 **The second review on the others:** H19 is Low to Medium and opens nothing new, because test files are sandboxed code
 in any case. It asks for none of the rest before phase 2 closes.
@@ -1247,6 +1275,7 @@ in any case. It asks for none of the rest before phase 2 closes.
 | H27 | A change to `settings.local.json` that only adds sandbox denies (`sandbox.filesystem.denyRead` or `denyWrite`) trips as if it allowed more. Read in the code (`post/compare.ts`) | Low |
 | H28 | The sandbox hides paths of the home folder one by one, so a folder created there later can be read by default. Deny the whole home folder and allow only what is needed. That needs `allowRead`, which the policy tests reject today, so the change is Manuel's, with the baseline. **Before any parallel or unattended run** | Medium |
 | H29 | The guard does not check that `verifyDepsBeforeRun` is set. This repository has it, and a policy test here requires it; another project has neither, and there `pnpm test` can install without an ask. **Before the first pilot,** the guard must treat pnpm scripts and `pnpm exec` as installs when the setting is missing or has another value than `error` or `false` | High in a project without the setting; none here |
+| H30 | `WebFetch` runs outside the sandbox, so the sandbox's network allowlist does not reach it: unlike `curl`, it can reach any site that Manuel accepts, and the guard passes it (D30). It needs its own limit. **Before any unattended run** (D37) | Medium (proposed by the agent) |
 
 **H19: why naming a test file asks and its folder does not (2026-12-30).** The guard reads the text of a program
 only when the command names exactly one file (`testTargets` in `shell/analyze.ts`). For a folder or a pattern it checks
