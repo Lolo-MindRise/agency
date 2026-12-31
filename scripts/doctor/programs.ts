@@ -125,7 +125,8 @@ export function variablesFor(name: ProgramName, s: Surroundings): Record<string,
   }
 }
 
-export function starter(s: Surroundings): Start {
+/** `most` is only for the tests, which do not wait for the real time limits. */
+export function starter(s: Surroundings, most = 60): Start {
   return (name, path, param) => {
     const program: Program = PROGRAMS[name];
     if (!path.startsWith('/') || (program.param === undefined) !== (param === undefined) || program.param?.test(param ?? '') === false) {
@@ -137,7 +138,7 @@ export function starter(s: Surroundings): Start {
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
       shell: false,
-      timeout: program.seconds * 1000,
+      timeout: Math.min(program.seconds, most) * 1000,
       killSignal: 'SIGKILL',
       maxBuffer: 16 * 1024 * 1024,
     });
