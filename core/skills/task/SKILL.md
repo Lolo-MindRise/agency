@@ -34,10 +34,13 @@ PR's text. Why it works like this: `docs/decisions/0004-core-flow.md`.
    again with the output, in the same round. If it still fails, tell Manuel.
 3. **Review.** Start `reviewer` with the record's path and the two commits. Do not pass on what the writer said. When it
    ends, `HEAD` and `git status` must be as before.
-4. **Judge.** High and Medium findings go to the next round. A Low one is fixed or listed in the PR. When writer and
+4. **Judge.** A criterion that is "not verified" counts as not met: it goes to the next round, or to Manuel with the
+   reason. High and Medium findings go to the next round. A Low one is fixed or listed in the PR. When writer and
    reviewer disagree, Manuel decides. After round 3, any open High or Medium goes to him: there is no round 4.
 
-Every round starts new agents. After each step, update the record, commit it and push.
+Every round starts new agents. After each step, update the record, commit it and push. The writer's handover, and the
+choices it made, go into the record only after that round's review, so that the reviewer never reads them. Only a choice
+that changes the brief goes in before.
 
 ## 3. PR
 

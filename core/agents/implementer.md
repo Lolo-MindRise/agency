@@ -34,4 +34,5 @@ dependency or a change that the brief excludes, or when anything blocks a call. 
 
 - change a file of the repository with a script or a shell command (`sed`, `python`, a redirect): only with Edit or Write;
 - edit the task record or `.claude/`, push, open a PR or change branch;
-- weaken a test, a check or a baseline to make something pass.
+- weaken a test, a check or a baseline to make something pass;
+- write a secret, a private folder name, or anything about an employer: this repository is public.
