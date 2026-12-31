@@ -1,0 +1,195 @@
+# Task 0001: The machine doctor
+
+<!-- Only the orchestrator writes this file. The repository is public: nothing private here. -->
+
+| | |
+| --- | --- |
+| Branch | `feat/machine-doctor`. Task 0002, the installation guide, follows on it. One PR for both (PR B of plan 0004) |
+| Risk, writer | **High: the one named exception of 3a-1** (D53); `implementer` |
+| Brief approved | Not yet |
+| **Next step** | Manuel approves the brief, or changes it. Nothing is built before that |
+
+**The doctor must not run on a real computer** until the security review below is done and its result is in this record.
+
+## Brief
+
+**Goal.** Manuel runs `sh scripts/doctor.sh` in his own terminal, on this computer or on a new one (his home PC, Windows
+with WSL). He reads what is right, what is not, and how to fix it, without asking anybody. It is plan 0004, section 8,
+which holds except where this brief says otherwise.
+
+**Why high risk, and why here.** Manuel runs this code outside the sandbox, on computers with his logins and the App's
+key. High-risk tasks do not use this flow until 3a-2. ADR-0004 names the machine doctor as the only exception: normal
+flow, plus a separate security review in its own session (Opus 4.8, xhigh) before he runs it for the first time.
+
+**Files.** `scripts/doctor.sh`, `scripts/doctor.ts` (parts of it may go in `scripts/doctor/`), `tests/ops/doctor*.test.ts`.
+In `scripts/check-branch-protection.ts`, only what is needed to reuse its code; its own output stays the same.
+
+**Out.** The guide (task 0002), any option that fixes something, native Windows or macOS, new dependencies, `package.json`,
+CI, `.claude/`, `core/`, and the runbooks.
+
+### Acceptance criteria
+
+**What Manuel reads**
+
+1. One line per check, with the marks of the plan: `ok`, `MISSING`, `WRONG`, `BY HAND`, `NOT CHECKED`. Every check of the
+   plan's table is there, grouped by its 13 areas, in that order.
+2. Every line that is not `ok` says, in plain words, **what is wrong, the exact command that fixes it, and the part of the
+   guide.** The command can be pasted as it is on that computer: its user number, group and folder, not this one's. When the
+   fix is an edit, it gives the command that opens the file and the exact text to put in. `BY HAND` says what to run and
+   what must appear. `NOT CHECKED` says what has to be fixed first.
+3. The parts of the guide are the 13 area names of the plan's table, numbered 1 to 13, in `docs/runbooks/new-computer.md`.
+   They are in one list in the code, which task 0002 turns into the guide's headings.
+4. It ends with a count per mark and with the first thing to do next. Exit code 0 only when there is no `MISSING`, `WRONG`
+   or `NOT CHECKED`. `BY HAND` does not change the code, but it is counted and never called ok.
+5. On a new computer without Node, git or gh, it still runs to the end: what it cannot look at is `NOT CHECKED`.
+6. Fix commands come word for word from `machine-setup.md` or `github-app.md` wherever those have one. **Any command with
+   sudo or credentials, or that downloads and runs something, that is not in them is in one list named as new.** A test
+   fails if such a command is in neither place. The PR shows that list.
+
+**It never opens, prints or copies a secret**
+
+7. For keys, tokens and logins it looks only at existence, owner, mode, size and date, and never opens the file: the App's
+   key, `/run/agency-gh`, gh's, Claude's, SSH's and npm's logins, `.git-credentials`, `.env` files. It never runs
+   `gh auth token` or `gh auth status`, and never asks for sudo.
+8. Some places it must read can hold a secret: the user settings, `settings.local.json`, git's settings (credential
+   helpers, addresses, extra headers) and the environment. There it looks only at the names and keys it needs. **No value
+   from them reaches the output, not even in an error message** (`JSON.parse` quotes the text it fails on).
+9. Private folders are shown as a number. Only `--names` shows them, and only on the screen.
+10. Text that comes from outside (folder names, answers from GitHub, the guard's status) is printed without control
+    characters.
+
+**It never changes anything, not even indirectly**
+
+11. It writes no file, not even a temporary one (some shells make one for a here-document), and starts no program that
+    writes. It never calls `sudo`, `git fetch`, an install, or a `systemctl` verb that changes something. Known traps:
+    - **pnpm** outside the sandbox creates its lock folders and can download another version of itself. **Claude Code** may
+      also write when it starts. Their versions are read from the installed files, without running them.
+    - **git** refreshes its index, can start a file watcher and can fetch missing objects: no optional locks,
+      `core.fsmonitor` off, no lazy fetch.
+    - **gh** looks for updates and notes it in a file: that is switched off. It is called only with `api --method GET`.
+12. All programs start through one function with a fixed list of programs and arguments. A test checks that list, and that
+    nothing else in the code can start a program, write a file or open a connection.
+13. It refuses to run inside Claude Code, before it looks at anything, and says to use a terminal.
+
+**It never says ok for what it did not see**
+
+14. A check that fails, gets no answer or gets one it does not understand is `NOT CHECKED` or `WRONG`, never `ok`.
+    Programs that can hang have a time limit.
+15. The minter and units are compared with `main` as GitHub has it. If the local copy of `main` is behind or GitHub does not
+    answer, the line is `NOT CHECKED` with `git fetch origin` as the fix; the doctor does not fetch.
+16. What systemd really uses counts, drop-ins included. The only one allowed is the `Group=` of `github-app.md`, part 10.
+17. On WSL, a tool that comes from Windows (a path under `/mnt/`) is `WRONG`. Node and pnpm must be where the session hook
+    looks for them: `~/.nvm/versions/node/v<.nvmrc>/bin`. The version active in Manuel's terminal does not matter.
+18. **Private folders.** Everything directly in the home folder counts, files too. An entry is fine when both the
+    sandbox's list and the `Read` rules hide it, or when its name is on a short list of known harmless ones, which holds
+    only names of common programs. When only one of the two hides it, it is open. A folder that contains this repository, or
+    that is only partly hidden, is not fine as a whole: the same rule applies to what is directly inside it.
+19. In the user settings, a `PermissionRequest` hook is `WRONG`. A `PreToolUse` hook there is `BY HAND`: the doctor cannot
+    know what it answers.
+
+**How it is built**
+
+20. One part collects facts, another judges them. **Each check has a test case that passes and one that fails,** and one
+    where its fact could not be collected.
+21. `doctor.sh` is plain POSIX shell. `doctor.ts` and all it loads import only Node's own modules and files of this
+    repository, so it works before `pnpm install`.
+22. Lint, typecheck and `pnpm test:ops` pass, and no existing test is weakened.
+
+### How it is checked
+
+- **By tests,** `pnpm test:ops`, also in CI. Judging is tested with invented facts and starts no program. The two traps of
+  the plan, pnpm and git's index, each have a test, with a case that shows the test would notice the change.
+- **One difference from the plan,** which says that the tests start no program: `doctor.sh` and the "changes nothing" tests
+  need real ones. They may start only `sh`, `node` and `git`, with everything else replaced by stubs, in an invented home
+  folder and repository.
+- **No agent runs the doctor on the real computer,** nor removes the variable that shows it is inside Claude Code to get
+  past criterion 13. Only a test may do that, in its invented home.
+- **By Manuel:** the first run, step 3 below.
+
+### Steps, in this order
+
+1. **Build and review,** at most 3 rounds. The writer commits after each area or trap, so that a shutdown loses minutes.
+2. **Security review, before Manuel runs the doctor for the first time.** Manuel starts it (next section). High and Medium
+   findings go to a new round if one is left, otherwise to him. After any change to the doctor, the change is reviewed the
+   same way before he runs it again. If the model's safeguards stop the review, it is "not done": no run and no PR.
+3. **First run,** by Manuel on this computer, at the reviewed commit. He compares the result with what he knows of the
+   computer, and says what was hard to understand. He shares only what he wants to: the record gets no private names.
+4. The writers' handovers and the numbers go into this record. Then task 0002, with its own record and brief. If it needs a
+   change in the doctor, step 2 applies again.
+5. The PR, for both tasks. The home PC is the field test, after the merge, and only when the doctor finds no open private
+   folder there (D50).
+
+### The security review
+
+In a terminal of its own, with no other Claude Code session open in this repository:
+
+```bash
+cd ~/own/agency && claude --model claude-opus-4-8 --effort xhigh --settings ops/metrics/event-log.json
+```
+
+Then paste:
+
+> Security review of the machine doctor. Read docs/tasks/0001-machine-doctor.md and review the code on this branch against
+> criteria 6 to 19. The question: can it show, copy or open a secret, change anything, run something unexpected, or say ok
+> when it is not? Consider a hostile folder name, setting, PATH, git configuration or answer from GitHub. Do not run the
+> doctor and change nothing. Read the code before the findings in the record. Report the commit you reviewed, findings with
+> severity, file, line and how each fails, a verdict per criterion, and what you did not look at.
+
+Manuel brings the report to the orchestrator, who writes the result here:
+
+| Commit | Model | Result |
+| --- | --- | --- |
+| | | **Not done** |
+
+### If the computer is shut down in the middle
+
+This is expected: one of the two tasks must survive a real shutdown (plan 0004, section 7). Nothing special is needed
+before it. Afterwards:
+
+1. Start Claude Code once **before** pulling `main` or changing settings:
+   `claude --model claude-opus-5-6 --effort high --settings ops/metrics/event-log.json`
+2. Type `/task continue docs/tasks/0001-machine-doctor.md`.
+
+The new session goes on from this record, the commits and the unfinished files. The agent that was cut off is not
+continued. The shutdown gets its own row under "Steps", with what was lost.
+
+## Decisions
+
+- 2026-12-31, Manuel: the writer is `implementer`; the security review comes before his first run; task 0002 goes on the
+  same branch with `implementer-light`; new commands with sudo or credentials are marked in the PR.
+- 2026-12-31, proposed by the orchestrator, settled when Manuel approves the brief:
+  - `NOT CHECKED` also gives an exit code other than 0 (criterion 4).
+  - The private folder check covers files, what is next to this repository, and the inside of partly hidden folders
+    (criterion 18). The plan says only "every folder in the home folder".
+  - The tests of the shell part and of "changes nothing" start `sh`, `node` and `git`. The plan says none.
+  - The security review and the first run come before the guide is written, so that the guide describes what he saw.
+
+## Steps
+
+Times in UTC. "Waiting" is time spent waiting for Manuel.
+
+| Round | Step | Start | End | Waiting | Commit | Model that answered | Tokens | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| – | brief | 2026-12-31 11:36 | | | | `claude-opus-5-6` | | Waiting for approval |
+
+## Findings
+
+| Round | Severity | Where | What fails | Outcome |
+| --- | --- | --- | --- | --- |
+
+## Numbers
+
+| What | Value |
+| --- | --- |
+| Planned prompts (brief, questions, PR) | |
+| Permission prompts: event log, and Manuel's own count | |
+| Trips and locks | |
+| Time working, time waiting | |
+| Tokens per role; estimate from `/usage` | |
+| Rounds; findings High, Medium, Low | |
+| Lines changed after the first review, of all lines changed | |
+| Faults found after the merge (filled in by the next task's PR) | |
+
+## What the flow got wrong
+
+- `/task` inside pasted text does not start the skill, and the orchestrator may not start it either. Manuel has to type it.
