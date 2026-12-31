@@ -82,7 +82,8 @@ row() { # mark, text
   esac
 }
 say() { printf '               %s\n' "$1"; }
-run() { printf '                 %s\n' "$1"; }
+# Commands and texts start at the left edge, as in print.ts, so that they can be copied as they are.
+run() { printf '%s\n' "$1"; }
 guide() { say "Guide: docs/runbooks/new-computer.md, part $part ($area)"; }
 
 wsl_restart() {
@@ -147,10 +148,10 @@ look() {
         later
       else
         row WRONG 'systemd does not run, and the token and the lock folders need it'
-        say 'On WSL: open the file, and put in these two lines:'
+        say 'On WSL, in this terminal: open the file.'
         run 'sudo nano /etc/wsl.conf'
-        run '| [boot]'
-        run '| systemd=true'
+        say 'The text to put in:'
+        printf '[boot]\nsystemd=true\n'
         wsl_restart
         guide
       fi
@@ -170,7 +171,7 @@ look() {
       if [ -z "$want" ]; then
         row 'NOT CHECKED' '.nvmrc does not name an exact version. First bring that file back'
         say 'In this terminal, in the folder of the repository:'
-        run 'git restore .nvmrc'
+        run 'git restore .nvmrc package.json'
       elif [ -n "$broken" ]; then
         row WRONG "Node $want is there, but it stopped with code $broken"
         say 'In this terminal. It takes that Node away and installs it again:'

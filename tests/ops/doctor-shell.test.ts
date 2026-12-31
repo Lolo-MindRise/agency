@@ -140,14 +140,14 @@ describe('doctor.sh without Node', () => {
     };
     const one = run({ kernel: '4.4.0-19041-Microsoft', env: { WSL_DISTRO_NAME: 'Ubuntu-26.04' } });
     assert.equal(row(one.out, 'Linux or WSL2').mark, 'WRONG');
-    windows(one, /^ +wsl --set-version Ubuntu-26\.04 2$/);
-    assert.match(run({ kernel: '4.4.0-19041-Microsoft', env: { WSL_DISTRO_NAME: 'x; calc' } }).out, /^ +wsl --set-version Ubuntu 2$/m);
+    windows(one, /^wsl --set-version Ubuntu-26\.04 2$/);
+    assert.match(run({ kernel: '4.4.0-19041-Microsoft', env: { WSL_DISTRO_NAME: 'x; calc' } }).out, /^wsl --set-version Ubuntu 2$/m);
     const other = run({ kernel: null });
     assert.equal(row(other.out, 'Linux or WSL2').mark, 'WRONG');
     windows(other, /wsl --install/);
     const off = run({ systemd: false });
     assert.equal(row(off.out, 'systemd is running').mark, 'WRONG');
-    windows(off, /^ +wsl --shutdown$/);
+    windows(off, /^wsl --shutdown$/);
     assert.match(off.out, /restarts WSL/);
     const disk = run({ windowsDisk: true, tools: ['git'] });
     assert.equal(row(disk.out, 'The repository is on the Linux disk').mark, 'WRONG');
@@ -161,7 +161,7 @@ describe('doctor.sh without Node', () => {
     const nvm = run({ nvm: true });
     assert.equal(row(nvm.out, 'Node').mark, 'MISSING');
     assert.doesNotMatch(nvm.out, /install\.sh \| bash\n.*nvm install/);
-    assert.match(nvm.out, /^ +nvm install 26\.15\.1$/m);
+    assert.match(nvm.out, /^nvm install 26\.15\.1$/m);
   });
 
   it('does not guess when .nvmrc names no exact version', () => {
