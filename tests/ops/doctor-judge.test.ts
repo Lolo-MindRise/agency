@@ -20,10 +20,17 @@ const me: Me = { uid: 1234, gid: 2345, repo: '~/code/agency', node: '26.15.1', p
 
 const MINTER = 990;
 const stat = (kind: 'file' | 'folder', uid: number, gid: number, mode: number, changed = NOW): Stat => ({ kind, uid, gid, mode, changed });
+/** The user settings, when they are right. */
 const settings = (): SettingsFacts => ({
-  exists: true, strictAllowlist: true, missingHosts: [], otherHosts: 0, missingLockRules: [], foreignLockRules: 0,
-  permissionRequest: false, preToolUse: false, modelVariables: [], loginVariables: [],
+  exists: true, strictAllowlist: true, missingHosts: [], otherHosts: 0, otherNetwork: 0, missingLockRules: [], foreignLockRules: 0,
+  sandbox: { enabled: null, failIfUnavailable: null, allowUnsandboxedCommands: null, enableWeakerNestedSandbox: null }, excludedCommands: 0, unknownSandbox: 0,
+  disableAllHooks: null, permissionRequest: false, preToolUse: false, modelVariables: [], loginVariables: [],
 });
+/** The project's: they switch the sandbox on, and have the guard's hook. */
+const projectSettings = (): SettingsFacts => ({
+  ...settings(), strictAllowlist: null, sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: null }, preToolUse: true,
+});
+const localSettings = (): SettingsFacts => ({ ...settings(), strictAllowlist: null });
 const unit = (): Unit => ({ loaded: true, ownFile: true, otherDropIns: 0, stale: false, group: 'someone', active: 'active', enabled: 'enabled' });
 const tool = (version: string): Facts['tools']['git'] => got({ state: 'there', version });
 const actor = { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request' };
@@ -41,7 +48,8 @@ const good = (): Facts => ({
   pnpm: got({ version: '12.30.1', want: '12.30.1' }),
   sandbox: got({ starts: true, appArmor: false }),
   userSettings: got(settings()),
-  localSettings: got(settings()),
+  localSettings: got(localSettings()),
+  projectSettings: got(projectSettings()),
   modelVariables: [],
   loginVariables: [],
   guardFiles: got({ changed: 0, missing: 0, extra: 0 }),
@@ -177,6 +185,14 @@ const CASES: Record<string, Case> = {
     fail: [
       ['the system refuses', (f) => void (f.sandbox = got({ starts: false, appArmor: false })), 'WRONG', /bwrap --ro-bind/],
       ['AppArmor refuses', (f) => void (f.sandbox = got({ starts: false, appArmor: true })), 'WRONG', /sudo nano \/etc\/apparmor\.d\/bwrap[\s\S]*userns,[\s\S]*sudo systemctl reload apparmor/],
+      ['the local settings switch it off', (f) => void (value(f, 'localSettings').sandbox.enabled = false), 'WRONG',
+        /\.claude\/settings\.local\.json has "enabled": false[\s\S]*nano \.claude\/settings\.local\.json/],
+      ['the local settings let commands out', (f) => void (value(f, 'localSettings').sandbox.allowUnsandboxedCommands = true), 'WRONG', /settings\.local\.json has "allowUnsandboxedCommands": true/],
+      ['the local settings let Claude Code start without it', (f) => void (value(f, 'localSettings').sandbox.failIfUnavailable = false), 'WRONG', /settings\.local\.json has "failIfUnavailable": false/],
+      ['the user settings make it weaker', (f) => void (value(f, 'userSettings').sandbox.enableWeakerNestedSandbox = true), 'WRONG', /~\/\.claude\/settings\.json has "enableWeakerNestedSandbox": true[\s\S]*nano ~\/\.claude/],
+      ['the user settings except a command', (f) => void (value(f, 'userSettings').excludedCommands = 1), 'WRONG', /~\/\.claude\/settings\.json has "excludedCommands"[\s\S]*nano ~\/\.claude/],
+      ['no file switches it on', (f) => void (value(f, 'projectSettings').sandbox.enabled = null), 'WRONG', /no settings file has "enabled": true[\s\S]*git restore --source=HEAD/],
+      ['a setting that the doctor does not know', (f) => void (value(f, 'localSettings').unknownSandbox = 1), 'BY HAND', /settings\.local\.json[\s\S]*nano \.claude\/settings\.local\.json/],
     ],
     blocked: [(f) => void (f.sandbox = blocked('bwrap')), /bubblewrap/],
   },
@@ -184,6 +200,7 @@ const CASES: Record<string, Case> = {
     fail: [
       ['off', (f) => void (value(f, 'userSettings').strictAllowlist = false), 'WRONG', /nano ~\/\.claude\/settings\.json\n[^\n]*\n"strictAllowlist": true/],
       ['no file', (f) => void (value(f, 'userSettings').exists = false), 'MISSING', /"strictAllowlist": true/],
+      ['off in the local settings', (f) => void (value(f, 'localSettings').strictAllowlist = false), 'WRONG', /\.claude\/settings\.local\.json[\s\S]*nano \.claude\/settings\.local\.json/],
     ],
     blocked: [(f) => void (f.userSettings = blocked('user-settings')), /not valid JSON/],
   },
@@ -192,6 +209,8 @@ const CASES: Record<string, Case> = {
       ['one is missing', (f) => void (value(f, 'userSettings').missingHosts = ['github.com']), 'WRONG', /github\.com/],
       ['others', (f) => void (value(f, 'userSettings').otherHosts = 2), 'WRONG', /2 other/],
       ['no file', (f) => void (value(f, 'userSettings').exists = false), 'MISSING', /"allowedDomains"/],
+      ['others in the local settings', (f) => void (value(f, 'localSettings').otherHosts = 1), 'WRONG', /1 other in \.claude\/settings\.local\.json[\s\S]*nano \.claude\/settings\.local\.json/],
+      ['another way out', (f) => void (value(f, 'localSettings').otherNetwork = 1), 'WRONG', /1 other setting under "network" in \.claude\/settings\.local\.json/],
     ],
     blocked: [(f) => void (f.userSettings = blocked('user-settings')), /not valid JSON/],
   },
@@ -208,6 +227,11 @@ const CASES: Record<string, Case> = {
       ['PermissionRequest', (f) => void (value(f, 'userSettings').permissionRequest = true), 'WRONG', /PermissionRequest/],
       ['PreToolUse', (f) => void (value(f, 'userSettings').preToolUse = true), 'BY HAND', /PreToolUse/],
       ['both', (f) => void Object.assign(value(f, 'userSettings'), { permissionRequest: true, preToolUse: true }), 'WRONG', /PermissionRequest/],
+      ['PermissionRequest in the local settings', (f) => void (value(f, 'localSettings').permissionRequest = true), 'WRONG', /PermissionRequest[\s\S]*nano \.claude\/settings\.local\.json/],
+      ["PermissionRequest in the project's settings", (f) => void (value(f, 'projectSettings').permissionRequest = true), 'WRONG', /PermissionRequest[\s\S]*git restore --source=HEAD/],
+      ['PreToolUse in the local settings', (f) => void (value(f, 'localSettings').preToolUse = true), 'BY HAND', /PreToolUse[\s\S]*nano \.claude\/settings\.local\.json/],
+      ['all off in the local settings', (f) => void (value(f, 'localSettings').disableAllHooks = true), 'WRONG', /settings\.local\.json[^\n]*"disableAllHooks"[\s\S]*nano \.claude\/settings\.local\.json/],
+      ['all off in the user settings', (f) => void (value(f, 'userSettings').disableAllHooks = true), 'WRONG', /~\/\.claude\/settings\.json[^\n]*"disableAllHooks"[\s\S]*nano ~\/\.claude/],
     ],
     blocked: [(f) => void (f.userSettings = blocked('user-settings')), /not valid JSON/],
   },
@@ -385,6 +409,9 @@ const CASES: Record<string, Case> = {
       ['two are open', (f) => void (f.open = got([
         { path: '~/secret-one', folder: true, missing: 'both' }, { path: '~/secret-two', folder: false, missing: 'rules' },
       ])), 'WRONG', /2 places[\s\S]*doctor\.sh --names/],
+      ['both lists are right, and the sandbox is off', (f) => void (value(f, 'localSettings').sandbox.enabled = false), 'WRONG', /settings\.local\.json has "enabled": false/],
+      ['both lists are right, and a command runs outside the sandbox', (f) => void (value(f, 'userSettings').excludedCommands = 2), 'WRONG', /"excludedCommands"/],
+      ['both lists are right, and a setting is not known', (f) => void (value(f, 'userSettings').unknownSandbox = 1), 'BY HAND', /~\/\.claude\/settings\.json/],
     ],
     blocked: [(f) => void (f.open = blocked('local-settings')), /settings\.local\.json/],
   },
@@ -468,6 +495,33 @@ describe('each check', () => {
       assert.match(printed(l), c.blocked[1]);
     });
   }
+
+  it('a switch counts from the first file that has it: local, project, user', () => {
+    const mark = (alter: Alter): Mark => line('sandbox', alter).verdict.mark;
+    assert.equal(mark((f) => void (value(f, 'userSettings').sandbox.enabled = false)), 'ok', "the project's file wins over the user's");
+    assert.equal(mark((f) => {
+      value(f, 'projectSettings').sandbox.enabled = false;
+      value(f, 'localSettings').sandbox.enabled = true;
+    }), 'ok', 'the local one wins over both');
+    assert.equal(mark((f) => {
+      value(f, 'userSettings').sandbox.enabled = true;
+      value(f, 'projectSettings').sandbox.enabled = false;
+    }), 'WRONG');
+  });
+
+  it('the settings that a line names are all there, and the project\'s file comes back once', () => {
+    const l = line('sandbox', (f) => void Object.assign(value(f, 'projectSettings').sandbox, { enabled: null, failIfUnavailable: null, allowUnsandboxedCommands: null }));
+    assert.equal(l.verdict.steps.filter((s) => s.run === 'settingsBack').length, 1);
+    const unknown = printed(line('sandbox', (f) => void (value(f, 'userSettings').unknownSandbox = 1)));
+    assert.match(unknown, /denyRead\. None may let a command out or show it a hidden file\.\n/, 'not cut off');
+  });
+
+  it('no line on the sandbox, hosts, hooks or folders is ok while one of the three files cannot be read', () => {
+    for (const key of ['userSettings', 'projectSettings', 'localSettings'] as const) {
+      const first = ({ userSettings: 'user-settings', projectSettings: 'project-settings', localSettings: 'local-settings' } as const)[key];
+      for (const id of ['sandbox', 'allowlist', 'domains', 'hooks', 'hidden']) assert.equal(line(id, (f) => void (f[key] = blocked(first))).verdict.mark, 'NOT CHECKED', `${id}, ${key}`);
+    }
+  });
 
   it('a pnpm whose version cannot be read says how to install it again', () => {
     const v = line('pnpm', (f) => void (f.pnpm = blocked('version'))).verdict;

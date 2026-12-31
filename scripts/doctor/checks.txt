@@ -19,12 +19,12 @@ check jq jq
 check openssl openssl
 check curl curl, 7.84 or later
 area 3 Sandbox
-check sandbox bubblewrap can start a sandbox
+check sandbox Agents' commands run in a sandbox
 area 4 User settings
 check allowlist Hosts that are not listed are refused
 check domains The three hosts, and no other
 check lock-rules Agents may write in pnpm's two lock folders
-check hooks No hook answers prompts in your place
+check hooks Hooks are on, and none answers prompts in your place
 check model No variable changes the model or the effort
 area 5 Guard
 check guard-copy The installed guard is the committed one

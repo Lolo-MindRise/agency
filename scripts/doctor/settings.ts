@@ -2,7 +2,7 @@
 // what is asked for leaves this file: yes or no, how many, names from a list, and the path rules. A
 // file that cannot be understood gives no reason: the message of JSON.parse quotes the text it fails on.
 import { resolve } from 'node:path';
-import { blocked, got, type Blocker, type Got, type OpenEntry, type SettingsFacts } from './types.ts';
+import { blocked, got, SANDBOX_SWITCHES, type Blocker, type Got, type OpenEntry, type SandboxSwitch, type SettingsFacts } from './types.ts';
 
 type Json = Record<string, unknown>;
 export type SettingsBlocker = Extract<Blocker, 'user-settings' | 'local-settings' | 'project-settings'>;
@@ -38,6 +38,13 @@ function texts(o: Json, key: string): string[] {
   return v;
 }
 
+function yesNo(o: Json, key: string): boolean | null {
+  const v = o[key];
+  if (v === undefined) return null;
+  if (typeof v !== 'boolean') throw new OtherForm();
+  return v;
+}
+
 function read<T>(json: Got<Json | null>, first: SettingsBlocker, take: (json: Json) => T): Got<T> {
   if (!json.got) return json;
   try {
@@ -57,7 +64,13 @@ export const modelNames = (names: readonly string[]): string[] => names.filter((
 /** The variables that hold a login for GitHub, ask for one, or give git other settings. */
 export const loginNames = (names: readonly string[]): string[] => names.filter((n) => LOGIN.test(n));
 
-// --- the user settings ---
+// --- one settings file ---
+
+/** The parts of "sandbox" that the doctor knows. Any other one is counted, because it could open something. */
+export const SANDBOX_PARTS: readonly string[] = [...SANDBOX_SWITCHES, 'autoAllowBashIfSandboxed', 'excludedCommands', 'network', 'filesystem'];
+export const FILE_PARTS: readonly string[] = ['allowWrite', 'denyWrite', 'allowRead', 'denyRead'];
+export const NETWORK_PARTS: readonly string[] = ['strictAllowlist', 'allowedDomains', 'deniedDomains'];
+const others = (o: Json, known: readonly string[]): [string, unknown][] => Object.entries(o).filter(([k]) => !known.includes(k));
 
 export const HOSTS: readonly string[] = ['registry.npmjs.org', 'github.com', 'api.github.com'];
 
@@ -71,7 +84,8 @@ export function settingsFacts(json: Got<Json | null>, uid: number, first: Settin
     const sandbox = part(s, 'sandbox');
     const network = part(sandbox, 'network');
     const hosts = texts(network, 'allowedDomains');
-    const writes = texts(part(sandbox, 'filesystem'), 'allowWrite');
+    const files = part(sandbox, 'filesystem');
+    const writes = texts(files, 'allowWrite');
     const locks = lockRules(uid);
     const hooks = part(s, 'hooks');
     const hook = (event: string): boolean => {
@@ -82,9 +96,14 @@ export function settingsFacts(json: Got<Json | null>, uid: number, first: Settin
     const names = Object.keys(part(s, 'env'));
     return {
       exists: json.got && json.value !== null,
-      strictAllowlist: network.strictAllowlist === true,
+      strictAllowlist: network.strictAllowlist === undefined ? null : network.strictAllowlist === true,
       missingHosts: HOSTS.filter((h) => !hosts.includes(h)),
       otherHosts: hosts.filter((h) => !HOSTS.includes(h)).length,
+      otherNetwork: others(network, NETWORK_PARTS).filter(([, v]) => v !== false && !(Array.isArray(v) && v.length === 0)).length,
+      sandbox: Object.fromEntries(SANDBOX_SWITCHES.map((k) => [k, yesNo(sandbox, k)])) as Record<SandboxSwitch, boolean | null>,
+      excludedCommands: texts(sandbox, 'excludedCommands').length,
+      unknownSandbox: others(sandbox, SANDBOX_PARTS).length + others(files, FILE_PARTS).length,
+      disableAllHooks: yesNo(s, 'disableAllHooks'),
       missingLockRules: locks.filter((l) => !writes.includes(l)),
       foreignLockRules: writes.filter((w) => /^\/run\/user\/\d+\/pnpm-(?:store-operation|dir)-locks-\d+(?:\/|$)/.test(w) && !locks.includes(w)).length,
       permissionRequest: hook('PermissionRequest'),

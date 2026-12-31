@@ -2,8 +2,8 @@
 // A fact that could not be collected is NOT CHECKED here, never ok.
 import type { Area, Line } from './print.ts';
 import { evaluate, type Row } from './protection.ts';
-import { HOSTS, lockRules } from './settings.ts';
-import type { Blocker, Facts, Got, Installed, Mark, Me, OpenEntry, SettingsFacts, Stat, Step, Tool, ToolName, Unit, Verdict } from './types.ts';
+import { FILE_PARTS, HOSTS, lockRules, NETWORK_PARTS, SANDBOX_PARTS } from './settings.ts';
+import type { Blocker, Facts, Got, Installed, Mark, Me, OpenEntry, SandboxSwitch, SettingsFacts, Stat, Step, Tool, ToolName, Unit, Verdict } from './types.ts';
 
 type Judge = (f: Facts, me: Me) => Verdict;
 
@@ -166,10 +166,70 @@ const CURL_LEAST = '7.84';
 
 const quoted = (list: readonly string[]): string => list.map((x) => JSON.stringify(x)).join(', ');
 
+/** A settings file that counts in this repository, and how a wrong setting leaves it. */
+interface SettingsFile {
+  name: string;
+  s: SettingsFacts;
+  /** `say` is what to take out. In the project's file nobody edits anything: the committed one comes back. */
+  fix: (say: string) => Step[];
+}
+
+const SETTINGS_BACK: Step[] = [
+  { say: 'In this terminal. It shows what is different; find out why before you go on:', run: 'settingsDiff' },
+  { say: 'Then this brings back the committed file:', run: 'settingsBack' },
+];
+
+/**
+ * The three files together, because Claude Code adds up their lists and their hooks. For a yes or no, the
+ * first file here that says something wins. While one of them cannot be read, nothing is known.
+ */
+function together(f: Facts, judge: (files: { local: SettingsFile; project: SettingsFile; user: SettingsFile }, all: SettingsFile[]) => Verdict): Verdict {
+  const edit = (run: 'localSettings' | 'userSettings') => (say: string): Step[] => [{ say: `In this terminal: open the file. ${say}`, run }];
+  return on(f.localSettings, (l) => on(f.projectSettings, (p) => on(f.userSettings, (u) => {
+    const local = { name: '.claude/settings.local.json', s: l, fix: edit('localSettings') };
+    const project = { name: '.claude/settings.json', s: p, fix: () => SETTINGS_BACK };
+    const user = { name: '~/.claude/settings.json', s: u, fix: edit('userSettings') };
+    return judge({ local, project, user }, [local, project, user]);
+  })));
+}
+
+const has = (files: SettingsFile[], what: string): string => files.map((x) => `${x.name} has ${what}`).join('; ');
+
+/** What the settings must say for agents' commands to run in the sandbox, and whether saying nothing will do. */
+const SWITCHES: readonly { key: SandboxSwitch; right: boolean; silence: boolean }[] = [
+  { key: 'enabled', right: true, silence: false },
+  { key: 'failIfUnavailable', right: true, silence: false },
+  { key: 'allowUnsandboxedCommands', right: false, silence: false },
+  { key: 'enableWeakerNestedSandbox', right: false, silence: true },
+];
+
+/** Whether the settings keep agents' commands in the sandbox. */
+const sandboxed: Judge = (f) => together(f, ({ local, project }, all) => {
+  const says: string[] = [];
+  const steps: Step[] = [];
+  for (const { key, right, silence } of SWITCHES) {
+    const from = all.find((x) => x.s.sandbox[key] !== null);
+    if (from === undefined ? silence : from.s.sandbox[key] === right) continue;
+    says.push(from === undefined ? `no settings file has "${key}": ${String(right)}` : has([from], `"${key}": ${String(!right)}`));
+    // Without the line in the user's or the local file, the project's file decides.
+    const file = from === undefined || (from !== local && project.s.sandbox[key] === null && !silence) ? project : from;
+    steps.push(...file.fix(`Under "sandbox", delete the line with "${key}".`));
+  }
+  const excluded = all.filter((x) => x.s.excludedCommands > 0);
+  if (excluded.length > 0) says.push(has(excluded, '"excludedCommands", which run outside the sandbox'));
+  steps.push(...excluded.flatMap((x) => x.fix('Under "sandbox", delete "excludedCommands" with all that belongs to it.')));
+  if (says.length > 0) return wrong(`the settings let commands out of the sandbox: ${says.join('; ')}`, ...new Set(steps)); // the project's file comes back once
+
+  const unknown = all.filter((x) => x.s.unknownSandbox > 0);
+  if (unknown.length === 0) return ok('yes');
+  const known = `Look up each part of "sandbox" that is not one of these: ${SANDBOX_PARTS.join(', ')}. Under "filesystem": ${FILE_PARTS.join(', ')}. None may let a command out or show it a hidden file.`;
+  return verdict('BY HAND', has(unknown, 'settings under "sandbox" that the doctor does not know'), unknown.flatMap((x) => x.fix(known)));
+});
+
 /** One setting in ~/.claude/settings.json: the whole file when there is none, or the one text when there is. */
-function userSetting(judge: (s: SettingsFacts, fix: (say: string, put: string) => Step, me: Me) => Verdict): Judge {
+function userSetting(judge: (s: SettingsFacts, fix: (say: string, put: string) => Step, me: Me, f: Facts) => Verdict): Judge {
   return (f, me) => on(f.userSettings, (s) => {
-    if (s.exists) return judge(s, (say, put) => ({ say: `In this terminal: open the file. ${say}`, run: 'userSettings', put }), me);
+    if (s.exists) return judge(s, (say, put) => ({ say: `In this terminal: open the file. ${say}`, run: 'userSettings', put }), me, f);
     const put = `{
   "sandbox": {
     "network": {
@@ -415,8 +475,8 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
   openssl: tool('openssl'),
   curl: tool('curl', (v) => (atLeast(v, CURL_LEAST) ? ok(v) : wrong(`it is ${v}, and the minter needs ${CURL_LEAST} or later`, ...PROGRAMS.curl))),
 
-  sandbox: (f) => on(f.sandbox, ({ starts, appArmor }) => {
-    if (starts) return ok('yes, and socat is there');
+  sandbox: (f, me) => on(f.sandbox, ({ starts, appArmor }) => {
+    if (starts) return sandboxed(f, me);
     if (!appArmor) return wrong('bubblewrap is there, but the system does not let it start a sandbox', { say: 'In this terminal. It must say "code 0"; if not, its message says why:', run: 'bwrapTry' });
     return wrong('AppArmor does not let bubblewrap start a sandbox', {
       say: 'In this terminal: open the file.', run: 'appArmor',
@@ -424,34 +484,49 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
     }, { say: 'Then:', run: 'appArmorReload' });
   }),
 
-  allowlist: userSetting((s, fix) => (s.strictAllowlist
-    ? ok('yes')
-    : wrong('strictAllowlist is not on, so Claude Code asks you about other hosts instead of refusing them', fix('Inside "sandbox", inside "network":', '"strictAllowlist": true')))),
-  domains: userSetting((s, fix) => {
-    const step = fix('Inside "sandbox", inside "network". Every project on this computer uses this list:', `"allowedDomains": [${quoted(HOSTS)}]`);
-    if (s.missingHosts.length === 0 && s.otherHosts === 0) return ok('yes');
-    const parts = [
-      ...(s.missingHosts.length > 0 ? [`missing: ${s.missingHosts.join(', ')}`] : []),
-      ...(s.otherHosts > 0 ? [`${String(s.otherHosts)} other${s.otherHosts > 1 ? 's' : ''} that agents could then reach`] : []),
-    ];
-    return wrong(`the list in allowedDomains is not right: ${parts.join('; ')}`, step);
+  // Only the user settings can switch it on. Whether another file can switch it off is not certain, so none may.
+  allowlist: userSetting((s, fix, _, f) => {
+    if (s.strictAllowlist !== true) return wrong('strictAllowlist is not on, so Claude Code asks you about other hosts instead of refusing them', fix('Inside "sandbox", inside "network":', '"strictAllowlist": true'));
+    return together(f, (_files, all) => {
+      const off = all.filter((x) => x.s.strictAllowlist === false);
+      return off.length === 0 ? ok('yes') : wrong(has(off, '"strictAllowlist" switched off'), ...off.flatMap((x) => x.fix('Under "sandbox", under "network", delete the line with "strictAllowlist".')));
+    });
   }),
+  domains: userSetting((s, fix, _, f) => together(f, ({ user }, all) => {
+    const list = fix('Inside "sandbox", inside "network". Every project on this computer uses this list:', `"allowedDomains": [${quoted(HOSTS)}]`);
+    const count = (n: number, what: string): string => `${String(n)} other${what}${n > 1 ? 's' : ''}`;
+    const says = s.missingHosts.length > 0 ? [`missing: ${s.missingHosts.join(', ')}`] : [];
+    const steps = s.missingHosts.length > 0 || s.otherHosts > 0 ? [list] : [];
+    for (const x of all) {
+      if (x.s.otherHosts > 0) {
+        says.push(`${count(x.s.otherHosts, '')} in ${x.name} that agents could then reach`);
+        if (x !== user) steps.push(...x.fix('Under "sandbox", under "network", delete "allowedDomains" with its list.'));
+      }
+      if (x.s.otherNetwork > 0) {
+        says.push(`${count(x.s.otherNetwork, ' setting')} under "network" in ${x.name}, which can open another way out`);
+        steps.push(...x.fix(`Under "sandbox", under "network", keep only these: ${NETWORK_PARTS.join(', ')}.`));
+      }
+    }
+    return says.length === 0 ? ok('yes') : wrong(`the hosts are not right: ${says.join('; ')}`, ...steps);
+  })),
   'lock-rules': userSetting((s, fix, me) => {
     if (s.missingLockRules.length === 0) return ok('yes');
     const why = s.foreignLockRules > 0 ? 'the rules are there with another user number' : `${String(s.missingLockRules.length)} of the 2 rules are missing`;
     return wrong(`${why}, so pnpm fails for agents`, fix('Inside "sandbox", inside "filesystem". Keep the other lines of the list:', `"allowWrite": [${quoted(lockRules(me.uid))}]`));
   }),
-  hooks: (f) => on(f.userSettings, (s) => {
-    if (s.permissionRequest) {
-      return wrong('a PermissionRequest hook can answer a prompt in your place, and the guard would take it for your approval',
-        { say: 'In this terminal: open the file, and delete "PermissionRequest" with all that belongs to it.', run: 'userSettings' });
+  hooks: (f) => together(f, ({ project }, all) => {
+    const off = all.filter((x) => x.s.disableAllHooks === true);
+    if (off.length > 0) return wrong(`${has(off, '"disableAllHooks"')}, which switches the guard off`, ...off.flatMap((x) => x.fix('Delete the line with "disableAllHooks".')));
+    const answers = all.filter((x) => x.s.permissionRequest);
+    if (answers.length > 0) {
+      return wrong(`${has(answers, 'a PermissionRequest hook')}. It can answer a prompt in your place, and the guard would take it for your approval`,
+        ...answers.flatMap((x) => x.fix('Delete "PermissionRequest" with all that belongs to it.')));
     }
-    if (s.preToolUse) {
-      return verdict('BY HAND', 'there is a PreToolUse hook, and the doctor cannot know what it answers', [
-        { say: 'In this terminal: open the file, and look at each command under "PreToolUse". None of them may answer "allow".', run: 'userSettings' },
-      ]);
-    }
-    return ok('yes');
+    // The project's own is the guard. The area "Guard" compares that file with the committed one.
+    const before = all.filter((x) => x.s.preToolUse && x !== project);
+    if (before.length === 0) return ok('yes');
+    return verdict('BY HAND', `${has(before, 'a PreToolUse hook')}, and the doctor cannot know what it answers`,
+      before.flatMap((x) => x.fix('Look at each command under "PreToolUse". None of them may answer "allow".')));
   }),
   model: (f) => variables(f, 'modelVariables', 'yes', 'these change which model or effort answers'),
 
@@ -459,10 +534,7 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
     { say: 'In this terminal. It shows what is different; find out why before you go on:', run: 'guardDiff' },
     { say: 'Then this brings back the committed files, and deletes the ones that are too many:', run: 'guardBack' },
   ]),
-  'guard-settings': (f) => committed(f.settingsFile, [
-    { say: 'In this terminal. It shows what is different; find out why before you go on:', run: 'settingsDiff' },
-    { say: 'Then this brings back the committed file:', run: 'settingsBack' },
-  ]),
+  'guard-settings': (f) => committed(f.settingsFile, SETTINGS_BACK),
   tripwire: (f) => on(f.guard, (g) => (g.tripped ? wrong('it is set: a protected file changed, and agents can only read', ...RESET) : ok('yes'))),
   locks: (f) => on(f.guard, (g) => (g.locks > 0
     ? wrong(`${String(g.locks)} session${g.locks > 1 ? 's are' : ' is'} locked after three denials for the same rule`, ...RESET)
@@ -529,7 +601,12 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
     return state === 'missing' ? missing('they are not installed', ...INSTALL) : wrong('they are not the ones of pnpm-lock.yaml', ...INSTALL);
   }),
 
-  hidden: (f, me) => on(f.open, (open) => hidden(open, me)),
+  hidden: (f, me) => on(f.open, (open) => {
+    if (open.length > 0) return hidden(open, me);
+    // Outside the sandbox its list hides nothing.
+    const box = sandboxed(f, me);
+    return box.mark === 'ok' ? hidden(open, me) : box;
+  }),
 
   name: (f) => on(f.hasName, (set) => (set ? ok('set') : missing('git has no name for your commits', { say: HERE, run: 'nameSet' }))),
   email: (f) => on(f.hasEmail, (set) => (set ? ok('set') : missing('git has no e-mail for your commits', { say: HERE, run: 'emailSet' }))),

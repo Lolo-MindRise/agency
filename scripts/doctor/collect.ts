@@ -500,6 +500,7 @@ export function collect(p: Place, look: Look, start: Start): Collected {
       sandbox: sandbox(),
       userSettings: settingsFacts(userSettings, p.uid, 'user-settings'),
       localSettings: settingsFacts(localSettings, p.uid, 'local-settings'),
+      projectSettings: settingsFacts(projectSettings, p.uid, 'project-settings'),
       modelVariables: modelNames(environment),
       loginVariables: loginNames(environment),
       guardFiles: then(committed, (tree) => compared(tree, (f) => f !== SETTINGS, ['.claude/hooks', '.claude/agency'])),

@@ -24,9 +24,27 @@ const refused = (json: unknown): void => assert.deepEqual(settingsFacts(parseSet
 describe('a settings file', () => {
   it('that is right', () => {
     assert.deepEqual(facts({ sandbox: { network: { strictAllowlist: true, allowedDomains: HOSTS }, filesystem: { allowWrite: [...LOCKS, SECRET] } }, env: { OTHER: SECRET } }), {
-      exists: true, strictAllowlist: true, missingHosts: [], otherHosts: 0, missingLockRules: [], foreignLockRules: 0,
-      permissionRequest: false, preToolUse: false, modelVariables: [], loginVariables: [],
+      exists: true, strictAllowlist: true, missingHosts: [], otherHosts: 0, otherNetwork: 0, missingLockRules: [], foreignLockRules: 0,
+      sandbox: { enabled: null, failIfUnavailable: null, allowUnsandboxedCommands: null, enableWeakerNestedSandbox: null }, excludedCommands: 0, unknownSandbox: 0,
+      disableAllHooks: null, permissionRequest: false, preToolUse: false, modelVariables: [], loginVariables: [],
     });
+  });
+
+  it('that switches something off, or on', () => {
+    const f = facts({
+      disableAllHooks: true,
+      sandbox: { enabled: false, failIfUnavailable: false, allowUnsandboxedCommands: true, enableWeakerNestedSandbox: true, excludedCommands: [SECRET], network: { strictAllowlist: false } },
+    });
+    assert.deepEqual([f.sandbox, f.excludedCommands, f.disableAllHooks, f.strictAllowlist],
+      [{ enabled: false, failIfUnavailable: false, allowUnsandboxedCommands: true, enableWeakerNestedSandbox: true }, 1, true, false]);
+    assert.equal(facts({}).strictAllowlist, null, 'a file that does not say it does not switch it off');
+  });
+
+  it('with settings of the sandbox that nobody has looked at: how many, not which', () => {
+    const f = facts({ sandbox: { [SECRET]: 1, credentials: { preset: 'none' }, autoAllowBashIfSandboxed: true, filesystem: { disabled: true, denyWrite: [] }, network: { allowAllUnixSockets: true, httpProxyPort: 1 } } });
+    assert.deepEqual([f.unknownSandbox, f.otherNetwork], [3, 2]);
+    const closed = facts(network({ allowAllUnixSockets: false, allowUnixSockets: [], deniedDomains: ['x'] }));
+    assert.deepEqual([closed.unknownSandbox, closed.otherNetwork], [0, 0], 'an explicit no opens nothing');
   });
 
   it('that is not there has nothing', () => {
@@ -64,7 +82,7 @@ describe('a settings file', () => {
     }
     for (const json of [
       { sandbox: SECRET }, network([] as never), network({ allowedDomains: SECRET }), network({ allowedDomains: [1] }), { sandbox: { filesystem: { allowWrite: {} } } },
-      { hooks: [] }, { hooks: { PreToolUse: SECRET } }, { env: SECRET },
+      { hooks: [] }, { hooks: { PreToolUse: SECRET } }, { env: SECRET }, { disableAllHooks: SECRET }, { sandbox: { enabled: SECRET } }, { sandbox: { allowUnsandboxedCommands: 1 } }, { sandbox: { excludedCommands: SECRET } },
     ]) refused(json);
   });
 });

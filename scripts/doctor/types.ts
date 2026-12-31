@@ -73,13 +73,27 @@ export interface Unit {
   enabled: string;
 }
 
+/** The switches under "sandbox" that decide whether agents' commands run in it. */
+export const SANDBOX_SWITCHES = ['enabled', 'failIfUnavailable', 'allowUnsandboxedCommands', 'enableWeakerNestedSandbox'] as const;
+export type SandboxSwitch = (typeof SANDBOX_SWITCHES)[number];
+
+/** One settings file of Claude Code: the user's, the project's or the local one. */
 export interface SettingsFacts {
   /** False when there is no such file. */
   exists: boolean;
-  strictAllowlist: boolean;
+  /** null, here and below: this file does not say. */
+  strictAllowlist: boolean | null;
   /** The hosts of this repository that are not in the list, and how many others are. */
   missingHosts: string[];
   otherHosts: number;
+  /** Settings of the network, besides the hosts, that are not off: sockets, proxies, and any new one. */
+  otherNetwork: number;
+  sandbox: Record<SandboxSwitch, boolean | null>;
+  /** Commands that run outside the sandbox. */
+  excludedCommands: number;
+  /** Settings of the sandbox that nobody has looked at. */
+  unknownSandbox: number;
+  disableAllHooks: boolean | null;
   missingLockRules: string[];
   /** Rules for the lock folders of another user number. */
   foreignLockRules: number;
@@ -115,6 +129,7 @@ export interface Facts {
   sandbox: Got<{ starts: boolean; appArmor: boolean }>;
   userSettings: Got<SettingsFacts>;
   localSettings: Got<SettingsFacts>;
+  projectSettings: Got<SettingsFacts>;
   /** Names in the environment of this terminal. */
   modelVariables: string[];
   loginVariables: string[];

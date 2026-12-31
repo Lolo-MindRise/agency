@@ -106,7 +106,10 @@ function computer(): Computer {
   repo('scripts/doctor/checks.txt', readFileSync(join(ROOT, 'scripts/doctor/checks.txt'), 'utf8'));
   const guard = { '.claude/hooks/agency-guard/guard.sh': 'guard\n', '.claude/agency/guard.json': '{}\n' };
   const hidden = ['~/.ssh/**', '~/.npmrc', '~/.git-credentials', '~/.claude/.credentials.json', '~/.claude/settings.json', '~/.env', '~/.config/gh/**'];
-  const settings = JSON.stringify({ sandbox: { filesystem: { denyRead: hidden } }, permissions: { deny: hidden.map((h) => `Read(${h})`) } });
+  const settings = JSON.stringify({
+    sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyRead: hidden } }, permissions: { deny: hidden.map((h) => `Read(${h})`) },
+    hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'guard' }] }] },
+  });
   for (const [path, text] of Object.entries({ ...guard, '.claude/settings.json': settings })) repo(path, text);
   repo('sandbox/.env', SECRET, 0o600);
   const tree = (files: Record<string, string>): string => Object.entries(files).map(([path, text]) => `100644 blob ${blobId(Buffer.from(text))}\t${path}\0`).join('');
@@ -275,8 +278,38 @@ describe('secrets never reach the output', () => {
   });
 });
 
+describe('the local settings can undo the others', () => {
+  const local = (json: unknown): string => {
+    const c = computer();
+    c.repo('.claude/settings.local.json', JSON.stringify(json));
+    return run(c).out;
+  };
+
+  it('and then no line that they undo is ok', () => {
+    const titles = { sandbox: "Agents' commands run in a sandbox", hosts: 'The three hosts, and no other', strict: 'Hosts that are not listed are refused', hooks: 'Hooks are on, and none answers prompts in your place', folders: 'Agents cannot open your private folders' };
+    const mark = (out: string, title: string): string => /^ {2}(ok|WRONG|MISSING|BY HAND|NOT CHECKED) /m.exec(out.slice(0, out.indexOf(`${title}:`)).split('\n').at(-1) ?? '')?.[1] ?? '';
+    const fine = local({ permissions: { allow: ['Bash(ls)'] } });
+    for (const t of Object.values(titles)) assert.equal(mark(fine, t), 'ok', t);
+    const cases: [unknown, (keyof typeof titles)[], string][] = [
+      [{ sandbox: { enabled: false } }, ['sandbox', 'folders'], 'WRONG'],
+      [{ sandbox: { excludedCommands: [SECRET] } }, ['sandbox', 'folders'], 'WRONG'],
+      [{ sandbox: { [SECRET]: true } }, ['sandbox', 'folders'], 'BY HAND'],
+      [{ sandbox: { network: { strictAllowlist: false } } }, ['strict'], 'WRONG'],
+      [{ sandbox: { network: { allowedDomains: [`${SECRET}.example`] } } }, ['hosts'], 'WRONG'],
+      [{ disableAllHooks: true }, ['hooks'], 'WRONG'],
+      [{ hooks: { PermissionRequest: [{ hooks: [{ command: SECRET }] }] } }, ['hooks'], 'WRONG'],
+      [{ hooks: { PreToolUse: [{ hooks: [{ command: SECRET }] }] } }, ['hooks'], 'BY HAND'],
+      [{ sandbox: { filesystem: { allowRead: ['~/.ssh'] } } }, ['folders'], 'WRONG'],
+    ];
+    for (const [json, undone, says] of cases) {
+      const out = local(json);
+      for (const [k, t] of Object.entries(titles)) assert.equal(mark(out, t), undone.includes(k as keyof typeof titles) ? says : 'ok', `${t}, with ${JSON.stringify(json)}`);
+    }
+  });
+});
+
 describe('private folders', () => {
-  const open = (): Computer => {
+  const open =(): Computer => {
     const c = computer();
     c.home('invented-client/x', '');
     c.home('invented-notes.txt', '');
