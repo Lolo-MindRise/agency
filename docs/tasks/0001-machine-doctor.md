@@ -7,7 +7,7 @@
 | Branch | `feat/machine-doctor`. Task 0002, the installation guide, follows on it. One PR for both (PR B of plan 0004) |
 | Risk, writer | **High: the one named exception of 3a-1** (D53); `implementer` |
 | Brief approved | 2026-12-31 11:41 UTC, by Manuel, with one addition to criterion 2 |
-| **Next step** | Round 1, write: see "Steps". If its row has no end, the writer was cut off: start a new one with this record and the unfinished diff |
+| **Next step** | Round 1, review: see "Steps". If its row has no end, the reviewer was cut off: start a new one with this record and the same two commits |
 
 **The doctor must not run on a real computer** until the security review below is done and its result is in this record.
 
@@ -174,7 +174,9 @@ Times in UTC. "Waiting" is time spent waiting for Manuel.
 | Round | Step | Start | End | Waiting | Commit | Model that answered | Tokens | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | – | brief | 2026-12-31 11:36 | 11:41 | 2 min | `8dd1281` | `claude-opus-5-6` | | Approved with one addition |
-| 1 | write | 2026-12-31 11:42 | | | | | | Started; writer `ab2e9b4913b3b20e4` |
+| 1 | write | 2026-12-31 11:42 | 12:42 | | `1ac3231` | `claude-opus-5-6` | 107,068 | Done; writer `ab2e9b4913b3b20e4` |
+| 1 | gates | 2026-12-31 12:43 | 12:44 | | `1ac3231` | – | | Pass, run by the orchestrator: lint, typecheck, `test:ops` 432 of 432, `test:policy` 79 of 79 |
+| 1 | review | 2026-12-31 12:45 | | | `ac66324` to `1ac3231` | | | Started |
 
 ## Findings
 
