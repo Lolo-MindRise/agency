@@ -1,0 +1,72 @@
+# The machine doctor's 13 areas and its checks, in the order in which it prints them.
+# doctor.sh and doctor.ts both read this list. An area is also a part of the guide
+# (docs/runbooks/new-computer.md), with the same number and name.
+#   area <number> <name>
+#   check <id> <title>
+area 1 System
+check linux Linux or WSL2
+check systemd systemd is running
+check folder The repository is on the Linux disk
+area 2 Tools
+check git git
+check node Node
+check pnpm pnpm
+check claude Claude Code
+check bwrap bubblewrap
+check socat socat
+check gh gh
+check jq jq
+check openssl openssl
+check curl curl, 7.84 or later
+area 3 Sandbox
+check sandbox bubblewrap can start a sandbox
+area 4 User settings
+check allowlist Hosts that are not listed are refused
+check domains The three hosts, and no other
+check lock-rules Agents may write in pnpm's two lock folders
+check hooks No hook answers prompts in your place
+check model No variable changes the model or the effort
+area 5 Guard
+check guard-copy The installed guard is the committed one
+check guard-settings The project's settings are the committed ones
+check tripwire The tripwire is not set
+check locks No session is locked
+check warnings No warning waits for you
+area 6 App identity
+check key The App's key folder is closed to you
+check minter The installed minter is the one on main
+check units The installed units are the ones on main
+check token-folder The token folder has the right owner and mode
+check token-path The agents' gh uses the token folder
+area 7 Token renewal
+check timer The timer is on
+check token-age The token is less than 10 minutes old
+area 8 Your login stays out
+check login-variables No variable holds or finds a login
+check old-token The old token's folder is gone
+check push Pushes go over HTTPS
+check helper Only gh gives git a login
+area 9 pnpm folders
+check lock-folders The two lock folders
+check lock-start The lock folders come back at every start
+check store The package store
+check packages The installed packages
+area 10 Hidden private folders
+check hidden Agents cannot open your private folders
+area 11 Git identity
+check name Your name for commits
+check email Your e-mail for commits
+area 12 Branch protection
+check protection-1 Changes to main need a pull request
+check protection-2 The check "verify" must pass
+check protection-3 Branches must be up to date before a merge
+check protection-4 The rules apply to administrators too
+check protection-5 Force pushes to main are blocked
+check protection-6 main cannot be deleted
+check protection-7 One approval is needed
+check protection-8 New commits cancel an approval
+check protection-9 A code owner must approve
+check protection-10 Someone else must approve the last push
+check protection-11 Only an administrator can update main
+area 13 By hand
+check sudo sudo asks for a password
