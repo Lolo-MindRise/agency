@@ -7,7 +7,7 @@
 | Branch | `feat/machine-doctor`. Task 0002, the installation guide, follows on it. One PR for both (PR B of plan 0004) |
 | Risk, writer | **High: the one named exception of 3a-1** (D53); `implementer` |
 | Brief approved | 2026-12-31 11:41 UTC, by Manuel, with one addition to criterion 2 |
-| **Next step** | Manuel stopped for the day on 2026-12-31 at 13:00 UTC, with the writer of round 2 still running. If its row under "Steps" has no end, it was cut off: start a new writer for findings 1 to 10, with this record and the unfinished diff. If it has an end: the gates of round 2, then its review |
+| **Next step** | Stopped for the day on 2026-12-31, after round 2 was written. Next: the gates of round 2, run by the orchestrator, then a new reviewer for `ac66324` to `aa9ad30`. No agent is running |
 
 **The doctor must not run on a real computer** until the security review below is done and its result is in this record.
 
@@ -185,7 +185,7 @@ Times in UTC. "Waiting" is time spent waiting for Manuel.
 | 1 | write | 2026-12-31 11:42 | 12:42 | | `1ac3231` | `claude-opus-5-6` | 107,068 | Done; writer `ab2e9b4913b3b20e4` |
 | 1 | gates | 2026-12-31 12:43 | 12:44 | | `1ac3231` | – | | Pass, run by the orchestrator: lint, typecheck, `test:ops` 432 of 432, `test:policy` 79 of 79 |
 | 1 | review | 2026-12-31 12:44 | 12:55 | | `ac66324` to `1ac3231` | `claude-opus-5-6` | 191,239 | 0 High, 3 Medium, 7 Low. Criteria 14 and 18 not met, 11 not verified, the others met. The repository is as before |
-| 2 | write | 2026-12-31 12:58 | | | | | | Started; writer `a26176b38aa0f1758` |
+| 2 | write | 2026-12-31 12:58 | 13:09 | | `aa9ad30` | `claude-opus-5-6` | 285,947 | Done; writer `a26176b38aa0f1758`. Its report did not arrive by itself (see "What the flow got wrong"), but it is complete in the transcript, and has a question for Manuel in its section 3 |
 
 ## Findings
 
@@ -220,3 +220,6 @@ Places are those of commit `1ac3231`.
 ## What the flow got wrong
 
 - `/task` inside pasted text does not start the skill, and the orchestrator may not start it either. Manuel has to type it.
+- **An agent can hand back its report only while the session is in auto mode** (fact F10b of plan 0004). In round 2 the
+  session had left auto mode, the hand-back tool was refused four times, and the orchestrator only heard that the agent had
+  ended. The report was in the agent's transcript, at the place that the skill names, but not as its very last message.
