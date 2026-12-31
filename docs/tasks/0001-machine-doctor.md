@@ -6,8 +6,8 @@
 | --- | --- |
 | Branch | `feat/machine-doctor`. Task 0002, the installation guide, follows on it. One PR for both (PR B of plan 0004) |
 | Risk, writer | **High: the one named exception of 3a-1** (D53); `implementer` |
-| Brief approved | Not yet |
-| **Next step** | Manuel approves the brief, or changes it. Nothing is built before that |
+| Brief approved | 2026-12-31 11:41 UTC, by Manuel, with one addition to criterion 2 |
+| **Next step** | Round 1, write: see "Steps". If its row has no end, the writer was cut off: start a new one with this record and the unfinished diff |
 
 **The doctor must not run on a real computer** until the security review below is done and its result is in this record.
 
@@ -36,7 +36,8 @@ CI, `.claude/`, `core/`, and the runbooks.
 2. Every line that is not `ok` says, in plain words, **what is wrong, the exact command that fixes it, and the part of the
    guide.** The command can be pasted as it is on that computer: its user number, group and folder, not this one's. When the
    fix is an edit, it gives the command that opens the file and the exact text to put in. `BY HAND` says what to run and
-   what must appear. `NOT CHECKED` says what has to be fixed first.
+   what must appear. `NOT CHECKED` says what has to be fixed first. **When a fix has to be run somewhere other than this
+   Ubuntu terminal, such as PowerShell in Windows, or needs WSL to restart, the line says so before the command.**
 3. The parts of the guide are the 13 area names of the plan's table, numbered 1 to 13, in `docs/runbooks/new-computer.md`.
    They are in one list in the code, which task 0002 turns into the guide's headings.
 4. It ends with a count per mark and with the first thing to do next. Exit code 0 only when there is no `MISSING`, `WRONG`
@@ -157,7 +158,9 @@ continued. The shutdown gets its own row under "Steps", with what was lost.
 
 - 2026-12-31, Manuel: the writer is `implementer`; the security review comes before his first run; task 0002 goes on the
   same branch with `implementer-light`; new commands with sudo or credentials are marked in the PR.
-- 2026-12-31, proposed by the orchestrator, settled when Manuel approves the brief:
+- 2026-12-31, Manuel, when he approved the brief: a fix that runs outside the Ubuntu terminal, or needs WSL to restart, says
+  so before the command (criterion 2).
+- 2026-12-31, proposed by the orchestrator and approved by Manuel with the brief:
   - `NOT CHECKED` also gives an exit code other than 0 (criterion 4).
   - The private folder check covers files, what is next to this repository, and the inside of partly hidden folders
     (criterion 18). The plan says only "every folder in the home folder".
@@ -170,7 +173,8 @@ Times in UTC. "Waiting" is time spent waiting for Manuel.
 
 | Round | Step | Start | End | Waiting | Commit | Model that answered | Tokens | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| – | brief | 2026-12-31 11:36 | | | | `claude-opus-5-6` | | Waiting for approval |
+| – | brief | 2026-12-31 11:36 | 11:41 | 2 min | `8dd1281` | `claude-opus-5-6` | | Approved with one addition |
+| 1 | write | 2026-12-31 11:42 | | | | | | Started |
 
 ## Findings
 
