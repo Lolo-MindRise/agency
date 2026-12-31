@@ -95,10 +95,16 @@ const WHY: Readonly<Record<string, string>> = {
   allowedMcpServers: 'it widens which MCP servers may be added',
   enabledPlugins: 'a plugin brings its own hooks, MCP servers and programs',
   extraKnownMarketplaces: 'it adds a source of plugins',
+  fallbackModel: 'it changes the model without asking Manuel',
 };
 
+/** Without this setting, Claude Code changes the model by itself when a safeguard stops a request (ADR-0004). */
+export function modelSwitch(s: Json): string[] {
+  return s.switchModelsOnFlag === false ? [] : [`switchModelsOnFlag must be false (now: ${JSON.stringify(s.switchModelsOnFlag) ?? 'not set'})`];
+}
+
 export function topLevelKeys(s: Json): string[] {
-  const known = ['sandbox', 'permissions', 'hooks', 'env', 'worktree', '$schema', ...B.otherKeys];
+  const known = ['sandbox', 'permissions', 'hooks', 'env', 'worktree', 'switchModelsOnFlag', '$schema', ...B.otherKeys];
   return without(Object.keys(s), known).map((k) => `${k} is not in the baseline: ${WHY[k] ?? 'nobody has looked at what it allows'}`);
 }
 
@@ -136,9 +142,10 @@ export function matches(matcher: string | undefined, tool: string): boolean {
   return new RegExp(matcher).test(tool);
 }
 
-/** The settings once Manuel has applied the changes of step 2b-2.7; nothing changes afterwards. */
+/** The settings once Manuel has applied the changes of step 2b-2.7 and of ADR-0004; nothing changes afterwards. */
 export function enabled(s: Json): Json {
   const out = structuredClone(s);
+  out.switchModelsOnFlag = false;
   out.permissions = { ...part(out, 'permissions'), disableBypassPermissionsMode: B.permissions.disableBypassPermissionsMode };
   out.hooks = { ...part(out, 'hooks') };
   for (const e of ['PostToolUse', 'PostToolUseFailure', 'Interrupt', 'Stop', 'SubagentStop']) (out.hooks as Json)[e] ??= structuredClone(B.hooks[e]);

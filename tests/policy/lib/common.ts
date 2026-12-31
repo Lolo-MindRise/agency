@@ -40,6 +40,10 @@ export interface Baseline {
   };
   guard: { githubRepo: string; protectedBranches: string[]; guardSync: Json; protectedCommands: Json[]; regenerablePaths: string[] };
   extensions: { mcpFiles: string[]; pluginFiles: string[]; claudeFiles: string[]; declarations: string[] };
+  /** Each file under core/agents and core/skills, with what its first lines set. */
+  roles: Record<string, Json>;
+  /** Each event of ops/metrics/event-log.json, with its matcher. */
+  eventLog: Record<string, string | null>;
   codeowners: string[];
 }
 

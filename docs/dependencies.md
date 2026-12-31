@@ -59,7 +59,7 @@ the system's own updates keep them patched.
 | bash | system | Runs the script. The minter runs as its own user, so it must not depend on Node, which lives in Manuel's home folder | Node, Python | GPL-3.0 |
 | openssl | 3.5.5 | Signs the JWT with the App's key | a JWT library | Apache-2.0 |
 | curl | 8.18.0 (needs 7.84 for `%header{}`) | Calls the GitHub API; reads the credential from standard input, never from an argument | wget (no equivalent) | curl |
-| jq | 1.8.1 | Reads and checks GitHub's answers | `sed`, which cannot check JSON | MIT |
+| jq | 1.8.1 | Reads and checks GitHub's answers. Also picks the few fields that the event log keeps (`ops/metrics/event-log.json`, ADR-0004) | `sed`, which cannot check JSON | MIT |
 | systemd | 259 | Runs the script on a timer, keeps the key from everyone but root | cron (no key hand-over, no catch-up after a sleep) | LGPL-2.1 |
 
 ## Package store
