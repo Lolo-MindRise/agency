@@ -7,7 +7,7 @@
 | Branch | `feat/machine-doctor`. Task 0002, the installation guide, follows on it. One PR for both (PR B of plan 0004) |
 | Risk, writer | **High: the one named exception of 3a-1** (D53); `implementer` |
 | Brief approved | 2026-12-31 11:41 UTC, by Manuel, with one addition to criterion 2 |
-| **Next step** | Round 1, review: see "Steps". If its row has no end, the reviewer was cut off: start a new one with this record and the same two commits |
+| **Next step** | Round 2, write: fix findings 1 to 10. If its row under "Steps" has no end, the writer was cut off: start a new one with this record and the unfinished diff |
 
 **The doctor must not run on a real computer** until the security review below is done and its result is in this record.
 
@@ -166,6 +166,14 @@ continued. The shutdown gets its own row under "Steps", with what was lost.
     (criterion 18). The plan says only "every folder in the home folder".
   - The tests of the shell part and of "changes nothing" start `sh`, `node` and `git`. The plan says none.
   - The security review and the first run come before the guide is written, so that the guide describes what he saw.
+- 2026-12-31, orchestrator, after review 1:
+  - **Finding 2, scope.** The brief names only the user settings, but criterion 14 forbids a false `ok`. So the checks on the
+    sandbox, hosts, hooks and private folders judge what really applies in this repository: the user settings, the
+    project's and `settings.local.json` together. The doctor already reads all three. A switch that turns off the sandbox
+    or the hooks is `WRONG`, with the file named. No new area; a new check only if no present one fits.
+  - **Criterion 11 is "not verified"** beyond finding 3, because the tests replace gh, systemctl and bubblewrap with stubs,
+    and agents cannot run the real ones here. Manuel's first run closes it: right after it, he lists the files that
+    changed in those minutes. The orchestrator gives him the command then.
 
 ## Steps
 
@@ -176,12 +184,25 @@ Times in UTC. "Waiting" is time spent waiting for Manuel.
 | – | brief | 2026-12-31 11:36 | 11:41 | 2 min | `8dd1281` | `claude-opus-5-6` | | Approved with one addition |
 | 1 | write | 2026-12-31 11:42 | 12:42 | | `1ac3231` | `claude-opus-5-6` | 107,068 | Done; writer `ab2e9b4913b3b20e4` |
 | 1 | gates | 2026-12-31 12:43 | 12:44 | | `1ac3231` | – | | Pass, run by the orchestrator: lint, typecheck, `test:ops` 432 of 432, `test:policy` 79 of 79 |
-| 1 | review | 2026-12-31 12:45 | | | `ac66324` to `1ac3231` | | | Started |
+| 1 | review | 2026-12-31 12:44 | 12:55 | | `ac66324` to `1ac3231` | `claude-opus-5-6` | 191,239 | 0 High, 3 Medium, 7 Low. Criteria 14 and 18 not met, 11 not verified, the others met. The repository is as before |
+| 2 | write | 2026-12-31 12:58 | | | | | | Started |
 
 ## Findings
 
-| Round | Severity | Where | What fails | Outcome |
-| --- | --- | --- | --- | --- |
+Places are those of commit `1ac3231`.
+
+| # | Round | Severity | Where | What fails | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | Medium | `scripts/doctor/look.ts:49`, `settings.ts:204-206` | **A private folder can disappear and the line says `ok`.** A name that is not valid UTF-8 (old zip files make them) is read as text, then not found, then skipped. An entry that was listed but cannot be looked at must count as open, or give `NOT CHECKED` | To round 2 |
+| 2 | 1 | Medium | `judge.ts:424-452` and `:529` | **`.claude/settings.local.json` can undo what the doctor calls `ok`**, and the user settings partly too: `sandbox.enabled: false`, `disableAllHooks`, `strictAllowlist: false`, more hosts, `PermissionRequest` or `PreToolUse` hooks. All those lines stay `ok`. See "Decisions" for the scope | To round 2 |
+| 3 | 1 | Medium | `collect.ts:317-320` | **gh may rewrite its login file.** With a login but no `config.yml`, gh 2.40 or later is started, and it may then migrate its settings. Not confirmed with the real gh, so the doctor must not start it in that state | To round 2 |
+| 4 | 1 | Low | `settings.ts:145-161` | The harmless list has entries that can hold text of other projects: `.viminfo`, `.lesshst`, and `.cache` as a whole, which has Claude Code's folder per project | To round 2 |
+| 5 | 1 | Low | `collect.ts:158-160`, `judge.ts:401` | Where corepack already put a `pnpm`, the fix with `npm install -g` probably stops with `EEXIST` | To round 2 |
+| 6 | 1 | Low | `judge.ts:155` | A tool in a place that others can write to gets `sudo apt install`, which fixes nothing, and the place is not named | To round 2 |
+| 7 | 1 | Low | `commands.ts:48` | The branch protection command runs `node` without `nvm use`: it fails when the terminal has an older Node | To round 2 |
+| 8 | 1 | Low | `settings.ts:210` | A link in the home folder to `/` or `/home` is skipped as harmless | To round 2 |
+| 9 | 1 | Low | `judge.ts:82` | With systemd off, the lines about the units and the timer do not say that systemd comes first (part 1) | To round 2 |
+| 10 | 1 | Low | `collect.ts:360` | Test gap in criterion 16: without the comparison of `FragmentPath`, no test fails | To round 2 |
 
 ## Numbers
 
