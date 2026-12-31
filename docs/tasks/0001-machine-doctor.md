@@ -185,7 +185,7 @@ Times in UTC. "Waiting" is time spent waiting for Manuel.
 | 1 | write | 2026-12-31 11:42 | 12:42 | | `1ac3231` | `claude-opus-5-6` | 107,068 | Done; writer `ab2e9b4913b3b20e4` |
 | 1 | gates | 2026-12-31 12:43 | 12:44 | | `1ac3231` | – | | Pass, run by the orchestrator: lint, typecheck, `test:ops` 432 of 432, `test:policy` 79 of 79 |
 | 1 | review | 2026-12-31 12:44 | 12:55 | | `ac66324` to `1ac3231` | `claude-opus-5-6` | 191,239 | 0 High, 3 Medium, 7 Low. Criteria 14 and 18 not met, 11 not verified, the others met. The repository is as before |
-| 2 | write | 2026-12-31 12:58 | | | | | | Started |
+| 2 | write | 2026-12-31 12:58 | | | | | | Started; writer `a26176b38aa0f1758` |
 
 ## Findings
 
