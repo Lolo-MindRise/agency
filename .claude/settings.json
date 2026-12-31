@@ -1,4 +1,5 @@
 {
+  "switchModelsOnFlag": false,
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
