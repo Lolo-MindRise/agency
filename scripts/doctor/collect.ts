@@ -70,10 +70,10 @@ export function collect(p: Place, look: Look, start: Start): Collected {
       if (!isAbsolute(dir)) continue;
       const path = join(dir, name);
       const end = look.real(path);
-      if (end.got && end.value === null) continue;
-      if (isUnder(path, '/mnt') || (end.got && end.value !== null && isUnder(end.value, '/mnt'))) return { state: 'windows' };
-      if (!end.got || end.value === null) return { state: 'unsafe' };
+      // What this user cannot reach, the shell passes over too.
+      if (!end.got || end.value === null) continue;
       const real = end.value;
+      if (isUnder(path, '/mnt') || isUnder(real, '/mnt')) return { state: 'windows' };
       const file = look.stat(real);
       if (!file.got || file.value === null) return { state: 'unsafe' };
       if (file.value.kind !== 'file' || (file.value.mode & 0o111) === 0) continue;

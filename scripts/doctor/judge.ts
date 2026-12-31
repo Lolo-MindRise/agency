@@ -2,6 +2,7 @@
 // A fact that could not be collected is NOT CHECKED here, never ok.
 import type { Area, Line } from './print.ts';
 import { evaluate, type Row } from './protection.ts';
+import { HOSTS, lockRules } from './settings.ts';
 import type { Blocker, Facts, Got, Installed, Mark, Me, OpenEntry, SettingsFacts, Stat, Step, Tool, ToolName, Unit, Verdict } from './types.ts';
 
 type Judge = (f: Facts, me: Me) => Verdict;
@@ -163,13 +164,6 @@ const CURL_LEAST = '7.84';
 
 // --- user settings ---
 
-const HOSTS = ['registry.npmjs.org', 'github.com', 'api.github.com'];
-
-export function lockRules(uid: number): string[] {
-  const u = String(uid);
-  return [`/run/user/${u}/pnpm-store-operation-locks-${u}/**`, `/run/user/${u}/pnpm-dir-locks-${u}/**`];
-}
-
 const quoted = (list: readonly string[]): string => list.map((x) => JSON.stringify(x)).join(', ');
 
 /** One setting in ~/.claude/settings.json: the whole file when there is none, or the one text when there is. */
@@ -300,14 +294,14 @@ const tokenFolder: Judge = (f, me) => on(f.tokenFolder, (t) => {
   return bad === null ? ok('yes') : wrong(`in /run/agency-gh, ${bad}`, ...MINTER);
 });
 
-const LEAST_FRESH_MS = 10 * 60_000;
+const TOO_OLD_MS = 10 * 60_000;
 
 const tokenAge: Judge = (f, me) => on(f.tokenFolder, (t) => {
   if (t.token === null) return missing('there is no token', ...MINT_AGAIN);
   const age = me.now - t.token.changed;
   if (age < -60_000) return wrong("the token's date is in the future: the clock of this computer went back", ...MINT_AGAIN);
   const minutes = String(Math.max(0, Math.floor(age / 60_000)));
-  return age < LEAST_FRESH_MS ? ok(`${minutes} minutes`) : wrong(`it is ${minutes} minutes old, and a new one comes every 5`, ...MINT_AGAIN);
+  return age < TOO_OLD_MS ? ok(`${minutes} minutes`) : wrong(`it is ${minutes} minutes old, and a new one comes every 5`, ...MINT_AGAIN);
 });
 
 // --- private folders ---
@@ -403,11 +397,13 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
     if (inPlace && version === me.node) return ok(version);
     return wrong(`the doctor runs on Node ${version}, but the agents need ${me.node} in ~/.nvm/versions/node`, { say: HERE, run: 'node' });
   }),
-  pnpm: (f) => on(f.pnpm, ({ version, want }) => {
+  pnpm: (f) => {
     const fix: Step = { say: 'In this terminal. It goes into the Node that the agents use:', run: 'pnpm' };
+    if (!f.pnpm.got) return f.pnpm.first === 'version' ? verdict('NOT CHECKED', FIRST.version.text, [fix]) : notChecked(f.pnpm.first);
+    const { version, want } = f.pnpm.value;
     if (version === null) return missing('it is not installed in the Node that the agents use', fix);
     return version === want ? ok(version) : wrong(`it is ${version}, and package.json asks for ${want}`, fix);
-  }),
+  },
   claude: tool('claude', (v) => ok(v === CLAUDE_TRIED ? v : `${v} (this setup was last tried with ${CLAUDE_TRIED})`)),
   bwrap: tool('bwrap'),
   socat: tool('socat'),

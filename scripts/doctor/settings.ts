@@ -59,7 +59,12 @@ export const loginNames = (names: readonly string[]): string[] => names.filter((
 
 // --- the user settings ---
 
-const HOSTS: readonly string[] = ['registry.npmjs.org', 'github.com', 'api.github.com'];
+export const HOSTS: readonly string[] = ['registry.npmjs.org', 'github.com', 'api.github.com'];
+
+/** The two rules that let agents write inside pnpm's lock folders, for this user number. */
+export function lockRules(uid: number): string[] {
+  return ['store-operation', 'dir'].map((k) => `/run/user/${String(uid)}/pnpm-${k}-locks-${String(uid)}/**`);
+}
 
 export function settingsFacts(json: Got<Json | null>, uid: number, first: SettingsBlocker): Got<SettingsFacts> {
   return read(json, first, (s) => {
@@ -67,7 +72,7 @@ export function settingsFacts(json: Got<Json | null>, uid: number, first: Settin
     const network = part(sandbox, 'network');
     const hosts = texts(network, 'allowedDomains');
     const writes = texts(part(sandbox, 'filesystem'), 'allowWrite');
-    const locks = [`/run/user/${String(uid)}/pnpm-store-operation-locks-${String(uid)}/**`, `/run/user/${String(uid)}/pnpm-dir-locks-${String(uid)}/**`];
+    const locks = lockRules(uid);
     const hooks = part(s, 'hooks');
     const hook = (event: string): boolean => {
       const list = hooks[event];

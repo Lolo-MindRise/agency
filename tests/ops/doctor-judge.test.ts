@@ -469,6 +469,12 @@ describe('each check', () => {
     });
   }
 
+  it('a pnpm whose version cannot be read says how to install it again', () => {
+    const v = line('pnpm', (f) => void (f.pnpm = blocked('version'))).verdict;
+    assert.equal(v.mark, 'NOT CHECKED');
+    assert.ok(v.steps.some((s) => s.run === 'pnpm'), JSON.stringify(v));
+  });
+
   it('an old curl is told from a new one by its numbers', () => {
     for (const v of ['7.84.0', '7.100', '8.0', '10.1']) assert.equal(line('curl', (f) => void (f.tools.curl = tool(v))).verdict.mark, 'ok', v);
     for (const v of ['7.9', '7.83.99', '1.200']) assert.equal(line('curl', (f) => void (f.tools.curl = tool(v))).verdict.mark, 'WRONG', v);

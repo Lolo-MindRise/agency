@@ -370,6 +370,17 @@ describe('programs', () => {
     assert.ok(!c.started.some((s) => s.path.endsWith('/gh')));
   });
 
+  it('that cannot be reached are passed over, as the shell does', () => {
+    const c = computer();
+    const closed = bin(c, 'jq', 'closed');
+    c.place = { ...c.place, env: { ...c.place.env, PATH: `${closed}:${c.place.env.PATH ?? ''}` } };
+    const look: Look = { ...c.look, real: (path) => (path.startsWith(closed) ? blocked('file') : disk.real(path)) };
+    assert.deepEqual(facts({ ...c, look }).tools.jq, got({ state: 'there', version: '1.8.1' }));
+    // Without another one it is missing, not ok.
+    rmSync(c.sys('usr/bin/jq'));
+    assert.deepEqual(facts({ ...c, look }).tools.jq, got({ state: 'missing' }));
+  });
+
   it('without a version that can be read are not ok', () => {
     for (const a of [{ out: 'no idea\n' }, { code: 1, out: 'git version 2.53.0\n' }, { code: null, out: 'git version 2.53.0\n' }]) {
       const f = after_((c) => void (c.answers.gitVersion = a));
