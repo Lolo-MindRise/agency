@@ -296,6 +296,22 @@ describe('private folders', () => {
     assert.match(file.err, /only on the screen/);
   });
 
+  it('count when their name is not valid text, as old zip files make them', () => {
+    const c = computer();
+    const odd = (path: string): Buffer => Buffer.concat([Buffer.from(`${path}/cli`), Buffer.from([0xe9]), Buffer.from('nt')]);
+    mkdirSync(odd(c.place.home));
+    writeFileSync(Buffer.concat([odd(c.place.home), Buffer.from('/x')]), '');
+    const f = facts(c).open;
+    assert.deepEqual(f.got && f.value.map((e) => e.missing), ['both']);
+    // The same outside the home folder, behind a link that is not dead.
+    const d = computer();
+    mkdirSync(odd(d.place.root));
+    symlinkSync(odd(d.place.root), d.home('data'));
+    const behind = facts(d).open;
+    assert.equal(behind.got && behind.value.length, 1);
+    assert.match(run(d).out, /WRONG +Agents cannot open your private folders: 1 places/);
+  });
+
   it('are hidden by the local settings, both lists', () => {
     const c = open();
     const hide = ['~/invented-client/**', '~/invented-notes.txt'];
@@ -426,6 +442,10 @@ describe('the guard and its files', () => {
       rmSync(f);
       symlinkSync(c.home('.bashrc', 'guard\n'), f);
     }).guardFiles, got({ changed: 1, missing: 0, extra: 0 }), 'a link is not the file');
+    assert.deepEqual(after_((c) => {
+      const hooks = Buffer.from(`${c.repo('.claude/hooks/agency-guard')}/`);
+      writeFileSync(Buffer.concat([hooks, Buffer.from([0xe9]), Buffer.from('.js')]), '');
+    }).guardFiles, got({ changed: 0, missing: 0, extra: 1 }), 'a file whose name is not valid text');
     const f = after_((c) => c.repo('.claude/settings.json', '{}'));
     assert.deepEqual([f.guardFiles, f.settingsFile], [got({ changed: 0, missing: 0, extra: 0 }), got({ changed: 1, missing: 0, extra: 0 })]);
   });

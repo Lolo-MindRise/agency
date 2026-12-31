@@ -306,8 +306,8 @@ const tokenAge: Judge = (f, me) => on(f.tokenFolder, (t) => {
 
 // --- private folders ---
 
-/** What a rule reads as a pattern or cannot hold. */
-const NO_RULE = /[*?[\]{}()!\\]|\p{C}/u;
+/** What a rule reads as a pattern or cannot hold. U+FFFD stands for what is not valid text. */
+const NO_RULE = /[*?[\]{}()!\\\uFFFD]|\p{C}/u;
 
 function hidden(open: readonly OpenEntry[], me: Me): Verdict {
   if (open.length === 0) return ok('both lists hide everything that is not known to be harmless');
@@ -315,7 +315,7 @@ function hidden(open: readonly OpenEntry[], me: Me): Verdict {
   const text = `${String(open.length)} places in your home folder are open to agents: ${n('both')} in neither list, `
     + `${n('sandbox')} only in the Read rules, ${n('rules')} only in the sandbox's list`;
   if (!me.names) return wrong(text, { say: 'In this terminal. It shows their names on your screen, with the text that hides them:', run: 'names' });
-  const fits = open.filter((e) => !NO_RULE.test(e.path));
+  const fits = open.filter((e) => e.above !== true && !NO_RULE.test(e.path));
   const rule = (e: OpenEntry): string => e.path + (e.folder ? '/**' : '');
   const list = (rules: string[], indent: string): string => rules.map((r) => `\n${indent}  ${JSON.stringify(r)}`).join(',') + (rules.length > 0 ? `\n${indent}` : '');
   // In a Read rule, an absolute path starts with two slashes.
@@ -331,10 +331,13 @@ function hidden(open: readonly OpenEntry[], me: Me): Verdict {
     "deny": [${list(deny, '    ')}]
   }
 }`;
-  const odd = open.filter((e) => NO_RULE.test(e.path)).map((e): Step => ({ say: `Rename this one, because a rule cannot hold its name: ${e.path}` }));
-  return wrong(text, {
+  const lists: Step = {
     say: 'In this terminal: open the file. If it already has these two lists, add the lines to them. Leave out what agents may read.', run: 'localSettings', put,
-  }, ...odd);
+  };
+  const odd = open.filter((e) => !fits.includes(e)).map((e): Step => ({
+    say: e.above === true ? `Delete this link, because it leads to a folder that holds your whole home folder: ${e.path}` : `Rename this one, because a rule cannot hold its name: ${e.path}`,
+  }));
+  return wrong(text, ...(fits.length > 0 ? [lists] : []), ...odd);
 }
 
 // --- branch protection ---

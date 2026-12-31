@@ -114,6 +114,9 @@ export interface ReadingRules {
   deny: Place[];
 }
 
+/** What Node puts where a name is not valid text. The real name cannot be told from it, and no rule can hold it. */
+export const UNREADABLE = '\uFFFD';
+
 function place(text: string, home: string, base: string): Place {
   const below = text.endsWith('/**');
   const plain = below ? text.slice(0, -3) || '/' : text;
@@ -121,7 +124,7 @@ function place(text: string, home: string, base: string): Place {
   const pattern = parts.findIndex((p) => /[*?[\]{}!\\]/.test(p));
   const fixed = (pattern < 0 ? parts : parts.slice(0, pattern)).join('/') || (plain.startsWith('/') ? '/' : '.');
   const path = fixed === '~' ? home : fixed.startsWith('~/') ? resolve(home, fixed.slice(2)) : resolve(base, fixed);
-  return { path, exact: pattern < 0 && !parts.includes('..') && !parts.includes('.'), below };
+  return { path, exact: pattern < 0 && !parts.includes('..') && !parts.includes('.') && !path.includes(UNREADABLE), below };
 }
 
 /** The rules of one settings file. `base` is the folder that its relative paths start from. */
@@ -139,18 +142,26 @@ export function readingRules(json: Got<Json | null>, home: string, base: string,
 }
 
 /** Folders in which many programs keep their files: never fine as a whole, so the doctor looks inside. */
-const HOLDERS: ReadonlySet<string> = new Set(['.config', '.config/git', '.local', '.local/share', '.local/state', '.claude', '.claude/projects']);
+const HOLDERS: ReadonlySet<string> = new Set([
+  '.cache', '.cache/claude-cli-nodejs', '.cache/node', '.config', '.config/git', '.local', '.local/share', '.local/state', '.claude', '.claude/projects',
+]);
+/** Where Claude Code keeps a folder per project. The one of this repository is fine. */
+const PER_PROJECT = ['.claude/projects', '.cache/claude-cli-nodejs'];
 
-/** Known to be harmless: only names of common programs, never one of Manuel's own. Paths from the home folder. */
+/**
+ * Known to be harmless: only names of common programs, never one of Manuel's own. Paths from the home folder.
+ * Not here, because they keep text of whatever was opened or searched: .viminfo, .lesshst and nano's.
+ */
 export const HARMLESS: readonly string[] = [
   // The shell and Ubuntu. login-variables looks for tokens that these files set.
   '.bash_logout', '.bash_profile', '.bashrc', '.profile', '.hushlogin', '.inputrc', '.landscape', '.motd_shown', '.sudo_as_admin_successful',
   // Programs. .gitconfig: git needs it in every command, and the area "Your login stays out" looks for logins in it.
-  '.cache', '.gitconfig', '.lesshst', '.npm', '.nvm', '.selected_editor', '.viminfo', '.vim', '.vimrc', '.wget-hsts',
+  '.gitconfig', '.npm', '.nvm', '.selected_editor', '.vim', '.vimrc', '.wget-hsts',
+  '.cache/claude', '.cache/fontconfig', '.cache/mesa_shader_cache', '.cache/motd.legal-displayed', '.cache/node-gyp', '.cache/node/corepack', '.cache/pnpm-agency',
   '.config/git/config', '.config/git/ignore', '.config/git/attributes', '.config/htop', '.config/nano', '.config/nextjs-nodejs', '.config/systemd',
   '.config/ubuntu-insights', '.config/user-tmpfiles.d', '.config/vim',
-  '.local/bin', '.local/share/applications', '.local/share/claude', '.local/share/man', '.local/share/nano', '.local/share/pnpm', '.local/share/pnpm-agency',
-  '.local/share/vitest', '.local/state/agency-guard', '.local/state/agency-metrics', '.local/state/claude', '.local/state/lesshst', '.local/state/pnpm',
+  '.local/bin', '.local/share/applications', '.local/share/claude', '.local/share/man', '.local/share/pnpm', '.local/share/pnpm-agency',
+  '.local/share/vitest', '.local/state/agency-guard', '.local/state/agency-metrics', '.local/state/claude', '.local/state/pnpm',
   // Claude Code: what every session loads anyway, what its shell needs, and its own notes about itself.
   // Not here, because they can hold text of other projects or a secret: settings.json, projects,
   // history.jsonl, plans, tasks, backups, file-history, paste-cache, downloads and debug.
@@ -163,7 +174,7 @@ export const HARMLESS: readonly string[] = [
 export interface Home {
   path: string;
   repo: string;
-  /** Claude Code's own folder about this repository, under .claude/projects. */
+  /** The name of Claude Code's own folder about this repository, in the folders of PER_PROJECT. */
   transcripts: string;
 }
 
@@ -202,13 +213,20 @@ export function openEntries(home: Home, files: readonly ReadingRules[], look: Re
   };
 
   const visit = (path: string): void => {
+    if (path === home.repo) return;
     const kind = look.kind(path);
-    if (kind === null || path === home.repo) return;
+    // It was listed, so it is there, also when nothing is found with its name.
+    if (kind === null || path.slice(home.path.length).includes(UNREADABLE)) {
+      report(path, kind === 'folder');
+      return;
+    }
     if (kind === 'link') {
       const end = look.real(path);
       // A link to nothing shows nothing, and one into the home folder shows what is judged at its own place.
-      if (end.got && (end.value === null || isUnder(end.value, home.path) || isUnder(home.path, end.value))) return;
-      if (end.got && end.value !== null) report(end.value, look.kind(end.value) === 'folder');
+      if (end.got && (end.value === null || isUnder(end.value, home.path))) return;
+      // A rule for what holds the home folder would hide the repository too.
+      if (end.got && end.value !== null && isUnder(home.path, end.value)) open.push({ path: `~/${relative(path)}`, folder: true, missing: 'both', above: true });
+      else if (end.got && end.value !== null) report(end.value, look.kind(end.value) === 'folder');
       else report(path, false);
       return;
     }
@@ -223,8 +241,8 @@ export function openEntries(home: Home, files: readonly ReadingRules[], look: Re
       return;
     }
     if (HARMLESS.includes(name)) return;
-    const own = `.claude/projects/${home.transcripts}`;
-    if (name === own || name.startsWith(`${own}--claude-worktrees-`)) return;
+    const own = PER_PROJECT.map((p) => `${p}/${home.transcripts}`);
+    if (own.some((o) => name === o || name.startsWith(`${o}--claude-worktrees-`))) return;
     report(path, folder);
   };
 

@@ -225,17 +225,20 @@ export function collect(p: Place, look: Look, start: Start): Collected {
 
   // --- the guard ---
 
-  /** Every file under a folder, as paths in the repository; null when one part cannot be read. */
-  function filesUnder(rel: string): string[] | null {
+  /**
+   * Every file under a folder, as paths in the repository; null when one part cannot be read. What was
+   * listed is there, also when nothing is found with its name, because that is not valid text.
+   */
+  function filesUnder(rel: string, listed = false): string[] | null {
     const s = look.stat(repo(rel));
     if (!s.got) return null;
-    if (s.value === null) return [];
+    if (s.value === null) return listed ? [rel] : [];
     if (s.value.kind !== 'folder') return [rel];
     const names = look.names(repo(rel));
     if (!names.got || names.value === null) return null;
     const out: string[] = [];
     for (const n of names.value) {
-      const below = filesUnder(`${rel}/${n}`);
+      const below = filesUnder(`${rel}/${n}`, true);
       if (below === null) return null;
       out.push(...below);
     }
@@ -278,7 +281,7 @@ export function collect(p: Place, look: Look, start: Start): Collected {
     if (!names.got) return blocked('file');
     for (const n of names.value ?? []) {
       const s = look.stat(join(state, n));
-      if (!s.got || (s.value?.kind === 'folder' && !look.names(join(state, n)).got)) return blocked('file');
+      if (!s.got || s.value === null || (s.value.kind === 'folder' && !look.names(join(state, n)).got)) return blocked('file');
     }
     const a = start('guardStatus', p.node.path);
     if (a.code !== 0) return blocked('guard-answer');

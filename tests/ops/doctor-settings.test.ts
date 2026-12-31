@@ -117,7 +117,7 @@ describe('what agents can open in the home folder', () => {
   function open(tree: Tree, ...settings: Json[]): string[] {
     const rules = settings.map((s) => readingRules(parseSettings(JSON.stringify(s), 'local-settings'), HOME, REPO, 'local-settings'));
     const entries = openEntries(homeOf(HOME, REPO), rules.map((r) => (r.got ? r.value : assert.fail('refused'))), reading(tree));
-    return entries.map((e) => `${e.path}${e.folder ? '/' : ''} ${e.missing}`);
+    return entries.map((e) => `${e.path}${e.folder ? '/' : ''} ${e.above === true ? 'above' : e.missing}`);
   }
   const base: Tree = { code: { agency: { src: {} } } };
 
@@ -140,7 +140,7 @@ describe('what agents can open in the home folder', () => {
   });
 
   it('names of common programs are harmless, only as a whole and only at their place', () => {
-    assert.deepEqual(open({ ...base, '.bashrc': null, '.nvm': {}, '.cache': {} }), []);
+    assert.deepEqual(open({ ...base, '.bashrc': null, '.nvm': {}, '.vimrc': null }), []);
     assert.deepEqual(open({ code: { agency: {}, '.nvm': {} }, '.nvm': { alias: {}, key: null } }, hide('~/.nvm/key')), ['~/code/.nvm/ both', '~/.nvm/alias/ both']);
     for (const name of HARMLESS) assert.match(name, /^\.[a-z][A-Za-z0-9._/-]*$/);
   });
@@ -170,6 +170,33 @@ describe('what agents can open in the home folder', () => {
     ]);
   });
 
+  it('files that keep text of whatever was opened are not harmless', () => {
+    const tree = { ...base, '.viminfo': null, '.lesshst': null, '.local': { share: { nano: {} }, state: { lesshst: null } } };
+    assert.deepEqual(open(tree), ['~/.viminfo both', '~/.lesshst both', '~/.local/share/nano/ both', '~/.local/state/lesshst both']);
+    assert.deepEqual(open(tree, hide('~/.viminfo', '~/.lesshst', '~/.local/share/nano/**', '~/.local/state/lesshst')), []);
+  });
+
+  it('.cache is looked into: Claude Code keeps a folder per project there', () => {
+    const cache = { 'claude-cli-nodejs': { '-home-me-code-agency': {}, '-home-me-private': {} }, 'pnpm-agency': {}, node: { corepack: {}, x: {} }, someapp: {} };
+    assert.deepEqual(open({ ...base, '.cache': cache }), ['~/.cache/claude-cli-nodejs/-home-me-private/ both', '~/.cache/node/x/ both', '~/.cache/someapp/ both']);
+    assert.deepEqual(open({ ...base, '.cache': cache }, hide('~/.cache/**')), []);
+  });
+
+  it('what is listed but cannot be looked at is open, not gone', () => {
+    // How Node gives a name that is not valid text, and then finds nothing with it.
+    const bad = 'cli\uFFFDnt';
+    const at = (tree: Tree, ...settings: Json[]): string[] => {
+      const rules = settings.map((s) => readingRules(parseSettings(JSON.stringify(s), 'local-settings'), HOME, REPO, 'local-settings'));
+      const look = reading(tree);
+      const lost: Reading = { ...look, kind: (path) => (path.endsWith(bad) || path.endsWith('/lost') ? null : look.kind(path)) };
+      return openEntries(homeOf(HOME, REPO), rules.map((r) => (r.got ? r.value : assert.fail('refused'))), lost).map((e) => `${e.path} ${e.missing}`);
+    };
+    assert.deepEqual(at({ ...base, [bad]: {}, lost: null }), [`~/${bad} both`, '~/lost both']);
+    assert.deepEqual(at({ ...base, [bad]: {}, lost: null }, hide(`~/${bad}`, '~/lost')), [`~/${bad} both`], 'a rule cannot hold that name');
+    assert.deepEqual(at({ ...base, data: { a: {}, [bad]: {} } }, hide('~/data/a/**')), [`~/data/${bad} both`]);
+    assert.deepEqual(at({ ...base, data: { [bad]: {} } }, hide('~/data/**')), [], 'a rule for the folder above hides it');
+  });
+
   it('allowRead opens a place again', () => {
     const tree = { ...base, private: { a: {}, b: {} } };
     const with_ = (allowRead: string): Json => {
@@ -191,6 +218,13 @@ describe('what agents can open in the home folder', () => {
     const tree = { ...base, windows: '/mnt/c/x', data: '/srv/data', dead: '/gone/x', inside: '/home/me/private', private: {} };
     assert.deepEqual(open(tree, hide('/mnt/**', '~/private/**', '~/data/**')), ['/srv/data/ both']);
     assert.deepEqual(open(tree, hide('/mnt/**', '~/private/**', '/srv/**')), []);
+  });
+
+  it('a link to a folder that holds the home folder counts, and one to the home folder does not', () => {
+    const tree = { ...base, root: '/', people: '/home', me: '/home/me', repo: '/home/me/code' };
+    assert.deepEqual(open(tree), ['~/root/ above', '~/people/ above']);
+    // Hiding all of /home would hide the repository too, so no rule is the answer.
+    assert.deepEqual(open(tree, hide('~/root/**', '~/people/**')), ['~/root/ above', '~/people/ above']);
   });
 
   it('a folder that cannot be listed is open, not fine', () => {

@@ -563,6 +563,17 @@ describe('private folders', () => {
     assert.match(text, /rename[^\n]*~\/odd\[1\]\?\[2J/i);
     assert.ok(!text.includes('\u001b'));
   });
+
+  it('that no rule can hide have another fix, and no empty lists', () => {
+    const who = { ...me, names: true };
+    const text = printed(line('hidden', (f) => void (f.open = got([
+      { path: '~/cli\uFFFDnt', folder: false, missing: 'both' }, { path: '~/everybody', folder: true, missing: 'both', above: true },
+    ])), who), who);
+    assert.match(text, /2 places/);
+    assert.match(text, /rename[^\n]*~\/cli\uFFFDnt/i);
+    assert.match(text, /delete this link[^\n]*~\/everybody/i);
+    assert.doesNotMatch(text, /denyRead|nano/);
+  });
 });
 
 describe('the result', () => {

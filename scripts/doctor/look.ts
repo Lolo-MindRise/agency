@@ -52,7 +52,8 @@ export const disk: Look = {
     const kind = s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'folder' : s.isFile() ? 'file' : 'other';
     return { kind, uid: s.uid, gid: s.gid, mode: s.mode & 0o7777, changed: s.mtimeMs };
   }),
-  real: (path) => attempt(() => realpathSync(path)),
+  // The system's own: the other one takes a link to a name that is not valid text for a dead link.
+  real: (path) => attempt(() => realpathSync.native(path)),
   canEnter: (path) => [constants.R_OK, constants.X_OK].some((how) => {
     try {
       accessSync(path, how);

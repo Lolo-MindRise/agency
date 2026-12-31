@@ -96,6 +96,8 @@ export interface OpenEntry {
   folder: boolean;
   /** Which of the two lists does not hide it. */
   missing: 'both' | 'sandbox' | 'rules';
+  /** A link to a folder that holds the home folder. No rule can hide that; the link has to go. */
+  above?: true;
 }
 
 export interface Facts {
