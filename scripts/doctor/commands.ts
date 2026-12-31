@@ -53,7 +53,8 @@ export const NEW = {
   tool: 'sudo apt update && sudo apt install {package}',
   nvm: 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.6/install.sh | bash',
   nodeAway: 'nvm uninstall {node}',
-  pnpm: 'nvm exec {node} npm install -g pnpm@{pnpm}',
+  // --force: without it npm stops with EEXIST where corepack, or something else, already put a pnpm.
+  pnpm: 'nvm exec {node} npm install -g --force pnpm@{pnpm}',
   claude: 'curl -fsSL https://claude.ai/install.sh | bash',
   wslInstall: 'wsl --install -d Ubuntu',
   clone: 'git clone https://github.com/Lolo-MindRise/agency.git ~/own/agency',

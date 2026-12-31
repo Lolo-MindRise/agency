@@ -162,7 +162,7 @@ const CASES: Record<string, Case> = {
   },
   pnpm: {
     fail: [
-      ['missing', (f) => void (f.pnpm = got({ version: null, want: '12.30.1' })), 'MISSING', /nvm exec 26\.15\.1 npm install -g pnpm@12\.30\.1/],
+      ['missing', (f) => void (f.pnpm = got({ version: null, want: '12.30.1' })), 'MISSING', /nvm exec 26\.15\.1 npm install -g --force pnpm@12\.30\.1/],
       ['another version', (f) => void (f.pnpm = got({ version: '12.30.0', want: '12.30.1' })), 'WRONG', /12\.30\.0/],
     ],
     blocked: [(f) => void (f.pnpm = blocked('version')), /version/],
@@ -573,6 +573,21 @@ describe('what a line that is not ok says', () => {
       assert.match(first?.say ?? '', /this terminal|PowerShell in Windows|new terminal/i, `${l.id}: ${first?.say ?? ''}`);
     }
     assert.ok(windows > 3);
+  });
+
+  it('with the Node of the repository, whatever the terminal has', () => {
+    let node = 0;
+    for (const l of bad) {
+      const runs = l.verdict.steps.flatMap((s) => (s.run === undefined ? [] : [command(s.run, me)]));
+      runs.forEach((c, i) => {
+        if (!/(?:^|&& |; )(?:node|npm|pnpm) /.test(c)) return;
+        node++;
+        assert.ok(runs.slice(0, i + 1).some((r) => r.includes('nvm use')), `${l.id} runs ${c} without nvm use`);
+        // .nvmrc is in the repository, so nvm has to be there first.
+        assert.ok(runs.slice(0, i + 1).some((r) => r.startsWith('cd ~/code/agency')), `${l.id} runs ${c} somewhere else`);
+      });
+    }
+    assert.ok(node > 10);
   });
 
   it('nothing of the computer where it was written', () => {

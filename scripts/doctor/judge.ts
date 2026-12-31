@@ -98,7 +98,7 @@ const FIRST: Record<Blocker, { text: string; steps: Step[] }> = {
   },
   'gh-login': { text: 'gh needs your own login first', steps: [GH_LOGIN] },
   'gh-settings': {
-    text: 'gh wants to rewrite its settings for a new version, and the doctor changes nothing. First let gh do it',
+    text: 'the settings of gh are not there, or are of an older version, so gh may rewrite them and its login file when it starts. The doctor changes nothing. First let gh do it',
     steps: [{ say: HERE, run: 'ghMigrate' }],
   },
   'gh-rights': { text: "GitHub does not show this to gh's login. First log in as the repository's administrator", steps: [GH_LOGIN] },
@@ -403,7 +403,11 @@ function hidden(open: readonly OpenEntry[], me: Me): Verdict {
 // --- branch protection ---
 
 const BRANCH_RULE = `In the browser: ${REPO}/settings/branches > Edit on the rule for main.`;
-const CHECK_PROTECTION: Step = { say: 'Then in this terminal. No line may say FAIL:', run: 'protection' };
+const CHECK_PROTECTION: Step[] = [
+  { say: 'Then in this terminal:', run: 'goThere' },
+  { run: 'useNode' },
+  { say: 'No line may say FAIL:', run: 'protection' },
+];
 /** What to set for each row of evaluate(), in its order. */
 const TICK = [
   'Tick "Require a pull request before merging"',
@@ -420,12 +424,12 @@ const TICK = [
 
 function protectionRow(row: Row | undefined, steps: Step[]): Verdict {
   if (row?.[0] === true) return ok(row[1]);
-  return wrong(`GitHub has it otherwise. It must be: ${row?.[1] ?? ''}`, ...steps, CHECK_PROTECTION);
+  return wrong(`GitHub has it otherwise. It must be: ${row?.[1] ?? ''}`, ...steps, ...CHECK_PROTECTION);
 }
 
 function protection(at: number): Judge {
   const steps: Step[] = [{ say: `${BRANCH_RULE} ${TICK[at] ?? ''}. Then "Save changes".` }];
-  return (f) => on(f.protection, (p) => (p === null ? wrong('main is not protected at all', ...steps, CHECK_PROTECTION) : protectionRow(evaluate(p, [])[at], steps)));
+  return (f) => on(f.protection, (p) => (p === null ? wrong('main is not protected at all', ...steps, ...CHECK_PROTECTION) : protectionRow(evaluate(p, [])[at], steps)));
 }
 
 const ruleset: Judge = (f) => on(f.rulesets, (rulesets) => protectionRow(evaluate({}, rulesets)[10], [{
@@ -461,7 +465,7 @@ export const JUDGES: Readonly<Record<string, Judge>> = {
     return wrong(`the doctor runs on Node ${version}, but the agents need ${me.node} in ~/.nvm/versions/node`, { say: HERE, run: 'node' });
   }),
   pnpm: (f) => {
-    const fix: Step = { say: 'In this terminal. It goes into the Node that the agents use:', run: 'pnpm' };
+    const fix: Step = { say: 'In this terminal. It goes into the Node that the agents use, in place of the pnpm that is there, if any:', run: 'pnpm' };
     if (!f.pnpm.got) return f.pnpm.first === 'version' ? verdict('NOT CHECKED', FIRST.version.text, [fix]) : notChecked(f.pnpm.first);
     const { version, want } = f.pnpm.value;
     if (version === null) return missing('it is not installed in the Node that the agents use', fix);

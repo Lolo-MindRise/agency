@@ -461,6 +461,12 @@ describe('programs', () => {
       rmSync(pnpm);
       symlinkSync(c.sys('usr/bin/git'), pnpm);
     }).pnpm, blocked('version'));
+    assert.deepEqual(after_((c) => {
+      const pnpm = c.home('.nvm/versions/node/v26.15.1/bin/pnpm');
+      rmSync(pnpm);
+      c.home('.nvm/versions/node/v26.15.1/lib/node_modules/corepack/dist/pnpm.js', '', 0o755);
+      symlinkSync('../lib/node_modules/corepack/dist/pnpm.js', pnpm);
+    }).pnpm, blocked('version'), 'the one of corepack');
     assert.deepEqual(after_((c) => c.repo('package.json', '{"packageManager": "npm@1"}')).pnpm, blocked('versions-file'));
   });
 });
@@ -536,11 +542,15 @@ describe('the App', () => {
     };
     assert.deepEqual(asked((c) => rmSync(c.home('.config/gh/hosts.yml'))), [blocked('gh-login'), false]);
     assert.deepEqual(asked((c) => c.home('.config/gh/config.yml', `editor: ${SECRET}\n`)), [blocked('gh-settings'), false]);
-    assert.equal(asked((c) => rmSync(c.home('.config/gh/config.yml')))[1], true);
-    assert.equal(asked((c) => {
-      c.home('.config/gh/config.yml', 'editor: x\n');
-      c.answers.ghVersion = { out: 'gh version 2.39.2\n' };
-    })[1], true, 'an older gh does not rewrite them');
+    // Without a settings file gh knows no version either, and may rewrite the login file.
+    assert.deepEqual(asked((c) => rmSync(c.home('.config/gh/config.yml'))), [blocked('gh-settings'), false]);
+    assert.equal(asked(() => undefined)[1], true, 'with the settings of this version');
+    for (const old of [(c: Computer): unknown => c.home('.config/gh/config.yml', 'editor: x\n'), (c: Computer): unknown => rmSync(c.home('.config/gh/config.yml'))]) {
+      assert.equal(asked((c) => {
+        old(c);
+        c.answers.ghVersion = { out: 'gh version 2.39.2\n' };
+      })[1], true, 'an older gh does not rewrite them');
+    }
   });
 
   it('tells why GitHub does not answer', () => {

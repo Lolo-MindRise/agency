@@ -315,11 +315,12 @@ export function collect(p: Place, look: Look, start: Start): Collected {
     const folder = join(p.env.XDG_CONFIG_HOME?.startsWith('/') === true ? p.env.XDG_CONFIG_HOME : home('.config'), 'gh');
     const login = look.stat(join(folder, 'hosts.yml'));
     if (!login.got || login.value === null) return blocked('gh-login');
-    // Since 2.40, gh rewrites its settings and its login file when it finds settings without this version.
+    // Since 2.40, gh rewrites its settings and its login file when its settings do not have this version,
+    // and settings that are not there do not have it.
     const version = tools.gh.got && tools.gh.value.state === 'there' ? tools.gh.value.version : '';
     const config = look.text(join(folder, 'config.yml'));
     if (!config.got) return blocked('gh-settings');
-    if (atLeast(version, '2.40') && config.value !== null && !/^version:\s*["']?1["']?\s*$/m.test(config.value)) return blocked('gh-settings');
+    if (atLeast(version, '2.40') && !/^version:\s*["']?1["']?\s*$/m.test(config.value ?? '')) return blocked('gh-settings');
     const a = start(name, path, param);
     if (a.code === 0) return got(a);
     if (a.code === 4 || /\(HTTP 401\)/.test(a.err)) return blocked('gh-login');
