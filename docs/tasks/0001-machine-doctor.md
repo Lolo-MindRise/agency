@@ -7,7 +7,7 @@
 | Branch | `feat/machine-doctor`. Task 0002, the installation guide, follows on it. One PR for both (PR B of plan 0004) |
 | Risk, writer | **High: the one named exception of 3a-1** (D53); `implementer` |
 | Brief approved | 2026-12-31 11:41 UTC, by Manuel, with one addition to criterion 2 |
-| **Next step** | Round 2, write: fix findings 1 to 10. If its row under "Steps" has no end, the writer was cut off: start a new one with this record and the unfinished diff |
+| **Next step** | Manuel stopped for the day on 2026-12-31 at 13:00 UTC, with the writer of round 2 still running. If its row under "Steps" has no end, it was cut off: start a new writer for findings 1 to 10, with this record and the unfinished diff. If it has an end: the gates of round 2, then its review |
 
 **The doctor must not run on a real computer** until the security review below is done and its result is in this record.
 
