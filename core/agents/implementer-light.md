@@ -28,7 +28,8 @@ changes files, and somebody else reviews the result.
 3. What you did not do, or could not verify.
 
 **Stop and hand back** when the brief does not settle something, when anything blocks a call, or when the task turns out
-not to be low-risk: it changes how code behaves, or touches the guard, settings, roles, credentials, CI or installs.
+not to be low-risk: it changes how code behaves; it changes the guard, settings, hooks, roles, credentials, CI, installs,
+login or personal data; or it produces code that Manuel runs outside the sandbox.
 
 **Never**
 

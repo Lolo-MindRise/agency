@@ -22,7 +22,11 @@ PR's text. Why it works like this: `docs/decisions/0004-core-flow.md`.
    | --- | --- | --- |
    | Low | Docs, or a small change that no other code depends on | `implementer-light` |
    | Normal | Everything between | `implementer` |
-   | High | It changes the guard, settings, hooks, roles, credentials, CI, installs, login or personal data | None yet: until a security reviewer exists, these tasks do not run here. Tell Manuel |
+   | High | It changes the guard, settings, hooks, roles, credentials, CI, installs, login or personal data, or produces code that Manuel runs outside the sandbox | None yet: until a security reviewer exists, these tasks do not run here. Tell Manuel |
+
+   **The one exception, in 3a-1 only: the machine doctor.** It is high risk and goes through this flow, with
+   `implementer`. Before Manuel runs it, it gets a separate security review in its own session, which he starts
+   (`claude-opus-4-8`, xhigh). Write the result in the record. Until it is there, remind him not to run the doctor.
 
 4. **Stop until Manuel approves the brief**, the writer included.
 
@@ -38,13 +42,21 @@ PR's text. Why it works like this: `docs/decisions/0004-core-flow.md`.
    reason. High and Medium findings go to the next round. A Low one is fixed or listed in the PR. When writer and
    reviewer disagree, Manuel decides. After round 3, any open High or Medium goes to him: there is no round 4.
 
-Every round starts new agents. After each step, update the record, commit it and push. The writer's handover, and the
-choices it made, go into the record only after that round's review, so that the reviewer never reads them. Only a choice
-that changes the brief goes in before.
+Every round starts new agents. After each step, update the record, commit it and push.
+
+**No reviewer reads a writer's handover.** The handovers of all rounds, with the choices the writers made, go into the
+record only after the last review. Only a choice that changes the brief goes in before. Until then:
+
+- Write only the writer's agent id in the record, in the step's result.
+- Claude Code keeps the handover on this computer, outside the repository: it is the last message in
+  `~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl`. After a restart, read it there.
+- Never copy it to another file, a commit message or the reviewer's prompt, and never give the reviewer that path.
+- If the file is not there, for example on another computer, write "handover lost" in the record. Do not rebuild it from
+  memory.
 
 ## 3. PR
 
-1. Fill in the record's numbers. Permission prompts and models are in
+1. Add the writers' handovers to the record, and fill in its numbers. Permission prompts and models are in
    `~/.local/state/agency-metrics/events.jsonl`; tokens and duration come with each agent's result; ask Manuel for his
    own count of prompts and for the estimate that `/usage` shows.
 2. Open the PR into `main`: each criterion with its proof, what to check by hand, open Low findings, "Decisions for
