@@ -7,7 +7,8 @@
   "protectedCommands": [
     {
       "kind": "node-script",
-      "path": "scripts/guard-sync.ts"
+      "path": "scripts/guard-sync.ts",
+      "exceptFirstArg": "--check"
     },
     {
       "kind": "node-script",

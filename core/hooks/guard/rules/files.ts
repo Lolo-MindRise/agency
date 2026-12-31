@@ -3,6 +3,7 @@
 // files (N3).
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { MCP_FILE } from '../agentfiles.ts';
 import type { Cmd } from '../shell/analyze.ts';
 import type { Target } from '../shell/effects.ts';
 import { literalPrefix } from '../shell/words.ts';
@@ -46,7 +47,7 @@ const PROTECTED_FILES: ReadonlySet<string> = new Set([
   '.bazelrc', '.bazelversion', '.bazeliskrc',
   '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml',
   'gradle-wrapper.properties', 'maven-wrapper.properties',
-  '.devcontainer.json', '.ripgreprc', 'pyrightconfig.json', '.mcp.json', '.claude.json',
+  '.devcontainer.json', '.ripgreprc', 'pyrightconfig.json', MCP_FILE, '.claude.json',
 ]);
 
 /** Why Claude Code protects this path, or null when it does not. */
@@ -72,6 +73,9 @@ export function checkTarget(t: Target, cmd: Cmd, ctx: RuleCtx): void {
   const bulk = t.kind === 'bulk-write' || t.kind === 'bulk-delete';
   if (t.path !== null && claudeHit(t.path, t.recursive || bulk, ctx)) {
     add(ctx, 'G-R3-worktree-claude', 'ask', `${t.how} writes ${short(ctx, t.path)}, inside a .claude folder that holds agent permissions and hooks${at}.`);
+  }
+  if (t.path !== null && basename(t.path) === MCP_FILE && inProject(t.path, ctx)) {
+    add(ctx, 'G-R3-worktree-claude', 'ask', `${t.how} writes ${short(ctx, t.path)}, which names programs that Claude Code starts as MCP servers${at}.`);
   }
   if (t.path !== null && (t.kind === 'overwrite' || t.kind === 'append' || t.kind === 'delete')) {
     const b = basename(t.path);

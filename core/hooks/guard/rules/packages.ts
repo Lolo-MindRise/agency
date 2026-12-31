@@ -1,10 +1,16 @@
 // Package installs (R5) and supply-chain settings changed by command (N1).
+import { existsSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Cmd } from '../shell/analyze.ts';
-import { PM_NAMES, parsePm, pmOf, selectPackages } from '../shell/pm.ts';
+import { inWorkspace, nearestPkgDir, PM_NAMES, parsePm, pmOf, selectPackages } from '../shell/pm.ts';
 import { judgePnpm, parsePnpm, PNPM_COMMANDS, type PnpmInv } from '../shell/pnpm.ts';
-import { lit } from '../shell/words.ts';
-import { add, where, type RuleCtx } from './context.ts';
+import { lit, type ReadOpt } from '../shell/words.ts';
+import { isUnder } from '../state.ts';
+import { add, checkoutRoots, where, type RuleCtx } from './context.ts';
 import { isSupplyChainKey, normKey, SUPPLY_CHAIN_KEYS } from './settings.ts';
+
+/** The only name pnpm reads (12.30.1); it does not look at pnpm-workspace.yml. */
+const WORKSPACE_FILE = 'pnpm-workspace.yaml';
 
 /** Keys where only turning the flag off (false / no-) is a problem. */
 const LOOSEN_ONLY: ReadonlySet<string> = new Set([
@@ -109,7 +115,7 @@ const OTHER_INSTALLERS: Record<string, ReadonlySet<string> | 'any'> = {
 };
 
 /** True when `pnpm deploy` and the like run the package's own script of that name instead. */
-function scriptReplaces(inv: PnpmInv, cwd: string | null): boolean {
+export function scriptReplaces(inv: PnpmInv, cwd: string | null): boolean {
   const s = inv.sub?.text ?? '';
   if (inv.forced || PNPM_COMMANDS.get(s)?.scriptWins !== true) return false;
   // A recursive or filtered run may use the script in one package and not in another.
@@ -119,12 +125,56 @@ function scriptReplaces(inv: PnpmInv, cwd: string | null): boolean {
   return pkgs !== null && pkgs.some((p) => p.scripts[s] !== undefined);
 }
 
+/** True when pnpm runs a package script or a program of the project, before which it can install what is missing. */
+function runsCode(inv: PnpmInv, script: boolean): boolean {
+  if (inv.sub === null || inv.sub.dynamic) return false;
+  const known = PNPM_COMMANDS.get(inv.sub.text);
+  // Any other word is a script or a program.
+  if (known === undefined || known.kind === 'script') return true;
+  const name = known.names[0];
+  if (name === 'run' || name === 'exec') return inv.inner.length > 0;
+  return name === 'restart' || script;
+}
+
+/**
+ * Why pnpm would not use the project's own pnpm-workspace.yaml for this command, or null (D35).
+ * That file has verifyDepsBeforeRun: without it pnpm installs before every script. The guard does
+ * not check here that the setting is there (plan 0003, H29).
+ */
+function skipsSettings(inv: PnpmInv, opts: readonly ReadOpt[], cmd: Cmd, ctx: RuleCtx): string | null {
+  const skip = opts.find((o) => o.key === '--ignore-workspace');
+  if (skip !== undefined) return `${skip.word.raw} makes pnpm skip pnpm-workspace.yaml`;
+  const known = inv.dir === null ? cmd.cwd !== null : !inv.dir.dynamic && (cmd.cwd !== null || isAbsolute(inv.dir.text));
+  if (!known) return 'the folder is only known when it runs';
+  const dir = resolve(cmd.cwd ?? '/', inv.dir?.text ?? '.');
+  const pkg = nearestPkgDir(dir);
+  if (pkg === null) return null;
+  const checkout = checkoutRoots(ctx).filter((r) => isUnder(pkg, r)).sort((a, b) => b.length - a.length)[0];
+  if (checkout === undefined) return `${pkg} is outside this project`;
+  if (!existsSync(join(checkout, WORKSPACE_FILE))) return null;
+  for (let d = dir; d !== checkout && isUnder(d, checkout); d = dirname(d)) {
+    if (existsSync(join(d, WORKSPACE_FILE))) return `${relative(checkout, join(d, WORKSPACE_FILE))} takes the place of the one at the root`;
+  }
+  // From here, these run in the packages of the workspace only.
+  if (inv.recursive || inv.filters.length > 0 || inv.workspaceRoot) return null;
+  return inWorkspace(checkout, pkg) ? null : `the workspace does not list ${relative(checkout, pkg)}, so its settings do not count there`;
+}
+
 export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
   const name = cmd.name;
   if (name === null) return;
   const at = where(cmd);
   const args = cmd.argv.slice(1);
-  const ask = (msg: string): void => add(ctx, 'G-R5-install', 'ask', `${msg}; installing packages or tools needs Manuel, and every new package an entry in docs/dependencies.md${at}.`);
+  // An open warning can be about a setting that only a commit made here has (D18), and an install would use it.
+  const hold = (): void => {
+    const ids = ctx.supplyWarnings;
+    if (ids.length === 0) return;
+    add(ctx, 'G-N2-unacknowledged', 'ask', `supply-chain settings changed, and Manuel has not acknowledged it (${ids.length === 1 ? 'warning' : 'warnings'} ${ids.join(', ')}); until then every install asks${at}. In his own terminal: \`${ctx.cli} status\`, and then \`${ctx.cli} ack ${ids.join(' ')}\`.`);
+  };
+  const ask = (msg: string): void => {
+    add(ctx, 'G-R5-install', 'ask', `${msg}; installing packages or tools needs Manuel, and every new package an entry in docs/dependencies.md${at}.`);
+    hold();
+  };
   const denyN1 = (msg: string): void => add(ctx, 'G-N1-supply-chain-cmd', 'deny', `${msg}; supply-chain exceptions are Manuel's (N1)${at}.`);
   const denyRegistry = (msg: string): void => add(ctx, 'G-N1-registry-write', 'deny', `${msg}; agents never publish or touch registry credentials${at}.`);
   if (pmOf(name) === 'pnpm' || pmOf(name) === 'pnpx') {
@@ -132,15 +182,19 @@ export function checkPackages(cmd: Cmd, ctx: RuleCtx): void {
     // When a package script replaces pnpm's own command, only the options before the word
     // are pnpm's, and the script's commands are checked on their own.
     const script = scriptReplaces(inv, cmd.cwd);
-    for (const o of script ? inv.opts.slice(0, inv.beforeCount) : inv.opts) {
+    const own = script ? inv.opts.slice(0, inv.beforeCount) : inv.opts;
+    for (const o of own) {
       if (badFlag(o.word.text, 'pnpm') || PNPM_BAD_OPTIONS.has(o.key)) denyN1(`pnpm ${o.word.raw} changes a supply-chain setting for this command`);
     }
+    const skips = runsCode(inv, script) ? skipsSettings(inv, own, cmd, ctx) : null;
+    if (skips !== null) ask(`pnpm ${inv.sub?.raw ?? ''} can install packages before it runs anything: ${skips}`);
     if (script) return;
     const v = judgePnpm(inv);
     if (v.act === 'deny' && v.rule === 'registry') denyRegistry(`pnpm ${inv.sub?.raw ?? ''} ${v.why}`);
     else if (v.act === 'deny') denyN1(v.why);
     else if (v.act === 'ask' && v.install) ask(v.why);
     else if (v.act === 'ask') add(ctx, 'G-R5-install', 'ask', `${v.why}; this change needs Manuel${at}.`);
+    else if (v.install === true) hold();
     return;
   }
   if (PM_NAMES.has(name) && name !== 'corepack') {

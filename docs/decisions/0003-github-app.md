@@ -1,10 +1,12 @@
 # ADR 0003: A GitHub App as the agents' identity
 
-- Status: Proposed. Accepted only after the live tests in `docs/runbooks/github-app.md`, parts 6 and 8, pass.
+- Status: Accepted (2026-12-29), with one open item: test T4, see "Open item" below. The other live
+  tests of `docs/runbooks/github-app.md`, parts 6 and 8, are done; T6 failed and led to the ruleset.
 - Date: 2026-12-28
 - Decider: Manuel Cardoso
-- Replaces, once accepted: the scoped token of plan 0003, section 6 (1), and the "bot account
-  with a fine-grained token" that ADR-0002 expected from this ADR.
+- Replaces: the scoped token of plan 0003, section 6 (1), and the "bot account with a fine-grained
+  token" that ADR-0002 expected from this ADR. That token is retired: by 2026-12-29 Manuel had deleted
+  it and `~/.config/gh-agency`.
 
 ## Context
 
@@ -71,6 +73,18 @@ The ruleset does not depend on who approves:
 - **Every 5 minutes, not every 20:** when WSL wakes with its clock behind, no run looks missed.
   The interval is then the longest a token can stay expired.
 - **GitHub's own time in the JWT**, for the same reason: GitHub refuses a JWT from the past.
+- **After a cold boot it starts by itself:** on 2026-12-29 at 08:22 it minted a token with nobody
+  starting it (seen by Manuel).
+
+## Open item: T4, waking from sleep
+
+Not tested yet: how soon a new token arrives when the computer wakes after more than 70 minutes
+asleep (runbook, part 6). The cold boot does not answer it, because the clock can be wrong after a
+sleep.
+
+It does not hold back the acceptance: **a failure there only delays pushes and opens nothing.** The
+token on disk has expired, so pushes and gh calls fail until the next run, and nothing falls back to
+Manuel's login. The rules on `main` do not depend on this machine. The result goes in a handoff.
 
 ## Consequences
 
@@ -104,5 +118,5 @@ The ruleset does not depend on who approves:
 - **Moving the repository to an organization:** the branch restrictions of classic protection exist only
   there. Not needed: a repository ruleset restricts who updates `main` in a personal repository too.
 - **Hiding the token from the sandbox** (Claude Code's credential masking): needs an experimental
-  setting, and the docs do not say whether it covers `git push` or a token that changes. To try in
-  spike 2b-2.0.
+  setting, and the docs do not say whether it covers `git push` or a token that changes. Not
+  tried in spike 2b-2.0, because it needs the real token (plan 0003, D21).

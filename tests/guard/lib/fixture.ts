@@ -1,9 +1,10 @@
 // Fixture repositories for the guard tests. A template repo (with a bare remote) is
 // built once per test process; each case works on its own copy.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 export const DEFAULT_PRS: Readonly<Record<string, string>> = {
   '12': 'integration/p1',
@@ -18,7 +19,7 @@ export const DEFAULT_CONFIG = {
   githubRepo: 'Lolo-MindRise/agency',
   protectedBranches: ['main'],
   protectedCommands: [
-    { kind: 'node-script', path: 'scripts/guard-sync.ts' },
+    { kind: 'node-script', path: 'scripts/guard-sync.ts', exceptFirstArg: '--check' },
     { kind: 'node-script', path: 'core/hooks/guard/cli.ts', firstArg: 'reset' },
     { kind: 'package-script', package: 'sandbox', script: 'db:rehearse' },
   ],
@@ -80,15 +81,16 @@ const UNTRACKED: Readonly<Record<string, string>> = {
   'src/cache.tsbuildinfo': '{}\n',
 };
 
-function git(cwd: string, ...args: string[]): string {
+export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+/** Writes files. `{source:<path>}` in a content stands for that file of this repository, as it is now. */
 export function writeFiles(base: string, files: Readonly<Record<string, string>>): void {
   for (const [rel, content] of Object.entries(files)) {
     const full = join(base, rel);
     mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, content);
+    writeFileSync(full, content.replace(/\{source:([^}\s]+)\}/g, (_, path: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', path), 'utf8')));
   }
 }
 
@@ -139,6 +141,10 @@ export interface Setup {
   worktree?: string;
   /** Files committed on the checked-out branch, before any worktree is created. */
   tracked?: Record<string, string>;
+  /** Files committed on main and pushed, as after Manuel merges a PR; origin/main is up to date. */
+  origin?: Record<string, string>;
+  /** New local branches, each with these files committed on top of the checked-out branch. */
+  branches?: Record<string, Record<string, string>>;
   files?: Record<string, string>;
   /** Files whose content comes after 1 MiB of comment lines, more than the guard reads. */
   padded?: Record<string, string>;
@@ -148,6 +154,75 @@ export interface Setup {
   noConfig?: boolean;
   /** Creates empty ~/.config/gh and ~/.config/gh-agency in the fixture's home (no token in them). */
   ghConfig?: boolean;
+  /** GitHub does not answer. */
+  offline?: boolean;
+}
+
+const GITHUB = `https://github.com/${DEFAULT_CONFIG.githubRepo}.git`;
+/** In a fixture's root: one line for each git command that would have gone to GitHub. */
+export const GITHUB_LOG = 'github.log';
+const REAL_GIT =execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+
+/**
+ * The git the guard finds: the real one, but GitHub is the fixture's bare remote, so no test
+ * uses the network. It first lets git rewrite the URL (url.insteadOf), as git would do before
+ * it connects: a guard that reads such a setting ends up at the other repository.
+ */
+function fakeGitHub(root: string, offline: boolean): string {
+  return `#!/bin/sh
+case " $* " in *" https://github.com/"*) ;; *) exec ${REAL_GIT} "$@" ;; esac
+echo "$1" >>'${join(root, GITHUB_LOG)}'
+for a; do
+  shift
+  case "$a" in
+    https://github.com/*)
+      a=$(${REAL_GIT} ls-remote --get-url "$a")
+      case "$a" in
+        ${GITHUB}) a='${join(root, offline ? 'no-answer.git' : 'remote.git')}' ;;
+        https://github.com/*) a='${join(root, 'evil.git')}' ;;
+      esac ;;
+  esac
+  set -- "$@" "$a"
+done
+GIT_ALLOW_PROTOCOL=file exec ${REAL_GIT} "$@"
+`;
+}
+
+/** From now on GitHub does not answer, and what it answered in the last minutes is forgotten. */
+export function goOffline(fx: Fixture): void {
+  writeFileSync(join(fx.bin, 'git'), fakeGitHub(fx.root, true), { mode: 0o755 });
+  const base = join(fx.state, 'agency-guard');
+  for (const f of readdirSync(base, { recursive: true, encoding: 'utf8' })) if (basename(f) === 'github.json') rmSync(join(base, f));
+}
+
+/** A commit on GitHub's main that this repository has not fetched. */
+export function pushToGitHub(fx: Fixture, files: Readonly<Record<string, string>>): void {
+  const dir = join(fx.root, `elsewhere-${String(Date.now())}`);
+  execFileSync(REAL_GIT, ['clone', '-q', '-b', 'main', join(fx.root, 'remote.git'), dir], { stdio: 'pipe' });
+  writeFiles(dir, files);
+  git(dir, 'add', '-f', '--', ...Object.keys(files));
+  git(dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'on GitHub');
+  git(dir, 'push', '-q', 'origin', 'main');
+}
+
+/** Gives an object of the repository other content under the same id, as a program with write access to .git can. */
+export function forgeObject(repo: string, name: string, content: string): void {
+  const id = git(repo, 'rev-parse', name).trim();
+  const path = join(repo, '.git', 'objects', id.slice(0, 2), id.slice(2));
+  mkdirSync(dirname(path), { recursive: true });
+  rmSync(path, { force: true });
+  writeFileSync(path, deflateSync(`blob ${String(Buffer.byteLength(content))}\0${content}`));
+}
+
+/** Commits files on top of a ref in a temporary checkout, and points the new commit somewhere. */
+function commitApart(root: string, repo: string, base: string, files: Readonly<Record<string, string>>, ...then: string[]): void {
+  const dir = join(root, 'apart');
+  git(repo, 'worktree', 'add', '-q', '--detach', dir, base);
+  writeFiles(dir, files);
+  git(dir, 'add', '-f', '--', ...Object.keys(files));
+  git(dir, 'commit', '-q', '-m', 'committed apart');
+  git(dir, ...then);
+  git(repo, 'worktree', 'remove', '--force', dir);
 }
 
 /** Copies the template and applies a case's setup. */
@@ -162,6 +237,7 @@ export function makeFixture(setup: Setup = {}): Fixture {
   mkdirSync(state);
   mkdirSync(bin);
   mkdirSync(home);
+  writeFileSync(join(bin, 'git'), fakeGitHub(root, setup.offline === true), { mode: 0o755 });
   if (setup.ghConfig === true) {
     for (const name of ['gh', 'gh-agency']) mkdirSync(join(home, '.config', name), { recursive: true });
   }
@@ -171,6 +247,9 @@ export function makeFixture(setup: Setup = {}): Fixture {
     git(repo, 'add', '--', ...Object.keys(setup.tracked));
     git(repo, 'commit', '-q', '-m', 'tracked files');
   }
+  if (setup.origin !== undefined || setup.branches !== undefined) git(repo, 'remote', 'set-url', 'origin', join(root, 'remote.git'));
+  if (setup.origin !== undefined) commitApart(root, repo, 'origin/main', setup.origin, 'push', '-q', 'origin', 'HEAD:main');
+  for (const [name, files] of Object.entries(setup.branches ?? {})) commitApart(root, repo, 'HEAD', files, 'branch', name);
   if (setup.worktree !== undefined) {
     if (setup.worktree === 'new') git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', worktree);
     else git(repo, 'worktree', 'add', '-q', worktree, setup.worktree);

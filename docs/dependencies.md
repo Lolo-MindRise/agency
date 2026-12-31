@@ -28,6 +28,7 @@ commit SHA.
 | @types/react | 19.3.4 | sandbox | React types | none | MIT |
 | @types/react-dom | 19.3.0 | sandbox | React DOM types | none | MIT |
 | @types/pg | 8.23.1 | sandbox | pg types | none | MIT |
+| yaml | 2.9.1 | CI, local tests (root, dev only) | Parses the workflows and pnpm-workspace.yaml in the policy tests (plan 0003, D6); Node has no YAML parser. No dependencies, no install scripts | js-yaml (already in the tree through ESLint, but not ours to rely on; brings argparse); text search (misses other spellings of the same YAML) | ISC |
 | PostgreSQL (`postgres:19-alpine`) | 19, digest `sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8` | CI service, local compose | Database per ADR-0001 | Testcontainers (another dependency), SQLite (off-stack) | PostgreSQL Licence |
 
 Considered and not added: `tsx`, to run TypeScript scripts. Node 26's built-in type stripping

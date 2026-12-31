@@ -1,6 +1,6 @@
 # ADR 0002: Agent autonomy on their own branches
 
-- Status: Accepted (2026-12-24), amended 2026-12-28. **Not in effect yet:** it takes effect only once PR 2b-2 is merged **and** the GitHub App with a required review on `main` is in place (plan 0003 §6 (2)), while the conditions below hold.
+- Status: Accepted (2026-12-24), amended 2026-12-28 and 2026-12-29, with a note of 2026-12-30. **In effect from the merge of PR 2b-2 into `main`** (the GitHub App with a required review on `main` is already in place, plan 0003 §6 (2)), while the conditions below hold.
 - Date: 2026-12-21
 - Decider: Manuel Cardoso
 - Plan: `docs/plans/0002-phase-2.md` (revision 3)
@@ -18,6 +18,48 @@
    Such an edit changes nothing until Manuel acts: the guard that runs is the installed
    copy, which only his `guard-sync` updates, and the workflows and tests that protect
    `main` are the ones he merges. The review of those files happens in the PR.
+
+**Amended on 2026-12-29 (Manuel): when a frozen install passes without asking** (plan 0003, D22
+and D29). It used to pass always. A bare frozen install (`pnpm install --frozen-lockfile`,
+`pnpm ci`, `pnpm fetch` or `pnpm prune`) now passes only when all of these hold:
+
+1. No supply-chain warning is waiting for Manuel's acknowledgement.
+2. What it installs from matches GitHub's `main`, or a state that Manuel approved: the lockfile;
+   the dependency fields and the install scripts (`preinstall`, `install`, `postinstall`,
+   `prepare` and similar) of every manifest; pnpm's patches and pnpmfile; and every pnpm setting
+   that is not on the guard's safe list.
+3. Nothing else in the same call can change those files.
+
+Anything else asks, and the prompt names what differs from `main`. If GitHub cannot be reached
+and no approved state matches, it asks.
+
+**What counts as approved** is exactly the content that a prompt described before an install,
+once that install has run. It counts in every checkout of the project. Four limits:
+
+- What the install itself changes is not approved. So the first frozen install after a new
+  package asks once, and names the package.
+- A frozen install changes none of these files. If they are different when it ends, nothing is
+  approved and Manuel gets a warning.
+- An approval is recorded only in the permission modes where a person answers the prompt
+  (`default`, `acceptEdits` and `plan`), before and after the install. Never in
+  `bypassPermissions`, `auto` or `dontAsk`, nor in a mode that the guard does not know.
+- No approval is recorded when the prompt could not show every package that needs a look, when
+  the guard could not read a file, or when the install failed or went to the background.
+
+No hook event says who answered a prompt. A `PermissionRequest` hook could answer in Manuel's
+place, so the policy tests fail if the project's settings have one.
+
+**Note, 2026-12-30 (Manuel), after the second independent review:**
+
+- **What the guard's shell analyser is for.** It gives early, clear answers: it stops a mistake before it runs and says
+  why. It is not the security boundary, because text can always be written so that it does not see what will run. **The
+  security boundary is the sandbox plus GitHub's rules** (the ruleset on `main`, with a required review that the App
+  cannot replace; ADR-0003).
+- **Frozen: the proof against GitHub's main and the install approvals** (the amendment of 2026-12-29). They get no new
+  features. Their worth is reviewed after phase 3.
+- **The guard now decides by a table of tools** (plan 0003, D30 to D32). Monitor is read like Bash. Remote agents,
+  scheduling tools, every MCP tool and any tool that the table does not have ask. Starting Claude Code from an agent is
+  denied.
 
 ## Context
 
@@ -66,7 +108,7 @@ If any of them fails, the earlier rule applies again: ask before every commit an
 
 ### The guard asks; Manuel approves in the prompt
 
-- Installing, removing or updating packages, and `pnpm dlx`/`npx`. The exception is a bare `pnpm install --frozen-lockfile`.
+- Installing, removing or updating packages, and `pnpm dlx`/`npx`. The exception is a bare frozen install that meets the conditions of the 2026-12-29 amendment.
 - Force pushes and deleting remote branches.
 - Deleting or overwriting untracked or ignored files in the repo or its worktrees. The exceptions are files the agent created in this session, and regenerable paths.
 - `git add -A`, `git add .` and `git add --all`. Agents stage named paths.
@@ -149,6 +191,7 @@ The full list is in plan 0002, sections 7 and 10. The largest:
   (`G-R2-script-edit`), but test files themselves are ordinary code. ADR-0003 (a bot
   account whose token reaches only agency) closes this, before PR 2b-2 (amended 2026-12-28).
 - **A `.env` file created during a session may be readable at the OS level.** The sandbox's `**/.env` read-deny hides `.env` files that exist when the session starts: in the step 8 smoke test (2026-12-21) a recursive `grep` under `sandbox/` got "Permission denied" on `sandbox/.env`, and the `Read(**/.env)` rule also blocked `cat` and the Read tool with no prompt. A `.env` created later is untested and probably not covered, since the sandbox likely resolves its globs when the session starts.
+  - **Note, 2026-12-30 (Manuel):** tested and closed (B3 in plan 0003). The sandbox hides a `.env` file created in the middle of a session, both in that session and after a restart (live smoke test, step 2b-2.8). The limit above no longer applies.
 - **A guard ask on an edit tool loses its reason on Claude Code's protected paths.** Claude Code shows its own prompt for writes to `.claude/`, `.git/`, `.vscode/`, shell rc files and the other paths its permission-modes page lists. In the step 8 smoke test (2026-12-21, auto mode) that prompt took the place of the guard's ask: no `[settings]` label, no guard reason, and an option to allow every `.claude/` edit for the session. So the guard denies edit-tool writes to those paths (`G-R3-protected-edit`), and Manuel makes such changes himself. Shell commands keep the guard's ask, which reaches Manuel with its reason.
 
 ## Alternatives considered

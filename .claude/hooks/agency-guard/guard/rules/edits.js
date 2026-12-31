@@ -6,11 +6,13 @@ import { basename, relative } from 'node:path';
 import { add, checkoutRoots } from "./context.js";
 import { isSupplyChainFile, LOCKFILES } from "./files.js";
 import { difference, isPnpmSettingsFile, normKey, settingsChange } from "./settings.js";
-const DEP_FIELDS = [
+/** The package.json fields that pick pnpm's and Node's versions. An edit to them asks, with the dependencies. */
+export const VERSION_FIELDS = ['packageManager', 'engines', 'devEngines'];
+export const DEP_FIELDS = [
     'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies',
-    'bundledDependencies', 'dependenciesMeta', 'peerDependenciesMeta', 'packageManager', 'engines', 'devEngines', 'catalog',
+    'bundledDependencies', 'dependenciesMeta', 'peerDependenciesMeta', ...VERSION_FIELDS, 'catalog',
 ];
-const SUPPLY_CHAIN_FIELDS = ['pnpm', 'overrides', 'resolutions'];
+export const SUPPLY_CHAIN_FIELDS = ['pnpm', 'overrides', 'resolutions'];
 const SAFE_NPMRC = new Set([
     'engine-strict', 'auto-install-peers', 'save-exact', 'save-prefix', 'strict-peer-dependencies',
     'link-workspace-packages', 'prefer-workspace-packages', 'fund', 'loglevel', 'progress', 'package-lock',
@@ -49,7 +51,7 @@ function resultOf(tool, input, old) {
     }
     return text;
 }
-function npmrcLines(text) {
+export function npmrcLines(text) {
     const out = [];
     for (const raw of text.split('\n')) {
         const line = raw.trim();

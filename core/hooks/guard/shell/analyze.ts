@@ -15,6 +15,7 @@ import { ParseError, parseScript, subsOf, type Node, type Redir, type Word } fro
 import { PM_NAMES, parsePm, pmOf, readPkg, selectPackages, nearestPkgDir, workspacePackages, type Pkg, type PmInv } from './pm.ts';
 import { PNPM_COMMANDS, parsePnpm, scriptNames, type Selection } from './pnpm.ts';
 import { targetsOf } from './effects.ts';
+import { builtinDrops, statementDrops, wrapperDrops } from './tokenenv.ts';
 import {
   DYN, isShortGroup, lit, literalPrefix, longOption, pathOf, readArgs, resolveWord, shortGroup, type OptSpec, type ReadOpt, type RWord,
 } from './words.ts';
@@ -98,8 +99,8 @@ const SPAWN = new RegExp(
     '\\bOpen3\\b', '\\bqx\\b', '\\bshell_exec\\b', '\\bpassthru\\b', '\\bproc_open\\b',
   ].join('|'),
 );
-/** Commands the guard watches, as words in such code. */
-const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|pn|pnx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b/;
+/** Commands the guard watches, as words in such code. The claude command, but not a .claude folder. */
+const GUARDED_WORDS = /\b(git|gh|pnpm|pnpx|pn|pnx|npm|npx|yarn|bun|bunx|corepack|pip3?|uv|curl|wget|sudo|eval|bash|sh|zsh|dash|rm)\b|(?<![.\w-])claude(-code)?(?![\w/-])/;
 /** File deletes and overwrites in inline code. */
 /** Script text that names GitHub and makes a network call (checked together). */
 const GITHUB_TEXT = /github\.com/i;
@@ -274,7 +275,7 @@ const SCRIPT: OptSpec = {
 };
 
 /** Programs that run another one in a way the guard does not follow. */
-const LAUNCHERS: ReadonlySet<string> = new Set([
+export const LAUNCHERS: ReadonlySet<string> = new Set([
   'chroot', 'unshare', 'nsenter', 'setpriv', 'prlimit', 'choom', 'uclampset', 'run0', 'systemd-run', 'systemd-inhibit',
   'dbus-run-session', 'dbus-launch', 'fakeroot', 'fakechroot', 'runcon', 'bwrap', 'firejail', 'start-stop-daemon', 'run-parts',
   'screen', 'tmux', 'dtach', 'at', 'batch', 'sg', 'pkexec', 'numactl', 'valgrind', 'xvfb-run', 'entr', 'expect', 'ssh-agent',
@@ -368,6 +369,9 @@ function dynWord(raw: string): RWord {
   return { text: DYN, dynamic: true, glob: false, raw };
 }
 
+/** Whether a script was reviewed for these arguments, so that its text needs no check. `options` are the runner's own. */
+export type KnownScript = (path: string | null, args: readonly RWord[], options: readonly RWord[]) => boolean;
+
 export class Analyzer {
   readonly cmds: Cmd[] = [];
   readonly findings: Finding[] = [];
@@ -383,11 +387,14 @@ export class Analyzer {
   private readonly git: Git;
   private readonly hints: readonly string[];
 
-  constructor(home: string, projectDir: string, git: Git, hints: readonly string[]) {
+  private readonly isKnown: KnownScript;
+
+  constructor(home: string, projectDir: string, git: Git, hints: readonly string[], isKnown: KnownScript) {
     this.home = home;
     this.projectDir = projectDir;
     this.git = git;
     this.hints = hints;
+    this.isKnown = isKnown;
   }
 
   result(): Analysis {
@@ -437,6 +444,7 @@ export class Analyzer {
       }
       case 'compound': {
         const input = this.redirsOnly(n.redirs, sc, stdin);
+        if (n.sets !== undefined && statementDrops(n.sets)) this.tokenEnv('the command sets GH_CONFIG_DIR');
         for (const w of n.words) {
           this.tokenVar(w);
           for (const s of subsOf(w.parts)) this.walk(s, { ...sc }, { kind: 'inherit' });
@@ -454,6 +462,12 @@ export class Analyzer {
   private tokenVar(w: Word): void {
     if (!TOKEN_VAR.test(w.raw) || w.parts.every((p) => p.k === 'lit')) return;
     this.findings.push({ rule: 'G-R1-gh-token-path', decision: 'ask', message: `${q(w.raw)} expands GH_CONFIG_DIR, the folder of the agents' gh token; agents never read tokens` });
+  }
+
+  /** Asks when a command runs others without $GH_CONFIG_DIR. */
+  private tokenEnv(why: string | null): void {
+    if (why === null) return;
+    this.findings.push({ rule: 'G-R2-env', decision: 'ask', message: `${why}; without GH_CONFIG_DIR, gh would use Manuel's own login instead of the agents' token` });
   }
 
   /** Redirections on a compound command: recorded as a command with no words. */
@@ -528,6 +542,7 @@ export class Analyzer {
     cmd.name = name;
     const args = argv.slice(1);
     if (head.text.includes('/')) this.pathExec(head, stdin, sc);
+    this.tokenEnv(builtinDrops(name, args));
     const spec = WRAPPERS[name];
     if (name === 'env' && args.some((a) => a.text === '-S' || a.text.startsWith('-S') || a.text.startsWith('--split-string'))) {
       this.envSplit(args, sc);
@@ -536,9 +551,12 @@ export class Analyzer {
     if (spec !== undefined) {
       const inner = this.unwrap(spec, args, sc.cwd, textCwdOf(sc));
       this.unknownOpt(name, inner);
+      this.tokenEnv(wrapperDrops(name, inner.seen));
       if (name === 'env' && inner.seen.some((s) => s.opt === '-f' || s.opt === '--file')) {
         this.opaque('env -f sets variables from a file the guard does not read');
       }
+      // command -v and -V print where a program is, and run nothing.
+      if (name === 'command' && inner.seen.some((s) => s.opt === '-v' || s.opt === '-V')) return;
       if (inner.argv.length > 0) {
         this.run(inner.argv, [...assigns, ...inner.assigns], [], stdin, { ...this.nested(sc, name), cwd: inner.cwd, textCwd: inner.textCwd });
       }
@@ -642,7 +660,10 @@ export class Analyzer {
         i++;
         break;
       }
-      if (t === '-' && spec.dash === true && !a.dynamic) continue;
+      if (t === '-' && spec.dash === true && !a.dynamic) {
+        seen.push({ opt: '-', value: null });
+        continue;
+      }
       const chdirTo = (v: RWord | undefined): void => {
         dir = v === undefined || v.dynamic ? null : pathOf(v, dir);
         textDir = v === undefined || v.dynamic ? null : pathOf(v, textDir);
@@ -731,6 +752,7 @@ export class Analyzer {
     const r = readArgs(args, SU, 'getopt');
     this.unknownArg(name, r.unknown);
     if (r.opts.some((o) => HV.includes(o.key))) return;
+    if (r.opts.some((o) => o.key === '-l' || o.key === '--login') || r.positional.some((w) => w.text === '-')) this.tokenEnv(`${name} starts a login shell, with a new environment`);
     if (this.dashC(r.opts, sc, name)) return;
     const words = r.positional.filter((w) => w.text !== '-');
     // runuser -u USER runs a command; every other form starts the user's shell with the
@@ -1046,6 +1068,9 @@ export class Analyzer {
       return;
     }
     if (script !== null) {
+      // An earlier command on the line could have written the file, so only the first one counts.
+      const at = args.indexOf(script);
+      if (this.cmds.length <= 1 && this.isKnown(pathOf(script, sc.cwd), args.slice(at + 1), args.slice(0, at))) return;
       this.scriptFile(script, sc, name);
       return;
     }
@@ -1098,7 +1123,7 @@ export class Analyzer {
     const where = (p: string): 'ok' | 'claude' | 'outside' => {
       const root = roots.filter((r) => isUnder(p, r)).sort((x, y) => y.length - x.length)[0];
       if (root === undefined) return 'outside';
-      return relative(root, p).split(sep)[0] === '.claude' ? 'claude' : 'ok';
+      return relative(root, p).split(sep).includes('.claude') ? 'claude' : 'ok';
     };
     const why = (w: 'claude' | 'outside'): string => (w === 'claude' ? 'inside a .claude folder' : 'outside this repository');
     if (targets.length === 0) {
@@ -1650,8 +1675,8 @@ function parseMakefile(text: string): { map: Map<string, MakeRule>; first: strin
   return { map, first };
 }
 
-export function analyzeBash(command: string, cwd: string | null, home: string, projectDir: string, git: Git, hints: readonly string[]): Analysis {
-  const a = new Analyzer(home, projectDir, git, hints);
+export function analyzeBash(command: string, cwd: string | null, home: string, projectDir: string, git: Git, hints: readonly string[], isKnown: KnownScript = () => false): Analysis {
+  const a = new Analyzer(home, projectDir, git, hints, isKnown);
   a.analyzeText(command, { cwd, depth: 0, via: '' }, { kind: 'inherit' });
   return a.result();
 }

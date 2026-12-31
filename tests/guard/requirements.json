@@ -7,66 +7,102 @@
       "G-R1-delete-remote-branch", "G-R1-tags", "G-R1-gh-scope", "G-R1-git-scope", "G-R1-github-http",
       "G-R1-gh-token-path", "G-R1-mcp-github-write"
     ],
+    "policyTests": [
+      "guard.json: main is protected", "guard.json: names this repository", "CODEOWNERS: Manuel reviews everything",
+      "workflows: only known triggers, and never pull_request_target", "workflows: read-only, and no secrets", "settings: variables"
+    ],
     "elsewhere": ["Branch protection on main (set by Manuel; read back by scripts/check-branch-protection.ts)"]
   },
   "R2": {
     "title": "A block (sandbox, permission rule or guard) is never routed around with another tool, path or command",
-    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
-    "elsewhere": ["Sandbox settings: allowUnsandboxedCommands false, deny rule on dangerouslyDisableSandbox (policy test, 2b)"]
+    "guardRules": ["G-R2-opaque", "G-R2-env", "G-R2-alias", "G-R2-git-c", "G-R2-git-plumbing", "G-R2-tool", "G-R2-claude-session", "G-R2-unsandboxed", "G-R2-repeat", "G-R2-script-edit"],
+    "policyTests": [
+      "settings: sandbox switches", "settings: sandbox network", "settings: bypass mode is disabled",
+      "settings: no PermissionRequest or other hook"
+    ],
+    "elsewhere": []
   },
   "R3": {
     "title": "Agents never touch real data or their own permissions (.claude/)",
     "guardRules": ["G-R3-worktree-claude", "G-R3-protected-edit"],
-    "elsewhere": [
-      "Sandbox denyWrite and denyRead, Edit and Read deny rules (policy test, 2b)",
-      "Post-check hashes of every .claude/ (2b)",
-      "CI policy test fails any PR that touches .claude/** (2b)"
-    ]
+    "policyTests": [
+      "settings: sandbox files", "settings: permission rules", "settings: no unknown top-level key",
+      "extensions: no .mcp.json", "extensions: no plugin or marketplace", "extensions: nothing else in .claude",
+      "extensions: agents, skills and commands declare no hooks, servers or permissions", "installed guard equals a fresh build"
+    ],
+    "elsewhere": ["Post-check hashes of every .claude/ (PC)"]
   },
   "R4": {
     "title": "Protected commands are run only by Manuel",
     "guardRules": ["G-R4-protected-command"],
+    "policyTests": ["guard.json: guard-sync and reset are protected", "guard.json: guard-sync is protected except --check"],
     "elsewhere": []
   },
   "R5": {
     "title": "Installing packages asks; no dependency without an entry in docs/dependencies.md",
     "guardRules": ["G-R5-install", "G-R5-lockfile-edit", "G-R5-dep-fields"],
-    "elsewhere": ["CI policy test: every dependency documented (2b)"]
+    "policyTests": [
+      "dependencies: every package, Action and image is documented, with its version", "workflows: Actions and images are pinned"
+    ],
+    "elsewhere": []
   },
   "R6": {
     "title": "Review is risk-based, with at most 3 rounds",
     "guardRules": [],
+    "policyTests": [],
     "elsewhere": [],
     "laterPhase": "Phase 3 (orchestrator and reviewer). Not enforceable by a PreToolUse hook."
   },
   "R7": {
     "title": "CI also runs on PRs into integration branches",
     "guardRules": [],
-    "elsewhere": ["CI policy test on .github/workflows/ci.yml (2b)"]
+    "policyTests": [
+      "workflows: verify runs every check on every pull request", "workflows: guard-mutation keeps its paths and triggers"
+    ],
+    "elsewhere": []
   },
   "R8": {
     "title": "Worktrees branch from the orchestrator's current branch",
     "guardRules": ["G-R8-worktree-base"],
-    "elsewhere": ["worktree.baseRef \"head\" in .claude/settings.json (policy test, 2b)"]
+    "policyTests": ["settings: worktrees branch from the current branch"],
+    "elsewhere": []
   },
   "N1": {
     "title": "No supply-chain exceptions by agents",
     "guardRules": ["G-N1-supply-chain-edit", "G-N1-supply-chain-cmd", "G-N1-registry-write", "G-N1-shell-write", "G-N1-runtime-file"],
-    "elsewhere": ["CI policy test: exceptions only in approved-exceptions.json (2b)"]
+    "policyTests": ["supply chain: every setting is approved, and every approval is in use", "supply chain: pnpm never installs before a script"],
+    "elsewhere": []
   },
   "N2": {
     "title": "Workspace files checked after every install",
-    "guardRules": [],
-    "elsewhere": ["PostToolUse post-check and tripwire (2b)"]
+    "guardRules": ["G-N2-supply-chain", "G-N2-unacknowledged", "G-N2-unverified-install"],
+    "policyTests": ["settings: PostToolUse entry", "settings: PostToolUseFailure entry"],
+    "elsewhere": []
   },
   "N3": {
     "title": "No deleting or overwriting untracked or ignored files without asking",
     "guardRules": ["G-N3-untracked", "G-N3-git-clean", "G-N3-git-add-all"],
-    "elsewhere": ["Post-check of untracked and ignored files (2b)"]
+    "policyTests": ["guard.json: no other regenerable path"],
+    "elsewhere": [],
+    "laterPhase": "Post-check of untracked and ignored files (A1b): decided again before any unattended night run"
+  },
+  "PC": {
+    "title": "What a call changed is checked after it, and a trip stops every agent of the project until Manuel resets it",
+    "guardRules": ["G-PC-protected", "G-PC-permissions", "G-PC-unfinished","G-PC-guarded", "G-PC-background", "G-PC-tripwire", "G-PC-hung"],
+    "policyTests": [
+      "settings: PostToolUse entry", "settings: PostToolUseFailure entry", "settings: Interrupt entry", "settings: Stop entry",
+      "settings: SubagentStop entry", "hooks: the matchers take every tool but the read tools",
+      "hooks: the post-check has the time that the guard counts on"
+    ],
+    "elsewhere": []
   },
   "FC": {
     "title": "The guard fails closed",
-    "guardRules": ["G-FC-input", "G-FC-config", "G-FC-wrapper"],
-    "elsewhere": ["onFailure \"block\" on the hook entries (policy test, 2b)"]
+    "guardRules": ["G-FC-input", "G-FC-config", "G-FC-wrapper", "G-FC-post"],
+    "policyTests": [
+      "settings: PreToolUse entry", "guard.json: the guard accepts it",
+      "hooks: onFailure is only where Claude Code uses it, and a turn ends through turn-end"
+    ],
+    "elsewhere": []
   }
 }

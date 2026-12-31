@@ -11,8 +11,11 @@ import { join } from 'node:path';
 
 const GH_CONFIG_DIR_NAMES: readonly string[] = ['gh', 'gh-agency'];
 
+/** Where the agents' GH_CONFIG_DIR must point. */
+export const AGENT_TOKEN_DIR = '/run/agency-gh';
+
 /** /var/run is a link to /run. */
-const APP_TOKEN_DIRS: readonly string[] = ['/run/agency-gh', '/var/run/agency-gh'];
+const APP_TOKEN_DIRS: readonly string[] = [AGENT_TOKEN_DIR, '/var/run/agency-gh'];
 
 export const APP_KEY_DIR = '/etc/agency-app';
 
@@ -25,8 +28,8 @@ export const TOKEN_PATH_TEXT = /(?:\.config\/gh(?:-agency)?|\brun\/agency-gh)(?!
 /** A shell word that expands the variable that names the agents' token folder. */
 export const TOKEN_VAR = /\$\{?[!#]?GH_CONFIG_DIR\b/;
 
-/** Code that reads that variable from its environment. The bare name is not enough: docs and tests use it. */
-export const TOKEN_VAR_CODE = /(?:\benv|environ|getenv)\W{0,8}(?:get\W{0,4})?GH_CONFIG_DIR\b|\bGH_CONFIG_DIR\b[^;\n]{0,80}\b(?:process\.env|Deno\.env|Bun\.env)\b/i;
+/** Code that reads that variable from its environment, or takes it out. The bare name is not enough: docs and tests use it. */
+export const TOKEN_VAR_CODE = /(?:\benv|environb?|getenv|unsetenv|putenv|setenv)\W{0,8}(?:(?:get|pop|delete|fetch|setdefault)\W{0,4})?GH_CONFIG_DIR\b|\bGH_CONFIG_DIR\b[^;\n]{0,80}\b(?:process\.env|Deno\.env|Bun\.env)\b/i;
 
 /** Inline code that names ~/.config or /run itself, the folders above the token folders. */
 export const CONFIG_DIR_TEXT = /(?:(?:^|[/'"`~\s])\.config|(?:^|['"`\s])(?:\/var)?\/run)\/?(?=['"`\s)]|$)/;

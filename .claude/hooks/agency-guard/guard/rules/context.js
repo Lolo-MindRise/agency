@@ -1,7 +1,8 @@
 // What every rule receives, and small helpers shared between rules.
 import { existsSync } from 'node:fs';
-import { dirname, relative, sep } from 'node:path';
-import { globToRegExp, matchesBranch } from "../config.js";
+import { dirname, sep } from 'node:path';
+import { agentFilesBelow, CLAUDE_DIR, regenerable } from "../agentfiles.js";
+import { matchesBranch } from "../config.js";
 import { isUnder } from "../state.js";
 export function add(ctx, rule, decision, message) {
     ctx.out.push({ rule, decision, message });
@@ -29,11 +30,14 @@ export function checkoutRoots(ctx) {
 export function inProject(path, ctx) {
     return checkoutRoots(ctx).some((r) => isUnder(path, r));
 }
-/** True when a path (or, for recursive writes, something below it) is in a .claude folder. */
+/**
+ * True when a path (or, for recursive writes, something below it) is in a .claude folder of a
+ * checkout, at its root or deeper. A recursive write also counts when an .mcp.json is below it.
+ */
 export function claudeHit(path, recursive, ctx) {
     const proj = ctx.env.projectDir;
     const roots = checkoutRoots(ctx);
-    const wtPrefix = `${proj}${sep}.claude${sep}worktrees${sep}`;
+    const wtPrefix = `${proj}${sep}${CLAUDE_DIR}${sep}worktrees${sep}`;
     let rest;
     let isWorktreeRoot = false;
     if (path.startsWith(wtPrefix)) {
@@ -50,27 +54,18 @@ export function claudeHit(path, recursive, ctx) {
         rest = path.slice(root.length);
         isWorktreeRoot = rest === '';
     }
-    if (rest === `${sep}.claude` || rest.startsWith(`${sep}.claude${sep}`))
+    if (rest.split(sep).includes(CLAUDE_DIR))
         return true;
     if (!recursive)
         return false;
-    return isWorktreeRoot || path === `${proj}${sep}.claude` || path === `${proj}${sep}.claude${sep}worktrees` || roots.some((r) => isUnder(r, path));
+    if (isWorktreeRoot || roots.some((r) => isUnder(r, path)))
+        return true;
+    return !isRegenerable(path, ctx) && agentFilesBelow(path, true, (p) => isRegenerable(p, ctx)).length > 0;
 }
 /** True for paths config.regenerablePaths names (node_modules, dist, ...). */
 export function isRegenerable(path, ctx) {
     const root = checkoutRoots(ctx).filter((r) => isUnder(path, r)).sort((a, b) => b.length - a.length)[0];
-    if (root === undefined)
-        return false;
-    const rel = relative(root, path);
-    if (rel === '')
-        return false;
-    const segs = rel.split(sep);
-    return ctx.config.regenerablePaths.some((p) => {
-        if (p.includes('/'))
-            return rel === p || rel.startsWith(`${p}/`);
-        const re = globToRegExp(p);
-        return segs.some((s) => re.test(s));
-    });
+    return root !== undefined && regenerable(ctx.config.regenerablePaths, root)(path);
 }
 export function nearestExisting(path) {
     let p = path;

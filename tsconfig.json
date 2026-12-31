@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["core/**/*.ts", "tests/guard/**/*.ts", "tests/ops/**/*.ts","scripts/**/*.ts"]
+  "include": ["core/**/*.ts", "tests/guard/**/*.ts", "tests/ops/**/*.ts", "tests/policy/**/*.ts", "tests/smoke/**/*.ts", "scripts/**/*.ts"]
 }

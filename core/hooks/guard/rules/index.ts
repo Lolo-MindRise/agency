@@ -4,23 +4,28 @@ import { TOKEN_DIRS_LABEL } from '../ghpaths.ts';
 import { analyzeBash } from '../shell/analyze.ts';
 import { targetsOf } from '../shell/effects.ts';
 import { PM_NAMES } from '../shell/pm.ts';
+import { toolInfo } from '../tools.ts';
+import { checkClaude } from './claude.ts';
 import { add, type RuleCtx } from './context.ts';
 import { checkEdit } from './edits.ts';
 import { checkTarget, checkToolPath } from './files.ts';
 import { checkGit } from './git.ts';
 import { checkGh, checkHttp, checkMcp, checkSecrets, isSecretPath } from './github.ts';
+import { checkInstalls } from './installs.ts';
 import { checkAlias, checkEnv, checkPackages } from './packages.ts';
 import { checkPatch } from './patch.ts';
 import { checkTokenListing, checkTokenPath, mentionsTokenPath, toolTokenPath } from './tokenpath.ts';
-import { checkPackageRuns, checkProtected, protectedSet } from './protected.ts';
-
-export const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
-const WRITE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+import { checkPackageRuns, checkProtected, isAllowedScript, protectedSet } from './protected.ts';
 
 function toolPath(input: Record<string, unknown>, ctx: RuleCtx): string | null {
   const raw = input.file_path ?? input.notebook_path ?? input.path;
   if (typeof raw !== 'string' || raw === '') return null;
   return isAbsolute(raw) ? normalize(raw) : resolve(ctx.cwd, raw);
+}
+
+/** The file an edit tool writes, or null for any other tool. */
+export function editedPath(tool: string, input: Record<string, unknown>, ctx: RuleCtx): string | null {
+  return toolInfo(tool).does === 'edit' ? toolPath(input, ctx) : null;
 }
 
 export function runRules(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
@@ -31,38 +36,55 @@ export function runRules(tool: string, input: Record<string, unknown>, ctx: Rule
   }
 }
 
+/** What the table of tools says about this one decides which rules run. A tool that is not in it asks. */
 function judge(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
-  if (tool !== 'Bash') {
+  const info = toolInfo(tool);
+  const ask = (why: string): void => add(ctx, 'G-R2-tool', 'ask', `${tool}: ${why}; this needs Manuel.`);
+  if (info.does !== 'shell') {
     const raw = toolTokenPath(tool, input, ctx.env.home, ctx.cwd);
     if (raw !== null) {
       add(ctx, 'G-R1-gh-token-path', 'ask', `${tool} on ${raw}: ${TOKEN_DIRS_LABEL} hold gh tokens, and agents never read tokens.`);
     }
   }
-  if (tool === 'Bash') {
-    bash(input, ctx);
-    return;
-  }
-  if (WRITE_TOOLS.has(tool)) {
-    const path = toolPath(input, ctx);
-    if (path === null) return;
-    checkToolPath(tool, path, ctx);
-    checkEdit(tool, input, path, ctx);
-    return;
-  }
-  if (READ_TOOLS.has(tool)) {
-    const path = toolPath(input, ctx);
-    if (path !== null && isSecretPath(path, ctx)) {
-      add(ctx, 'G-R1-credentials', 'deny', `${tool} on ${path}: that file holds credentials; agents never read tokens.`);
+  switch (info.does) {
+    case 'shell':
+      // Monitor can open a WebSocket instead of running a command.
+      if (input.ws !== undefined) ask('it opens a WebSocket, and the guard cannot see what comes in or goes out');
+      shell(tool, input, ctx);
+      return;
+    case 'edit': {
+      const path = toolPath(input, ctx);
+      if (path === null) return;
+      checkToolPath(tool, path, ctx);
+      checkEdit(tool, input, path, ctx);
+      return;
     }
-    return;
+    case 'read': {
+      const path = toolPath(input, ctx);
+      if (path !== null && isSecretPath(path, ctx)) {
+        add(ctx, 'G-R1-credentials', 'deny', `${tool} on ${path}: that file holds credentials; agents never read tokens.`);
+      }
+      return;
+    }
+    case 'agent':
+      if (input.isolation !== undefined && input.isolation !== 'worktree') {
+        ask(`isolation ${JSON.stringify(input.isolation)} runs the agent where this guard may not see its calls`);
+      }
+      return;
+    case 'pass':
+      return;
+    case 'ask':
+      if (tool.startsWith('mcp__')) checkMcp(tool, input, ctx);
+      ask(info.why ?? 'the guard does not read what it does');
+      return;
   }
-  if (tool.startsWith('mcp__')) checkMcp(tool, input, ctx);
 }
 
-function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
+/** The rules for a shell command, for every tool that runs one. */
+function shell(tool: string, input: Record<string, unknown>, ctx: RuleCtx): void {
   for (const [k, v] of Object.entries(input)) {
     if (k.toLowerCase() === 'dangerouslydisablesandbox' && v !== false && v !== undefined) {
-      add(ctx, 'G-R2-unsandboxed', 'deny', 'this asks to run Bash outside the sandbox; commands always run sandboxed. If the sandbox blocks something, stop and report it.');
+      add(ctx, 'G-R2-unsandboxed', 'deny', `this asks to run ${tool} outside the sandbox; commands always run sandboxed. If the sandbox blocks something, stop and report it.`);
     }
   }
   const command = input.command;
@@ -74,7 +96,7 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
   if (mentionsTokenPath(command)) {
     add(ctx, 'G-R1-gh-token-path', 'ask', `the command mentions a gh token folder (${TOKEN_DIRS_LABEL}) or hosts.yml; agents never read tokens.`);
   }
-  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints);
+  const a = analyzeBash(command, ctx.cwd, ctx.env.home, ctx.env.projectDir, ctx.git, hints, (path, args, options) => isAllowedScript(path, args, options, prot, ctx));
   ctx.out.push(...a.findings);
   const runsPm = a.cmds.some((c) => c.name !== null && PM_NAMES.has(c.name));
   for (const cmd of a.cmds) {
@@ -87,9 +109,11 @@ function bash(input: Record<string, unknown>, ctx: RuleCtx): void {
     checkHttp(cmd, ctx);
     checkPackages(cmd, ctx);
     checkProtected(cmd, prot, ctx);
+    checkClaude(cmd, ctx);
     for (const t of targetsOf(cmd)) checkTarget(t, cmd, ctx);
     checkPatch(cmd, a, ctx);
   }
   checkTokenListing(a, ctx);
   checkPackageRuns(a, prot, ctx);
+  checkInstalls(a, ctx);
 }

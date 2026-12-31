@@ -40,12 +40,29 @@
         "~/dev/**",
         "/mnt/**",
         "~/.claude/.credentials.json",
-        "~/.config/gh/**"
+        "~/.config/gh/**",
+        "~/.claude.json",
+        "~/.claude/vault.env",
+        "~/.claude/ssh/**",
+        "~/.config/anthropic/**",
+        "~/.git-credentials",
+        "~/.config/git/credentials",
+        "~/.kube/**",
+        "~/.pgpass",
+        "~/.pypirc",
+        "~/.cargo/credentials.toml",
+        "~/.vault-token",
+        "~/.okta/**",
+        "~/.terraform.d/credentials.tfrc.json",
+        "~/.terraformrc",
+        "~/.bash_history",
+        "~/.claude/history.jsonl"
       ]
     }
   },
   "permissions": {
     "defaultMode": "default",
+    "disableBypassPermissionsMode": "disable",
     "deny": [
       "Bash(dangerouslyDisableSandbox:true)",
       "Edit(**/.claude/settings.json)",
@@ -120,7 +137,23 @@
       "Read(~/dev/**)",
       "Read(//mnt/**)",
       "Read(~/.claude/.credentials.json)",
-      "Read(~/.config/gh/**)"
+      "Read(~/.config/gh/**)",
+      "Read(~/.claude.json)",
+      "Read(~/.claude/vault.env)",
+      "Read(~/.claude/ssh/**)",
+      "Read(~/.config/anthropic/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.config/git/credentials)",
+      "Read(~/.kube/**)",
+      "Read(~/.pgpass)",
+      "Read(~/.pypirc)",
+      "Read(~/.cargo/credentials.toml)",
+      "Read(~/.vault-token)",
+      "Read(~/.okta/**)",
+      "Read(~/.terraform.d/credentials.tfrc.json)",
+      "Read(~/.terraformrc)",
+      "Read(~/.bash_history)",
+      "Read(~/.claude/history.jsonl)"
     ]
   },
   "hooks": {
@@ -144,6 +177,65 @@
             "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh pre",
             "timeout": 20,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(?!(?:Read|Grep|Glob)$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh post",
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "^(?!(?:Read|Grep|Glob)$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh post",
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agency-guard/guard.sh turn-end",
+            "timeout": 20
           }
         ]
       }

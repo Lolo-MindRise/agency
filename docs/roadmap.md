@@ -4,6 +4,9 @@ No dates: the real pace is measured in phase 1. Each phase starts with its ADR (
 makes a decision) and ends with a handoff. Once phase 3 closes, phases 5 to 7 may
 overlap. No pilot runs unattended overnight before phase 4 closes.
 
+**Phase 1 is done. Phase 2 is closed by the merge of PR #11** (all four criteria of plan 0003, section 11, hold as of
+2026-12-31). Next: phase 3.
+
 | Phase | Deliverables | Exit test | Claude Code effort |
 | --- | --- | --- | --- |
 | 1. Foundations | Repo, CLAUDE.md, ADR-0001, dependency policy, base CI, sandbox app, seeded-fault catalogue format | CI green on a PR; catalogue validated by a test | Medium |
@@ -15,13 +18,28 @@ overlap. No pilot runs unattended overnight before phase 4 closes.
 | 7. Performance and SEO | Web and server performance, technical SEO and landing skills; Lighthouse CI | Sandbox landing passes Lighthouse CI | High |
 | 8. Product and delivery | Product critic skill, deploy and observability, profiles, installer, adoption mode | Rejects the seeded weak idea; installs into an empty repo | High |
 
+## Phase 3: to settle in its plan
+
+- **When a model's safeguards stop an agent (Manuel, 2026-12-30):** the plan says what the orchestrator does then. One
+  thing is fixed: **it never switches to another model silently.**
+- **Before any parallel or unattended run**, H7, H9, H10, what remains of H16, H19 and H28 (hide the whole home
+  folder) must be closed, and before an unattended one H30 (a limit for `WebFetch`) too (plan 0003, section 12).
+- **An orchestrator that stops subagents** leaves calls without an end event, and the next protected change trips
+  (plan 0003, section 4).
+- **What the guard asks counts as a block in an unattended run** (ADR-0002). `SendMessage`, `Workflow` and every MCP tool
+  ask, so the plan must say whether the orchestrator needs any of them.
+- **After phase 3:** review whether the proof against GitHub's main and the install approvals are worth keeping. Until
+  then they get no new features (plan 0003, D33).
+
 ## Pilots
 
 **ADR-0003 comes next, before PR 2b-2 (Manuel, 2026-12-28).** A GitHub App, installed only on
 the repositories it works on, pushes and opens every agent PR, and `main` requires one
 approving review. ADR-0002 takes effect only once that and PR 2b-2 are both in place. Order
 of what is left in phase 2: PR 2b-1b (guard gaps), the GitHub App, PR 2b-2. Each pilot then
-adds its own repository to the App. Until the App is in place, agents use a fine-grained
+adds its own repository to the App. **Before the first pilot, private repositories need a credential
+for the guard's question which commit main is at** (plan 0003, D25), **and the guard must treat pnpm scripts and
+`pnpm exec` as installs in a project without `verifyDepsBeforeRun`** (H29). Until the App is in place, agents use a fine-grained
 token of Manuel's, limited to agency (plan 0003, section 6).
 
 | Pilot | Profile | Starts after | Validates |

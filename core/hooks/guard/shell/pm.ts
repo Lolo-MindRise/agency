@@ -203,7 +203,8 @@ function workspacePatterns(root: string): string[] {
         continue;
       }
       if (inPackages) {
-        const m = /^\s+-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/.exec(line);
+        // YAML lets the list start in the same column as its key.
+        const m = /^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/.exec(line);
         if (m !== null && m[1] !== undefined) out.push(m[1]);
         else if (/^\S/.test(line)) inPackages = false;
       }
@@ -215,6 +216,22 @@ function workspacePatterns(root: string): string[] {
 }
 
 function expand(root: string, pattern: string): string[] {
+  return expandAll(root, pattern).filter((d) => existsSync(join(d, 'package.json')));
+}
+
+/** Every folder a workspace pattern names, with or without a package.json that can be read. */
+export function workspaceDirs(root: string): string[] {
+  return [...new Set([root, ...workspacePatterns(root).flatMap((p) => expandAll(root, p))])];
+}
+
+/** Whether a folder is the workspace's root or a package that it lists and does not leave out again. */
+export function inWorkspace(root: string, dir: string): boolean {
+  if (dir === root) return true;
+  const out = workspacePatterns(root).filter((p) => p.startsWith('!')).flatMap((p) => expandAll(root, p.slice(1)));
+  return !out.includes(dir) && workspaceDirs(root).includes(dir);
+}
+
+function expandAll(root: string, pattern: string): string[] {
   if (pattern.startsWith('!')) return [];
   const segs = pattern.replace(/\/+$/, '').split('/');
   let dirs = [root];
@@ -229,7 +246,7 @@ function expand(root: string, pattern: string): string[] {
     }
     dirs = next;
   }
-  return dirs.filter((d) => existsSync(join(d, 'package.json')));
+  return dirs;
 }
 
 function subdirs(dir: string, depth: number): string[] {

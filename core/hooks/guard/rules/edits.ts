@@ -7,11 +7,13 @@ import { add, checkoutRoots, type RuleCtx } from './context.ts';
 import { isSupplyChainFile, LOCKFILES } from './files.ts';
 import { difference, isPnpmSettingsFile, normKey, settingsChange } from './settings.ts';
 
-const DEP_FIELDS = [
+/** The package.json fields that pick pnpm's and Node's versions. An edit to them asks, with the dependencies. */
+export const VERSION_FIELDS: readonly string[] = ['packageManager', 'engines', 'devEngines'];
+export const DEP_FIELDS: readonly string[] = [
   'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies',
-  'bundledDependencies', 'dependenciesMeta', 'peerDependenciesMeta', 'packageManager', 'engines', 'devEngines', 'catalog',
+  'bundledDependencies', 'dependenciesMeta', 'peerDependenciesMeta', ...VERSION_FIELDS, 'catalog',
 ];
-const SUPPLY_CHAIN_FIELDS = ['pnpm', 'overrides', 'resolutions'];
+export const SUPPLY_CHAIN_FIELDS: readonly string[] = ['pnpm', 'overrides', 'resolutions'];
 const SAFE_NPMRC = new Set([
   'engine-strict', 'auto-install-peers', 'save-exact', 'save-prefix', 'strict-peer-dependencies',
   'link-workspace-packages', 'prefer-workspace-packages', 'fund','loglevel', 'progress', 'package-lock',
@@ -46,7 +48,7 @@ function resultOf(tool: string, input: Record<string, unknown>, old: string): st
   return text;
 }
 
-function npmrcLines(text: string): string[] {
+export function npmrcLines(text: string): string[] {
   const out: string[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim();

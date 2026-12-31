@@ -54,6 +54,46 @@ export class Git {
             return null;
         }
     }
+    /**
+     * The content of files in commits, by `<commit>:<path>`; null for one that is not there.
+     * Only good enough for a warning: a program can change refs and objects. See post/github.ts.
+     */
+    blobs(root, names) {
+        const out = new Map(names.map((n) => [n, null]));
+        let data;
+        try {
+            data = execFileSync('git', ['--no-replace-objects', 'cat-file', '--batch'], {
+                cwd: root,
+                env: this.env,
+                input: names.map((n) => `${n}\n`).join(''),
+                stdio: ['pipe', 'pipe', 'pipe'],
+                timeout: GIT_TIMEOUT_MS,
+                maxBuffer: 64 * 1024 * 1024,
+            });
+        }
+        catch {
+            this.failure ??= 'git cat-file failed';
+            return out;
+        }
+        let at = 0;
+        for (const n of names) {
+            const nl = data.indexOf(10, at);
+            if (nl < 0)
+                break;
+            const size = /^[0-9a-f]+ (\w+) (\d+)$/.exec(data.toString('utf8', at, nl));
+            at = nl + 1;
+            if (size === null)
+                continue; // "<name> missing"
+            const end = at + Number(size[2]);
+            if (size[1] === 'blob')
+                out.set(n, data.subarray(at, end));
+            at = end + 1;
+        }
+        return out;
+    }
+    hasCommit(root, name) {
+        return this.run(root, ['rev-parse', '--verify', '-q', `${name}^{commit}`], () => true) !== null;
+    }
     /** The checkout (main repo or worktree) that contains dir, or null. */
     toplevel(dir) {
         let d = dir;
